@@ -324,9 +324,45 @@ over idling becomes −9.5 and it no longer passes any gate. The committed effec
 tables in `decomposition/data/` would also no longer match the objectives they
 were measured with.
 
+**Re-checked under the task-danger risk.** The comparison above used the default
+risk, which the bridge derives from Δn. With `--risk task` (see "Feeding MetaMo
+the task danger"), the risk MetaMo receives comes only from the flown episode's
+crash, landing or timeout flag (`env/lunar_lander_rollout.py:364-380`). So the
+convention can now reach MetaMo only through novelty, conduciveness and the
+motive scale, and the gates only through Δn and the ε unit. The comparison was
+repeated with that risk, with each convention's own unit (300.9 kept, 276.0
+counted once). The rule was fixed before the run: switch only on a measured
+benefit (more ε-sensitive decisions, better recovery without over-relaxing, or
+a selection or admission better on task outcome) with no loss on the others.
+
+| `--risk task`, MetaMo `4171b1d` | Landing counted twice (kept) | Counted once |
+|---|---|---|
+| Records whose admission changes between ε 0 and 0.5 (`tradeoff` candidates, seeds 1–40, 560 records) | 38 | 31 |
+| Seeds with an ε-sensitive admission | 22/40 | 17/40 |
+| Selected skill: ε 0.1 and 0.37, Safety weight 0.632, 0.26 and 0.75, 40 seeds | — | identical, every pick lands |
+| Demo, seeds 1–16 (`ppo`, `tradeoff` with the trained MDN, `ci`): selections | — | identical on all 48 steps |
+| Demo, `tradeoff`: ε-sensitive steps | 8/16 | 6/16 |
+| Switch weights at ε 0.1 (`ppo` 12, `tradeoff` 41) | — | identical |
+| Real governor, 30 crashes: Securing | 0.9993 | 0.9993 |
+| Real governor, 8 crashes then landings: landings until ε ≥ 0.1 | 3 | 3 |
+| Real governor, 30 landings: Securing at rest | 0.083 | 0.117 |
+| Trained MDN, ε 0.1, α 0.1: admitted by PDS / by CVaR | 191 / 299 | 191 / 275 |
+
+- **No admission that any pick depends on changes.** Counting once admits a
+  subset of what the kept convention admits: a few timeouts and fuel-wasting
+  landings at ε ≥ 0.2, none of them ever selected.
+- **Counting once gives ε less to decide:** fewer records and seeds react to ε.
+- **MetaMo behaves the same under threat and recovers in the same number of
+  landings.** At rest after landings, counting once leaves it slightly more
+  cautious (Securing about 0.03 higher). That changes no admission or pick.
+- **CVaR with the trained MDN admits about 24 fewer timeouts** when counting
+  once. CVaR only reports, so no verdict changes.
+
+The convention is kept. `experiments/count_once/` reproduces this table.
+
 **When to revisit.** Recheck this choice if a rule makes decisions depend on the
-size of Safety, for example per-objective scaling, or if the risk signal fed
-back to MetaMo changes.
+size of Safety, for example per-objective scaling, or if the risk MetaMo
+receives starts to depend on Δn again.
 
 ### Running the LunarLander demo
 
