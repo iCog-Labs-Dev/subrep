@@ -50,5 +50,29 @@ Outputs go to `runs/lunar_lander_adaptive/<settings name>/` (untracked):
 - `<mode>/<arm>.txt`: the loop's rows;
 - `run_info.json`: the settings, their SHA-256, the commit, the git status and whether they were frozen.
 
+**The analysis** (`analyse.py`) reads a run directory, writes `summary.json`, and prints the same as Markdown:
+
+```bash
+python experiments/lunar_lander_adaptive/analyse.py runs/lunar_lander_adaptive/development_settings \
+    > runs/lunar_lander_adaptive/development_settings/summary.md
+```
+
+**Per mode and arm,** it reports:
+- flown results, abstentions and the fallback flown, and mean flown ΔFuel;
+- the admission rate;
+- the CDS / PDS-only split of the admissions. Every record is labelled PDS, so the split comes from the margin: Δr + min Δn ≥ 0 passes CDS too;
+- reuse success on held-out starts: selected skills that land there, and admissions the same gate would also admit there;
+- results per Safety-weight band, and the ranges of ε, α, Securing and the Safety weight.
+
+**Paired per-seed comparisons:** the settings' primary comparison first, then the secondary ones.
+For landed (0/1) and flown ΔFuel, each gives the mean difference, a 95 % bootstrap interval
+(10 000 resamples, fixed seed), the two-sided sign test, and the number of seeds where the two arms
+flew different skills.
+
+**Interpretation rules, fixed before any result is read:**
+- a difference counts only if its interval excludes 0 **and** the sign test is below 0.05. The bootstrap alone over-claims when only a few seeds differ: four seeds out of fifty that differ in the same direction usually give an interval that excludes 0, at a sign-test p of 0.125;
+- "no measurable difference" is a valid result;
+- with no seed where the arms flew different skills, the comparison is uninformative.
+
 **Before the first run, the cache flies** 15 episodes per evaluation seed, plus 30 per evaluation and
 execution seed: about 300 episodes for the development settings. After that, a run takes seconds.

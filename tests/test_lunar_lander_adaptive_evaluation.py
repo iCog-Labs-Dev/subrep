@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Tuple
 import pytest
 
 import demo.run_lunar_lander_metamo as lunar_demo
+import experiments.lunar_lander_adaptive.analyse as analysis
 import experiments.lunar_lander_adaptive.run_evaluation as evaluation
 from bridge._loader import is_available
 from bridge.governor import FakeGovernor
@@ -251,6 +252,87 @@ def test_the_policy_arms_fly_their_rule(evaluated):
         assert {s["selected"] for s in read_arm(evaluated, mode, "ppo")["steps"]} == {"main_engine"}
         random_steps = read_arm(evaluated, mode, "random_candidate")["steps"]
         assert {s["selected"] for s in random_steps} <= {"left_engine", "main_engine", "right_engine", "random"}
+
+
+def test_the_sign_test_and_the_bootstrap_interval():
+    assert analysis.sign_test([1.0] * 5) == pytest.approx(0.0625)
+    assert analysis.sign_test([1.0, -1.0, 0.0]) == pytest.approx(1.0)
+    assert analysis.sign_test([0.0, 0.0]) is None
+    assert analysis.bootstrap_interval([2.0, 2.0, 2.0]) == (2.0, 2.0)
+    assert analysis.bootstrap_interval([1.0, -1.0, 3.0]) == analysis.bootstrap_interval([1.0, -1.0, 3.0])
+
+
+def test_a_few_differing_seeds_are_not_a_difference():
+    """Four same-direction differences among fifty seeds: the bootstrap excludes 0, the sign test does not."""
+    diffs = [1.0] * 4 + [0.0] * 46
+    low, _ = analysis.bootstrap_interval(diffs)
+    assert low > 0.0
+    assert analysis.sign_test(diffs) == pytest.approx(0.125)
+    steps_a = [{"seed": s, "flown_skill_id": "x" if s < 4 else "y", "result": "landed" if s < 4 else "crashed",
+                "flown_delta_n": [0.0, 0.0]} for s in range(50)]
+    steps_b = [{"seed": s, "flown_skill_id": "y", "result": "crashed", "flown_delta_n": [0.0, 0.0]}
+               for s in range(50)]
+    assert analysis.compare(steps_a, steps_b)["landed"]["verdict"] == "no measurable difference"
+
+
+def test_a_consistent_difference_is_reported():
+    steps_a = [{"seed": s, "flown_skill_id": "x", "result": "landed", "flown_delta_n": [0.0, 0.0]}
+               for s in range(10)]
+    steps_b = [{"seed": s, "flown_skill_id": "y", "result": "crashed", "flown_delta_n": [0.0, 0.0]}
+               for s in range(10)]
+    result = analysis.compare(steps_a, steps_b)["landed"]
+    assert result["verdict"] == "higher"  # 10/10, p = 0.002
+    assert analysis.compare(steps_b, steps_a)["landed"]["verdict"] == "lower"
+
+
+def test_the_admission_split_reads_the_margin():
+    step = {"candidates": [
+        {"pds_margin": 5.0, "admitted": True},     # passes CDS too
+        {"pds_margin": -3.0, "admitted": True},    # inside the tolerance: PDS only
+        {"pds_margin": -10.0, "admitted": False},  # rejected: not counted
+    ]}
+    assert analysis.admission_split(step) == (1, 1)
+
+
+def test_the_held_out_guard_matches_the_live_guard(cache):
+    """On evaluation seeds, where both exist, the held-out rows equal the live records and guard."""
+    scale = lunar_demo.lunar_lander_epsilon_scale()
+    for seed in SEEDS:
+        baseline_stats, records = cache.evaluate(seed)
+        noop = cache.execute("noop", seed)[2]
+        assert noop["terminal_reward"] == pytest.approx(baseline_stats["baseline_payoff"])
+        for r in records:
+            row = analysis.held_out_row(cache, r.skill_id, seed)
+            assert row["delta_r"] == pytest.approx(r.delta_r)
+            assert row["delta_n"] == pytest.approx(list(r.delta_n))
+            assert row["task_failure"] == scale.fails_task(r, baseline_stats)
+
+
+def test_the_analysis_covers_every_arm_and_mode(evaluated):
+    summary = analysis.analyse(evaluated)
+    assert set(summary["modes"]) == set(evaluation.MODES)
+    for mode, data in summary["modes"].items():
+        assert set(data["arms"]) == set(ARMS)
+        for arm, m in data["arms"].items():
+            assert sum(m["results"].values()) == m["steps"] == len(SEEDS)
+            assert ("reuse" in m) == (mode == "held_out" and arm in METAMO_ARMS and arm != "no_certification")
+        primary = data["comparisons"][0]
+        assert (primary["kind"], primary["a"], primary["b"]) == ("primary", "adaptive", "fixed")
+        # ci: both arms admit nothing and fly noop, so they made the same decisions.
+        assert primary["seeds_flying_different_skills"] == 0
+        assert primary["landed"]["verdict"].startswith("uninformative")
+        assert all(c["kind"] == "secondary" for c in data["comparisons"][1:])
+    assert "## held out" in analysis.markdown(summary)
+
+
+def test_a_comparison_of_arms_that_decide_differently(evaluated):
+    summary = analysis.analyse(evaluated)
+    against = next(c for c in summary["modes"]["same_seed"]["comparisons"]
+                   if (c["a"], c["b"]) == ("adaptive", "no_certification"))
+    # The no-certification arm flies a rejected candidate; adaptive flies noop. Both crash on ci.
+    assert against["seeds_flying_different_skills"] == len(SEEDS)
+    assert against["landed"]["mean_difference"] == 0.0
+    assert against["landed"]["verdict"] == "no measurable difference"
 
 
 def test_the_evaluation_uses_the_frozen_torch_seed(tmp_path, monkeypatch):
