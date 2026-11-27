@@ -34,6 +34,10 @@ What to watch:
     candidates each gate alone admits, and `in` says whether MetaMo's weights
     lie inside the MDN's support region {w : w_i <= s_i}. Only `--gates`
     decides admission; the other verdicts are computed beside it.
+  * With `--appraisal-scales PAYOFF,MOTIVE`, the governor uses those scales
+    instead of computing them from the first seed's candidates, so runs that
+    start at different seeds appraise outcomes the same way. The header marks
+    them `(given)`.
 
 Current behaviour the summary measures rather than assumes:
   * MetaMo's caution modulators follow the outcomes rather than pinning at 1.0,
@@ -483,6 +487,13 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
         "the baseline, as before",
     )
     parser.add_argument(
+        "--appraisal-scales",
+        default=None,
+        metavar="PAYOFF,MOTIVE",
+        help="the governor's appraisal scales, each > 0; default: computed from the "
+        "first seed's candidates",
+    )
+    parser.add_argument(
         "--governor",
         choices=("metamo", "fixed"),
         default="metamo",
@@ -525,6 +536,15 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.steps < 1:
         parser.error("--steps must be >= 1")
+    if args.appraisal_scales is not None:
+        text = args.appraisal_scales
+        try:
+            scales = tuple(float(v) for v in text.split(","))
+        except ValueError:
+            scales = ()
+        if len(scales) != 2 or not all(np.isfinite(s) and s > 0.0 for s in scales):
+            parser.error(f"--appraisal-scales needs two positive numbers, PAYOFF,MOTIVE; got {text!r}")
+        args.appraisal_scales = scales
     if args.cvar:
         if args.gates not in (None, "pds-or-cvar"):
             parser.error(f"--cvar is --gates pds-or-cvar; it cannot be combined with --gates {args.gates}")
@@ -600,10 +620,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         candidates = build_candidates(env, kind)
         policies: Dict[str, CandidatePolicy] = {c.skill_id: c for c in candidates}
 
-        # The appraisal scales come from the first step's candidates and stay
-        # fixed: the governor takes them once, at construction.
+        # The appraisal scales come from the first step's candidates, unless
+        # given, and stay fixed: the governor takes them once, at construction.
+        # Given scales make a run that starts at another seed appraise outcomes
+        # exactly as one that starts at the seed they were computed on.
         first = evaluate_candidates(env, candidates, seed=seeds[0])
-        payoff_scale, motive_scale = appraisal_scales(first[1])
+        if args.appraisal_scales is None:
+            payoff_scale, motive_scale = appraisal_scales(first[1])
+        else:
+            payoff_scale, motive_scale = args.appraisal_scales
 
         fixed = args.governor == "fixed"
         if fixed:
@@ -635,6 +660,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             "payoff_scale": payoff_scale,
             "motive_scale": motive_scale,
         }
+        # Only when given, so a run with computed scales has the JSON it had before.
+        if args.appraisal_scales is not None:
+            config["appraisal_scales_source"] = "given"
         # Only with the scale on, so a scale-off run's JSON is as before.
         if scale is not None:
             config["epsilon_scale"] = {"unit": scale.unit, "payoff_floor": scale.payoff_floor}
@@ -664,7 +692,8 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"({', '.join(config['candidate_ids'])}; baseline: {NOOP_BASELINE.skill_id})")
         print(f"gates: {config['gates']}   nothing admitted: {args.no_selection}   "
               f"MetaMo commit: {config['metamo_commit']}")
-        print(f"appraisal scales: payoff={payoff_scale:.3f}  motive={motive_scale:.3f}")
+        print(f"appraisal scales: payoff={payoff_scale:.3f}  motive={motive_scale:.3f}"
+              + ("  (given)" if args.appraisal_scales is not None else ""))
         if fixed:
             print(f"governor: fixed ({_weights_text(args.fixed_signal.weights)}  "
                   f"eps={args.fixed_signal.pds_epsilon:g}  "

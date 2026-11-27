@@ -532,3 +532,47 @@ def test_too_few_cvar_samples_is_a_usage_error(capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "--cvar-samples must be >= 10 when CVaR is used" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# Given appraisal scales
+# ---------------------------------------------------------------------------
+
+
+def test_given_appraisal_scales_reach_the_governor(tmp_path, monkeypatch):
+    seen: Dict[str, Any] = {}
+    real_make = lunar_demo.make_lunar_lander_governor
+
+    def recording_make(**kwargs: Any):
+        seen.update(kwargs)
+        return real_make(**kwargs)
+
+    monkeypatch.setattr(lunar_demo, "make_lunar_lander_governor", recording_make)
+    data = run_json(tmp_path, "given", ["--appraisal-scales", "50,120"])
+    assert (seen["payoff_scale"], seen["motive_scale"]) == (50.0, 120.0)
+    assert (data["config"]["payoff_scale"], data["config"]["motive_scale"]) == (50.0, 120.0)
+    assert data["config"]["appraisal_scales_source"] == "given"
+
+
+def test_the_computed_scales_given_back_reproduce_the_run(tmp_path):
+    """Giving the scales a run computed itself changes nothing but the config marker."""
+    computed = run_json(tmp_path, "computed", [])
+    scales = f"{computed['config']['payoff_scale']!r},{computed['config']['motive_scale']!r}"
+    given = run_json(tmp_path, "given", ["--appraisal-scales", scales])
+    assert given["steps"] == computed["steps"]
+    assert given["summary"] == computed["summary"]
+    assert given["config"].pop("appraisal_scales_source") == "given"
+    assert given["config"] == computed["config"]
+
+
+def test_without_given_scales_the_json_has_no_scales_marker(noop_run):
+    _, data, _ = noop_run
+    assert "appraisal_scales_source" not in data["config"]
+
+
+@pytest.mark.parametrize("scales", ["50", "50,120,3", "a,b", "0,120", "-5,120", "nan,120", "inf,120"])
+def test_invalid_appraisal_scales_are_a_usage_error(scales, capsys):
+    with pytest.raises(SystemExit) as raised:
+        lunar_demo.main([f"--appraisal-scales={scales}", "--candidates", "ci", "--steps", "1"])
+    assert raised.value.code == 2
+    assert "--appraisal-scales needs two positive numbers" in capsys.readouterr().err
