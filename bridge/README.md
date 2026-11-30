@@ -425,13 +425,17 @@ Four weight objects meet in the loop, and they answer different questions:
 |---|---|---|
 | w_t | MetaMo (`w_meta`) | selection: which admitted skill runs now |
 | Dirichlet(α_MDN(x)) | the MDN's concentration head at context x | CVaR: the weights a skill must be robust to |
-| the MDN support region {w : wᵢ ≤ sᵢ(x)} | the MDN's support head at x | the weights the MDN considers plausible at x |
+| the MDN support region {w : wᵢ ≤ sᵢ(x)} | the MDN's support head at x | the weights the MDN considers plausible at x (reported; restricts nothing) |
 | the pipeline's W_x store | the weights certified skills were selected with at x | the PDS and CDS region, when a context recurs |
 
 **The rule.** MetaMo chooses the weights used now; the MDN supplies the
-weights a skill must be robust to. A CVaR certificate at x speaks for the
-weights the Dirichlet puts its mass on, which the support region bounds, so it
-covers w_t only if w_t lies inside that region.
+weights a skill must be robust to. CVaR samples those weights from the MDN's
+Dirichlet, Dirichlet(α_MDN(x)), over the whole simplex
+(`certification/cvar_test.py`). The support region comes from a separate head
+of the MDN and does not restrict those samples: at seed 1's start observation
+(concentration (37.1, 14.0), support (0.774, 0.325)), 43 % of them lie outside
+it. The support-region check is reported separately, as whether w_t lies where
+the MDN considers weights plausible; it changes no CVaR value and no verdict.
 
 **The membership test** is `inside_support_region(w, s)` in `weights.py`: inside
 when wᵢ ≤ sᵢ for every i, within 1e-6. It is the definition goal decomposition
