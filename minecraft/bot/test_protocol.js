@@ -38,10 +38,67 @@ async function main() {
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
     const bot = new EventEmitter();
-    bot.entity = { position: { x: 0, y: 64, z: 0 } };
+    const position = (x, y, z) => ({
+      x,
+      y,
+      z,
+      distanceTo(other) {
+        return Math.hypot(this.x - other.x, this.y - other.y, this.z - other.z);
+      },
+      offset(dx, dy, dz) {
+        return position(this.x + dx, this.y + dy, this.z + dz);
+      },
+    });
+    bot._client = new EventEmitter();
+    bot.entity = {
+      position: position(68, 64, -2),
+      attributes: {},
+      effects: {},
+    };
     bot.health = 20;
     bot.food = 20;
-    bot.inventory = { items: () => [] };
+    bot.time = { age: 12000 };
+    bot.registry = { effects: {} };
+    const items = [
+      { name: "emerald", count: 20 },
+      { name: "bow", count: 1 },
+      { name: "arrow", count: 8 },
+      { name: "iron_block", count: 4 },
+      { name: "carved_pumpkin", count: 1 },
+    ];
+    bot.inventory = { items: () => items };
+    const librarian = {
+      name: "villager",
+      position: position(68, 64, -2),
+    };
+    bot.entities = { librarian };
+    bot.openVillager = async () => {
+      const window = {
+        trades: [{
+          outputs: [{ name: "book" }],
+          inputs: [{ name: "emerald" }],
+          realPrice: 5,
+        }],
+        async trade() {
+          items.find((item) => item.name === "emerald").count -= 5;
+          const book = items.find((item) => item.name === "book");
+          if (book) book.count += 1;
+          else items.push({ name: "book", count: 1 });
+        },
+        close() {},
+      };
+      return window;
+    };
+    bot.blockAt = () => ({ light: 0 });
+    bot.waitForChunksToLoad = async () => {};
+    bot.lookAt = async () => {};
+    bot.nearestEntity = () => null;
+    bot.setControlState = (control, enabled) => {
+      if (control === "forward" && enabled) {
+        bot.time.age += 100;
+        bot.emit("time");
+      }
+    };
     bot.loadPlugin = () => {};
     bot.quit = () => bot.emit("end");
     exports.createBot = () => { setImmediate(() => bot.emit("spawn")); return bot; };
@@ -57,6 +114,7 @@ async function main() {
     Module._load = function(request, parent, isMain) {
       if (request === "mineflayer") return require(${JSON.stringify(path.join(mockDir, "mineflayer.js"))});
       if (request === "mineflayer-pathfinder") return require(${JSON.stringify(path.join(mockDir, "mineflayer-pathfinder", "index.js"))});
+      if (request === "prismarine-viewer") return { mineflayer: () => {} };
       return original.apply(this, arguments);
     };
   `);
@@ -74,8 +132,10 @@ async function main() {
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("bot did not start")), 5000);
+      let output = "";
       child.stdout.on("data", (data) => {
-        if (data.toString().includes("Sidecar listening")) {
+        output += data.toString();
+        if (output.includes("Bot spawned at world spawn")) {
           clearTimeout(timer);
           resolve();
         }
@@ -91,23 +151,114 @@ async function main() {
       padding: "x".repeat(1024 * 1024),
     });
     assert.strictEqual(oversized.statusCode, 413);
-    await Promise.all(Array.from({ length: 10 }, () =>
-      request("POST", `${base}/observe`, token, {})));
+    await Promise.all(Array.from({ length: 10 }, (_, index) =>
+      request("POST", `${base}/observe`, token, {
+        message_id: `protocol-observe-${index + 1}`,
+        snapshot_id: "dusk_v1",
+        world_tick: 12000,
+      })));
     const limited = await request("POST", `${base}/observe`, token, {});
     assert.strictEqual(limited.statusCode, 429);
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const first = await request("POST", `${base}/act`, token, {
-      action: "wait",
-      message_id: "one",
+      action: "buy_book",
+      message_id: "protocol-act-11",
       snapshot_id: "dusk_v1",
       world_tick: 12000,
     });
     assert.strictEqual(first.statusCode, 200);
+    assert.strictEqual(first.body.book_price, 5);
+    assert.strictEqual(first.body.book_bought, undefined);
+    assert.strictEqual(first.body.inventory.find((item) => item.id === "book"), undefined);
+
+    const second = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-12",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(second.statusCode, 200);
+    assert.strictEqual(second.body.book_bought, true);
+    assert.strictEqual(second.body.inventory.find((item) => item.id === "book").count, 1);
+    assert.strictEqual(second.body.inventory.find((item) => item.id === "emerald").count, 15);
+
     const replay = await request("POST", `${base}/act`, token, {
       action: "wait",
-      message_id: "one",
+      message_id: "protocol-act-12",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
     });
     assert.strictEqual(replay.statusCode, 409);
+
+    const outOfOrder = await request("POST", `${base}/act`, token, {
+      action: "wait",
+      message_id: "protocol-act-10",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(outOfOrder.body.reason, "out_of_order_message");
+    const stale = await request("POST", `${base}/act`, token, {
+      action: "wait",
+      message_id: "protocol-act-13",
+      snapshot_id: "dusk_v1",
+      world_tick: 11999,
+    });
+    assert.strictEqual(stale.body.reason, "stale_world_tick");
+    const wrongSnapshot = await request("POST", `${base}/act`, token, {
+      action: "wait",
+      message_id: "protocol-act-13",
+      snapshot_id: "other_snapshot",
+      world_tick: 12000,
+    });
+    assert.strictEqual(wrongSnapshot.body.reason, "wrong_snapshot");
+
+    const fast = await request("POST", `${base}/act`, token, {
+      action: "set_trade_hotkeys",
+      message_id: "protocol-act-13",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(fast.body.fast_trading, true);
+    const fastBook = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-14",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(fastBook.body.book_bought, true);
+    assert.strictEqual(fastBook.body.inventory.find((item) => item.id === "book").count, 2);
+
+    const route = await request("POST", `${base}/act`, token, {
+      action: "walk_route",
+      message_id: "protocol-act-15",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(route.statusCode, 200);
+    assert.strictEqual(route.body.status, "ok");
+
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const cure = await request("POST", `${base}/act`, token, {
+      action: "cure_villager",
+      message_id: "protocol-act-16",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(cure.body.reason, "missing_cure_kit");
+    const golem = await request("POST", `${base}/act`, token, {
+      action: "build_golem",
+      message_id: "protocol-act-17",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(golem.body.reason, "must_move_to_perimeter");
+    const shoot = await request("POST", `${base}/act`, token, {
+      action: "shoot",
+      message_id: "protocol-act-18",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(shoot.body.reason, "no_hostile_target");
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));
