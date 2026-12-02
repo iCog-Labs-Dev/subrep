@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import time
 from pathlib import Path
@@ -103,13 +105,85 @@ def _night():
             steps += 1
         duration = time.monotonic() - started
         log_path = Path(__file__).resolve().parents[2] / "minecraft" / "logs" / (run_id + ".jsonl")
-        log_lines = len(log_path.read_text(encoding="utf-8").splitlines()) if log_path.exists() else 0
+        log_records = (
+            [
+                json.loads(line)
+                for line in log_path.read_text(encoding="utf-8").splitlines()
+            ]
+            if log_path.exists()
+            else []
+        )
+        _validate_night_log(log_records)
+        log_lines = len(log_records)
         return run_id, steps, final_state.world_tick, final_state.task_status, duration, log_lines
     finally:
         env.close()
 
 
-def main() -> int:
+def _validate_night_log(records) -> None:
+    previous_tick = None
+    for index, record in enumerate(records):
+        if record.get("action") != "wait":
+            raise RuntimeError("protected-wait log contains a non-wait action")
+        tick_before = record.get("tick_before")
+        tick_after = record.get("tick_after")
+        if (
+            not isinstance(tick_before, int)
+            or isinstance(tick_before, bool)
+            or not isinstance(tick_after, int)
+            or isinstance(tick_after, bool)
+            or tick_after - tick_before != 100
+        ):
+            raise RuntimeError(
+                "protected-wait log step {} did not advance exactly 100 ticks".format(
+                    index
+                )
+            )
+        if previous_tick is not None and tick_before != previous_tick:
+            raise RuntimeError(
+                "protected-wait log step {} is not contiguous".format(index)
+            )
+        previous_tick = tick_after
+
+
+def _validate_night_result(result) -> None:
+    _, steps, final_tick, _, _, log_lines = result
+    if final_tick < 23000:
+        raise RuntimeError(
+            "protected-wait night ended before sunrise at tick {}".format(final_tick)
+        )
+    if log_lines != steps:
+        raise RuntimeError(
+            "protected-wait log has {} lines for {} wait steps".format(
+                log_lines, steps
+            )
+        )
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--night",
+        action="store_true",
+        help="run and validate a full protected-wait night",
+    )
+    args = parser.parse_args(argv)
+    if args.night:
+        result = _night()
+        _validate_night_result(result)
+        run_id, steps, tick, task_status, duration, log_lines = result
+        log_path = Path(__file__).resolve().parents[2] / "minecraft" / "logs" / (
+            run_id + ".jsonl"
+        )
+        print(
+            "run_id={} steps={} final_tick={} task_status={} "
+            "seconds={:.3f} log_lines={}".format(
+                run_id, steps, tick, task_status, duration, log_lines
+            )
+        )
+        print("log={}".format(log_path))
+        return 0
+
     rows, sweep_run_id = _sweep()
     print("\nAction sweep")
     print("action | accepted | refusal | duration_seconds | tick_after | task_payoff")
