@@ -30,6 +30,7 @@ SubRep SkillLibrary
   -> validate exact decision echo         owned by SubRep
   -> save request and response
   -> return decision plus explanation     no skill execution
+     (the decision alone if Omega fails)
 ```
 
 Omega has no selection authority. SubRep deterministically computes the largest
@@ -97,7 +98,7 @@ List items use dotted indexes (`exclusions.0.stage`); the bracket form
 non-binding, restricted to the codes defined in `contracts.py`, and must cite
 evidence relevant to that specific concern. The explanation is at most 1,500
 characters (`MAX_EXPLANATION_CHARS`). One invalid response may be retried; all
-attempts remain in the audit record.
+attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
 
 ## Validation
 
@@ -127,6 +128,53 @@ A paraphrase they do not recognise passes, so a response without findings has no
 errors detected by the checks; it is not proven accurate. A person reviews live
 responses with the review sheet described under
 [Repeated Live Trials](#repeated-live-trials).
+
+### Known Limitations of the Checks
+
+The checks read Omega's free text, so they catch the kinds of wrong statements they
+were written for and no others:
+
+- **Reworded wrong statements pass.** "On efficiency it gains 0.1" passes when the
+  efficiency delta is -0.1, because no check recognises that wording. In a gap review,
+  five of six reworded wrong statements passed.
+- **Omissions pass.** An explanation that leaves out the runner-up, an exclusion, or
+  the main reason for the selection is not flagged.
+- **Some facts are not checked against their field.** For certificate values
+  (admission margin, epsilon), `delta_r`, and risk-budget values, a number only has to
+  appear somewhere in the request: "admission margin is 0.8" passes when 0.8 is a
+  weight and the margin is 0.1. A wrong gate type ("passed the PDS gate") passes too.
+- **Negated and hypothetical clauses are skipped**, so a wrong statement written as one
+  is not checked.
+- **Known false alarm.** A direction word in brackets can be applied to the next
+  number: "deltas of -0.1 on efficiency (a decrease) and 0.8 on safety" is flagged as a
+  wrong safety delta. The response is rejected and corrected on the retry.
+
+A structured-claims design, in which SubRep checks each value Omega states against
+its evidence path, would close the first three; it is deferred.
+
+## When Omega Fails
+
+SubRep's decision never depends on Omega. Every outcome carries `selected_skill_id`,
+`abstain`, and the full `subrep_decision`, whatever its status:
+
+| Status | Meaning | `explanation` |
+|---|---|---|
+| `accepted` / `abstained` | Omega's explanation passed every check | Omega's text |
+| `invalid_response` | Every attempt failed the checks | `None` |
+| `backend_error` | Omega could not be reached or did not answer | `None` |
+
+- An invalid response gets one correction prompt (`invalid_response_retries`).
+- A transport error, such as a dropped connection, is retried once with the same
+  prompt (`backend_error_retries`). A timeout is not retried, because waiting again
+  rarely helps.
+- If a check itself raises an unexpected error, the attempt is recorded as
+  `INTERNAL_VALIDATION_ERROR` and the decision is still returned.
+- A reply whose request ID matches no request sent so far is surfaced at once, so
+  validation rejects it and the correction prompt names the ID, instead of the
+  request waiting out its timeout. A late reply to an earlier request is ignored.
+- Numbers in the prompt are rounded to 12 significant digits, so the model sees
+  `0.82` rather than `0.8200000000000001`. The audit keeps the exact request, and the
+  checks compare against the exact values.
 
 ## Install
 
