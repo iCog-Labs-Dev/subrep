@@ -485,6 +485,8 @@ Vertex enumeration was retired because its cost grows combinatorially with M.
 - `docs/INTEGRATION_REPORT.md`: integration and validation report
 - `docs/METTA_INTEGRATION.md`: MeTTa and Hyperon integration notes
 - `docs/IPS_DR_LOGGED_TRAINING.md`: probability-aware logged-data workflow for IPS/DR checkpoints
+- `docs/subrep_metamo_integration.md`: the MetaMo → SubRep coupling (`bridge/`), and its MO-LunarLander loop
+- `docs/lunar_lander_adaptive_evaluation.md`: frozen, held-out evaluation of adaptive against fixed MetaMo settings on MO-LunarLander
 - [MeTTa Python Integration Guide](https://metta-lang.dev/docs/learn/tutorials/python_use/metta_python_basics.html)
 
 ## Future Work

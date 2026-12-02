@@ -14,6 +14,10 @@ Run:
     python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on \
         --mdn models/lunar_mdn.pth --gates cvar
 
+The frozen, held-out evaluation of this loop against fixed settings and baselines
+is experiments/lunar_lander_adaptive/; its results are in
+docs/lunar_lander_adaptive_evaluation.md.
+
 What to watch:
   * `secur` / `thresh` against `eps` / `alpha`: both budgets tighten as caution
     rises.

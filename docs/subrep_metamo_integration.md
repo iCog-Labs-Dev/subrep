@@ -25,6 +25,9 @@ Relevant code:
 - `external/metamo/` — MetaMo, a pinned git submodule (never edited)
 - `env/minecraft_stub.py` — 6-objective stand-in environment
 - `demo/run_metamo_pipeline.py` — runnable end-to-end demo
+- `demo/run_lunar_lander_metamo.py` — the same loop on MO-LunarLander
+- `experiments/lunar_lander_adaptive/` — the frozen, held-out evaluation of adaptive against fixed
+  settings; results in `docs/lunar_lander_adaptive_evaluation.md`
 - `tests/test_bridge_*.py`, `tests/test_minecraft_stub.py`
 
 ---
@@ -747,6 +750,34 @@ the CVaR verdict alone decides. The admitted record then carries the gate type
 PDS, and its admission margin is the PDS margin, which is negative when CVaR
 admits a skill PDS would reject.
 
+### The held-out evaluation
+
+`experiments/lunar_lander_adaptive/` runs this loop with every setting above frozen in one
+committed file, `experiments/lunar_lander_adaptive/frozen_settings.json`:
+- the double-counted landing;
+- the ε scale;
+- the task-danger risk;
+- PDS deciding, with the trained MDN reported beside it.
+
+It runs on seeds 5000–5049, which no earlier run used.
+
+**What it compares:** the adaptive loop against MetaMo's starting signal held fixed, two ablations
+(weights only, budgets only), random selection among the admitted, no certification, a random
+candidate, `noop` and the PPO pilot.
+
+**Two modes:**
+- the selected skill flies the seed it was certified on;
+- or it flies a held-out start, seed + 10000 (`--execute-seed-offset`).
+
+**What it found:**
+- **Adaptive against fixed settings: no measurable difference** in either mode.
+- **Certified ranking saves 35–45 units of fuel against random selection among the admitted.**
+- **The loop lands about as often as the PPO pilot alone.**
+- **About 65 % of admissions still hold on a start the gates did not see.**
+
+`docs/lunar_lander_adaptive_evaluation.md` has the full results, what limits them, and the
+commands that reproduce them.
+
 ---
 
 ## 6. One step, end to end
@@ -870,11 +901,11 @@ belongs.
 inconsistency — do not collapse it.
 
 `certify_candidate_skills` accepts `cvar_confidence` as a call parameter but has
-**no `epsilon` parameter** (`utils/mdn_runtime_pipeline.py:205-213`). It
+**no `epsilon` parameter** (`utils/mdn_runtime_pipeline.py:279-287`). It
 resolves the PDS budget per candidate via `_candidate_epsilon` →
 `_effective_epsilon`, which reads `candidate.epsilon` and falls back to the
 static `config.pds_epsilon` when that is `None`
-(`utils/mdn_runtime_pipeline.py:301-309`).
+(`utils/mdn_runtime_pipeline.py:423-431`).
 
 So `MetaMoController.certify` stamps `signal.pds_epsilon` onto each candidate
 record before certification, via `_with_epsilon` (`dataclasses.replace` on the
@@ -1008,6 +1039,8 @@ read as five units of payoff in MetaMo's appraisal.
 | `test_spec_score_anchor.py` | — | — | the specification's scores (0.1310, 0.0620, 0.126) via SubRep's own scoring |
 | `test_run_metamo_pipeline.py` | real (smoke) | real (smoke) | the demo: per-episode pipeline, a run across an episode reset |
 | `test_bridge_e2e.py` | **real** | **real** | the full loop |
+| `test_run_lunar_lander_metamo.py` | real and fixed | real | the LunarLander demo: options, JSON, given appraisal scales, held-out execution, default output |
+| `test_lunar_lander_adaptive_evaluation.py` | real, fixed and overridden | real | the held-out evaluation: episode cache equals live flights, held-out starts never reach the gates, the freeze check, every arm, the statistics and every summary metric |
 
 The bridge-level files above each substitute a fake for at least one half of the system, so
 coupling bugs between the halves are invisible to them. `test_bridge_e2e.py`
@@ -1033,7 +1066,7 @@ result of "13 skipped" means the submodule is not resolving — check §3.
 
 Recorded from a full run of the suite and the demo, seed 42.
 
-**Suite:** `pytest tests/ -q` → **1154 passed, 2 xfailed, 0 failed**
+**Suite:** `SUBREP_REQUIRE_METAMO=1 pytest tests/ -q` → **1400 passed, 2 xfailed, 0 skipped**
 (MetaMo `4171b1d`). `test_bridge_e2e.py` alone: 11 passed.
 
 **Budgets tighten together, never diverge.** Over a threatening run (the e2e
@@ -1134,6 +1167,16 @@ gains is not addressed here.
    LunarLander was the risk signal, not the gains: with `--risk task`, ε
    recovers to 0.37 after landings (see "Feeding MetaMo the task danger").
    Retuning the budget gains is not addressed here.
+8. **On LunarLander, the test bed limits what adaptation can show.** The
+   held-out evaluation (`docs/lunar_lander_adaptive_evaluation.md`) finds no
+   measurable difference between adaptive and fixed settings, and traces it to
+   the test bed rather than the coupling:
+   - most switch points between candidates lie above the Safety weights MetaMo
+     visits;
+   - the `noop` fallback crashes on every flight, so an abstention is a crash;
+   - the `noop` baseline burns no fuel, so PDS can reject a skill that lands;
+   - a certificate comes from one start, and about 65 % of admissions hold on
+     another.
 
 ---
 

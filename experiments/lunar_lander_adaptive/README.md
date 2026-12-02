@@ -1,7 +1,7 @@
 # Adaptive vs fixed MetaMo settings on LunarLander, against baselines
 
 `run_evaluation.py` runs the MetaMo → SubRep loop on MO-LunarLander in every arm, in two modes,
-from one settings file.
+from one settings file. The final run's results are in `docs/lunar_lander_adaptive_evaluation.md`.
 
 **The arms** (`arms.py`). Every MetaMo-driven arm runs the demo's own loop
 (`demo/run_lunar_lander_metamo.py`, `run_loop`):
@@ -35,6 +35,7 @@ signal SubRep certifies and selects with is overridden.
 - The seeds reserved for the final evaluation (5000–5049, and 15000–15049 for held-out execution) are refused unless the settings are frozen.
 - The script also refuses settings that describe something the code doesn't run, for example another scoring convention or ε unit.
 - `development_settings.json` runs the pipeline on development seeds 1–4, with held-out starts 101–104.
+- `frozen_settings.json` holds the final evaluation's settings: seeds 5000–5049, held-out starts 15000–15049. It was committed alone, before those seeds were flown.
 
 ```bash
 python experiments/lunar_lander_adaptive/run_evaluation.py \
