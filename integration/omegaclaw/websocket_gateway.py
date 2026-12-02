@@ -18,7 +18,7 @@ class OmegaGatewayError(RuntimeError):
     """Base error for live Omega transport failures."""
 
 
-class OmegaGatewayTimeout(OmegaGatewayError):
+class OmegaGatewayTimeout(OmegaGatewayError, TimeoutError):
     """Raised when Omega does not connect or answer before the deadline."""
 
 

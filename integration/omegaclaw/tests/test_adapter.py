@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from integration.omegaclaw.adapter import (
     EXCLUSION_STAGE_RULES,
     OmegaRecommendationAdapter,
@@ -10,6 +12,7 @@ from integration.omegaclaw.adapter import (
     build_recommendation_prompt,
 )
 from integration.omegaclaw.audit import JsonlAuditStore
+from integration.omegaclaw.websocket_gateway import OmegaGatewayError, OmegaGatewayTimeout
 from integration.omegaclaw.contracts import (
     AUDIT_SCHEMA_VERSION,
     EXCLUSION_STAGES,
@@ -205,18 +208,126 @@ def test_rejects_skill_outside_admitted_set_and_records_raw_response(tmp_path):
     assert outcome.raw_response == raw
 
 
-def test_records_backend_error(tmp_path):
+def test_a_timeout_is_recorded_and_not_retried(tmp_path):
     audit_path = tmp_path / "audit.jsonl"
     adapter = OmegaRecommendationAdapter(
-        StaticBackend(error=TimeoutError("backend unavailable")),
+        StaticBackend(error=OmegaGatewayTimeout("Omega did not answer")),
         JsonlAuditStore(audit_path),
     )
 
     outcome = adapter.recommend(_request())
 
     assert outcome.status == "backend_error"
-    assert "backend unavailable" in outcome.error
+    assert "Omega did not answer" in outcome.error
+    assert len(outcome.attempts) == 1
     assert json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]["status"] == "backend_error"
+
+
+def test_a_transport_error_is_retried_once_with_the_same_prompt(tmp_path):
+    class FlakyBackend:
+        def __init__(self):
+            self.prompts = []
+
+        def complete(self, prompt, request_id, timeout_seconds):
+            self.prompts.append(prompt)
+            if len(self.prompts) == 1:
+                raise OmegaGatewayError("Omega disconnected before the request was sent")
+            return _response()
+
+    backend = FlakyBackend()
+    outcome = OmegaRecommendationAdapter(
+        backend, JsonlAuditStore(tmp_path / "audit.jsonl")
+    ).recommend(_request())
+
+    assert outcome.status == "accepted"
+    assert [attempt["status"] for attempt in outcome.attempts] == ["backend_error", "valid"]
+    assert backend.prompts[0] == backend.prompts[1]
+
+
+def test_transport_retries_can_be_turned_off(tmp_path):
+    adapter = OmegaRecommendationAdapter(
+        StaticBackend(error=OmegaGatewayError("Omega disconnected")),
+        JsonlAuditStore(tmp_path / "audit.jsonl"),
+        backend_error_retries=0,
+    )
+
+    assert len(adapter.recommend(_request()).attempts) == 1
+
+
+def test_negative_transport_retries_are_rejected():
+    with pytest.raises(ValueError, match="backend_error_retries"):
+        OmegaRecommendationAdapter(StaticBackend(), backend_error_retries=-1)
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(StaticBackend(error=OmegaGatewayTimeout("no answer")), id="timeout"),
+        pytest.param(StaticBackend(error=OmegaGatewayError("disconnected")), id="transport"),
+        pytest.param(StaticBackend(response="not-json"), id="invalid-twice"),
+    ],
+)
+def test_the_outcome_keeps_subrep_decision_when_no_explanation_is_accepted(backend, tmp_path):
+    audit_path = tmp_path / "audit.jsonl"
+    outcome = OmegaRecommendationAdapter(backend, JsonlAuditStore(audit_path)).recommend(
+        _request()
+    )
+
+    assert outcome.status in {"backend_error", "invalid_response"}
+    assert outcome.explanation is None
+    assert outcome.selected_skill_id == "safe_skill"
+    assert outcome.abstain is False
+    assert outcome.subrep_decision["selected_skill_id"] == "safe_skill"
+    assert outcome.subrep_decision["selected_score"] == 1.5
+    saved = json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]
+    assert saved["subrep_decision"]["selected_skill_id"] == "safe_skill"
+
+
+def test_an_abstention_is_kept_when_no_explanation_is_accepted(tmp_path):
+    request = RecommendationRequest(
+        request_id="request-1",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        task_context={},
+        objective_weights=(ObjectiveWeight("safety", 0.75), ObjectiveWeight("fuel", 0.25)),
+        risk_budget=RiskBudget(max_certificate_epsilon=0.0),
+        admitted_skills=(),
+    )
+    outcome = OmegaRecommendationAdapter(
+        StaticBackend(error=OmegaGatewayTimeout("no answer")),
+        JsonlAuditStore(tmp_path / "audit.jsonl"),
+    ).recommend(request)
+
+    assert outcome.status == "backend_error"
+    assert outcome.selected_skill_id is None
+    assert outcome.abstain is True
+    assert outcome.subrep_decision["reason_code"] == "NO_ADMISSIBLE_SKILLS"
+
+
+def test_an_error_inside_the_checks_is_recorded_and_the_decision_still_returned(
+    tmp_path, monkeypatch
+):
+    import integration.omegaclaw.adapter as adapter_module
+
+    def broken_check(request, raw_response):
+        raise ZeroDivisionError("float division by zero")
+
+    monkeypatch.setattr(adapter_module, "assess_raw_response", broken_check)
+    audit_path = tmp_path / "audit.jsonl"
+    adapter = OmegaRecommendationAdapter(
+        StaticBackend(response=_response()), JsonlAuditStore(audit_path)
+    )
+
+    outcome = adapter.recommend(_request())
+
+    assert outcome.status == "invalid_response"
+    assert outcome.selected_skill_id == "safe_skill"
+    assert outcome.attempts[0]["findings"][0]["code"] == "INTERNAL_VALIDATION_ERROR"
+    assert outcome.attempts[0]["explanation_checked"] is False
+    assert "ZeroDivisionError" in outcome.error
+    assert (
+        json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]["status"]
+        == "invalid_response"
+    )
 
 
 def test_backend_value_error_is_not_misclassified_as_invalid_response(tmp_path):
@@ -229,6 +340,7 @@ def test_backend_value_error_is_not_misclassified_as_invalid_response(tmp_path):
 
     assert outcome.status == "backend_error"
     assert "transport configuration failed" in outcome.error
+    assert len(outcome.attempts) == 2  # one retry, then the error stands
 
 
 def test_accepts_explicit_abstention(tmp_path):
