@@ -22,7 +22,8 @@ paired by seed. Writes, under --out (default runs/lunar_lander_adaptive/<setting
   episodes.json            the episode cache, reused when its seeds match
   <mode>/<arm>.json        config, every step, summary
   <mode>/<arm>.txt         the loop's printed rows
-  run_info.json            settings, their hash, the commit, the git status, frozen or not
+  run_info.json            settings, their hash, the commit, the git status, frozen or not,
+                           and the platform and package versions
 """
 
 from __future__ import annotations
@@ -32,10 +33,12 @@ import contextlib
 import hashlib
 import io
 import json
+import platform
 import subprocess
 import sys
 import time
 from collections import Counter
+from importlib import metadata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -74,6 +77,15 @@ REQUIRED = (
     "arms", "primary_comparison", "random_arm_seed", "ppo_skill", "safety_weight_bands",
     "evaluation_seeds", "held_out_execution_offset",
 )
+# Recorded with every run: flight results differ slightly by platform. Each
+# entry lists the distribution names the package is published under.
+PACKAGES = {
+    "numpy": ("numpy",),
+    "torch": ("torch",),
+    "gymnasium": ("gymnasium",),
+    "mo-gymnasium": ("mo-gymnasium", "mo_gymnasium"),
+    "box2d": ("box2d", "box2d-py", "Box2D"),
+}
 
 
 class SettingsError(ValueError):
@@ -101,6 +113,20 @@ def freeze_state(path: Path) -> Dict[str, Any]:
         "commit": _git("rev-parse", "HEAD").stdout.strip(),
         "git_status": _git("status", "--porcelain").stdout.splitlines(),
     }
+
+
+def platform_info() -> Dict[str, str]:
+    """The interpreter, the operating system and the package versions the episodes were flown with."""
+    info = {"python": platform.python_version(), "os": platform.platform()}
+    for name, distributions in PACKAGES.items():
+        info[name] = "unknown"
+        for distribution in distributions:
+            try:
+                info[name] = metadata.version(distribution)
+                break
+            except metadata.PackageNotFoundError:
+                continue
+    return info
 
 
 def load_settings(path: Path) -> Dict[str, Any]:
@@ -272,7 +298,7 @@ def run(settings_path: Path, *, allow_unfrozen: bool = False, out: Optional[Path
             (out / mode / f"{arm}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
             (out / mode / f"{arm}.txt").write_text(result["printed"], encoding="utf-8")
     info = {**state, "settings_content": settings, "metamo_commit": lunar_demo.metamo_commit(),
-            "arms": arms, "modes": list(modes), "evaluation_seeds": seeds,
+            "platform": platform_info(), "arms": arms, "modes": list(modes), "evaluation_seeds": seeds,
             "execution_seeds": [s + offset for s in seeds], "runtime_seconds": round(time.time() - start, 1)}
     (out / "run_info.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     return info

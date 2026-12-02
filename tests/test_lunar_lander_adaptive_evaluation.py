@@ -11,9 +11,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import platform
+import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+import numpy as np
 import pytest
 
 import demo.run_lunar_lander_metamo as lunar_demo
@@ -344,3 +347,206 @@ def test_the_evaluation_uses_the_frozen_torch_seed(tmp_path, monkeypatch):
     evaluation.run(write_settings(tmp_path, torch_seed=1), allow_unfrozen=True, out=tmp_path / "out",
                    arms=["adaptive"], modes=["same_seed"])
     assert seeded and set(seeded) == {1}  # not the first evaluation seed, 5
+
+
+# ---------------------------------------------------------------------------
+# The complete metrics report
+# ---------------------------------------------------------------------------
+
+SYNTHETIC_SETTINGS = {"fixed_signal": {"weights": FIXED_WEIGHTS, "epsilon": 0.1, "alpha": 0.1},
+                      "cvar_samples": 1000}
+
+
+def candidate(skill_id: str, delta_r: float, delta_n: Tuple[float, float], admitted: bool,
+              task_failure: bool = False, **extra: Any) -> Dict[str, Any]:
+    return {"skill_id": skill_id, "delta_r": delta_r, "delta_n": list(delta_n),
+            "pds_margin": lunar_demo.pds_margin(delta_r, delta_n), "admitted": admitted,
+            "task_failure": task_failure, **extra}
+
+
+def synthetic_step(candidates: List[Dict[str, Any]], weights: List[float], epsilon: float = 0.1,
+                   alpha: float = 0.1, **extra: Any) -> Dict[str, Any]:
+    return {"step": 0, "seed": 0, "signal": {"weights": weights, "epsilon": epsilon, "alpha": alpha},
+            "candidates": candidates, **extra}
+
+
+def decisions_of(arm: str, steps: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return analysis.decisions(arm, {"steps": steps, "summary": {}}, SYNTHETIC_SETTINGS)
+
+
+class FakeCache:
+    """Flown rows per skill on any start; the noop baseline's payoff sets the task-failure guard."""
+
+    def __init__(self, rows: Dict[str, Tuple[float, Tuple[float, float]]], baseline_payoff: float) -> None:
+        self.rows = rows
+        self.baseline_payoff = baseline_payoff
+        self.data = {"candidate_ids": ["noop", *rows]}
+
+    def execute(self, skill_id: str, seed: int):
+        if skill_id == "noop":
+            return 0.0, np.zeros(2), {"terminal_reward": self.baseline_payoff}
+        delta_r, delta_n = self.rows[skill_id]
+        return delta_r, np.asarray(delta_n, dtype=np.float64), {}
+
+
+def test_the_recomputed_pick_matches_the_recorded_selection(evaluated):
+    for mode in evaluation.MODES:
+        for arm in analysis.ARGMAX_ARMS:
+            for step in read_arm(evaluated, mode, arm)["steps"]:
+                assert analysis.best(analysis.own_admitted(step), step["signal"]["weights"]) == step["selected"]
+    # Equal scores go to the lower skill id, as in the controller.
+    tied = [candidate("b", 1.0, (0.0, 0.0), True), candidate("a", 1.0, (0.0, 0.0), True)]
+    assert analysis.best(tied, [0.5, 0.5]) == "a"
+
+
+def test_a_pick_changed_by_priorities_is_counted():
+    # Under the fixed weights (Safety 0.632) b scores higher; under Safety 0.9, a does.
+    step = synthetic_step([candidate("a", 300.0, (400.0, -200.0), True),
+                           candidate("b", 300.0, (300.0, 0.0), True)], weights=[0.9, 0.1])
+    assert analysis.best(step["candidates"], FIXED_WEIGHTS) == "b"
+    assert analysis.best(step["candidates"], [0.9, 0.1]) == "a"
+    assert decisions_of("adaptive", [step])["picks_changed_by_weights"] == 1
+    assert decisions_of("fixed", [step])["picks_changed_by_weights"] is None
+    assert decisions_of("random_certified", [step])["picks_changed_by_weights"] is None
+
+
+def test_admissions_changed_by_epsilon_are_counted():
+    # c's margin is -60: inside the tolerance at eps 0.3 (90.27), outside at 0.1 (30.09).
+    step = synthetic_step([candidate("c", 50.0, (200.0, -110.0), True),
+                           candidate("d", 0.0, (0.0, 0.0), True)], weights=[0.5, 0.5], epsilon=0.3)
+    eps = decisions_of("adaptive", [step])["epsilon"]
+    assert (eps["admissions_gained"], eps["admissions_lost"], eps["picks_changed"]) == (1, 0, 1)
+    assert decisions_of("adaptive_weights_fixed_budgets", [step])["epsilon"] is None
+    assert decisions_of("random_certified", [step])["epsilon"]["picks_changed"] is None
+
+
+def test_a_pick_changed_by_certification_is_counted(evaluated):
+    step = synthetic_step([candidate("x", 300.0, (400.0, -50.0), False),
+                           candidate("y", 100.0, (50.0, 0.0), True)], weights=[0.5, 0.5])
+    assert decisions_of("adaptive", [step])["picks_changed_by_certification"] == 1
+    # ci: the no-certification arm flies a candidate the gates rejected on every step.
+    summary = analysis.analyse(evaluated)
+    for mode in evaluation.MODES:
+        d = summary["modes"][mode]["arms"]["no_certification"]["decisions"]
+        assert d["flew_a_skill_the_gates_rejected"] == len(SEEDS)
+        assert d["picks_changed_by_certification"] == len(SEEDS)
+
+
+def test_rejections_split_guard_and_pds(evaluated):
+    summary = analysis.analyse(evaluated)
+    rejections = summary["modes"]["same_seed"]["arms"]["adaptive"]["decisions"]["rejections"]
+    assert rejections["pds"] == 0  # ci: every candidate fails the task
+    assert rejections["task_failure_guard"] == rejections["task_failures_total"] > 0
+    step = synthetic_step([candidate("p", 0.0, (0.0, -100.0), False),
+                           candidate("g", -200.0, (0.0, 0.0), False, task_failure=True)], weights=[0.5, 0.5])
+    assert decisions_of("adaptive", [step])["rejections"]["task_failure_guard"] == 1
+    assert decisions_of("adaptive", [step])["rejections"]["pds"] == 1
+
+
+def test_budget_saturation_counts():
+    steps = [synthetic_step([], [0.5, 0.5], epsilon=e, alpha=a)
+             for e, a in ((0.0, 0.05), (0.5, 0.5), (0.1, 0.1))]
+    bounds = decisions_of("adaptive", steps)["budget_bounds"]
+    assert (bounds["epsilon_zero"], bounds["epsilon_max"], bounds["alpha_floor"], bounds["alpha_max"]) == (1, 1, 1, 1)
+    assert bounds["bounds"]["alpha"] == [0.05, 0.5]  # the floor keeps 50 of 1000 samples in the tail
+
+
+def test_score_gap_and_regret():
+    two = synthetic_step([candidate("a", 10.0, (0.0, 0.0), True), candidate("b", 4.0, (0.0, 0.0), True),
+                          candidate("c", 99.0, (0.0, 0.0), False)], weights=[0.5, 0.5])
+    one = synthetic_step([candidate("a", 10.0, (0.0, 0.0), True)], weights=[0.5, 0.5])
+    gap = analysis.score_gap([two, one])
+    assert (gap["min"], gap["steps_with_two_or_more"], gap["steps_with_one"]) == (6.0, 1, 1)
+
+    # The noop baseline crashes (payoff -100): "good" lands (payoff 100); "crash_high" still fails
+    # the task (payoff -50) yet scores higher, so it is never the reference.
+    cache = FakeCache({"good": (200.0, (100.0, -50.0)), "crash_high": (50.0, (900.0, 0.0))}, -100.0)
+
+    def flown(delta_r: float, delta_n: Tuple[float, float]) -> Dict[str, Any]:
+        return synthetic_step([], [0.5, 0.5], flown_delta_r=delta_r, flown_delta_n=list(delta_n))
+
+    result = analysis.regret([flown(200.0, (100.0, -50.0)), flown(0.0, (0.0, 0.0)), flown(50.0, (900.0, 0.0))],
+                             cache, FIXED_WEIGHTS)
+    assert result["max"] == pytest.approx(225.0)  # flying noop forgoes good's 200 + 50 - 25
+    assert result["min"] == pytest.approx(-275.0)  # the task-failing skill scored 500
+    assert (result["steps_with_regret"], result["steps_below_zero"]) == (1, 1)
+
+
+def test_prediction_error_is_zero_on_same_seed(evaluated):
+    summary = analysis.analyse(evaluated)
+    arms = summary["modes"]["same_seed"]["arms"]
+    assert arms["no_certification"]["prediction"]["selected_steps"] == len(SEEDS)
+    for arm in METAMO_ARMS:
+        p = arms[arm]["prediction"]
+        if p["selected_steps"]:
+            assert all(v == 0.0 for v in p["mean_abs_error"].values())
+            assert p["certified_landing_flown_not"] == p["certified_no_landing_flown_landed"] == 0
+
+
+def test_reuse_counts_both_directions_and_per_skill(evaluated):
+    summary = analysis.analyse(evaluated)
+    for arm, m in summary["modes"]["held_out"]["arms"].items():
+        if "reuse" not in m:
+            continue
+        ru, per = m["reuse"], m["reuse"]["per_skill"].values()
+        assert sum(e["admitted"] for e in per) == ru["admissions"]
+        assert sum(e["still_admitted"] for e in per) == ru["admissions_the_gate_also_admits_on_the_held_out_start"]
+        assert sum(e["rejected"] for e in per) == ru["rejections"] > 0
+        assert sum(e["admitted_there_after_rejection"] for e in per) == \
+            ru["rejections_the_gate_would_admit_on_the_held_out_start"]
+        assert sum(e["selected"] for e in per) == ru["selected_steps"]
+    # A candidate rejected on its evaluation start that lands well on the held-out one.
+    cache = FakeCache({"good": (200.0, (100.0, -50.0))}, -100.0)
+    step = synthetic_step([candidate("good", -10.0, (0.0, -500.0), False)], [0.5, 0.5],
+                          execution_seed=105, selected=None, result="crashed")
+    ru = analysis.reuse([step], cache)
+    assert (ru["rejections"], ru["rejections_the_gate_would_admit_on_the_held_out_start"]) == (1, 1)
+
+
+def test_comparisons_list_differing_seeds_and_descriptive_metrics_have_no_verdict(evaluated):
+    summary = analysis.analyse(evaluated)
+    for data in summary["modes"].values():
+        for c in data["comparisons"]:
+            assert len(c["differing_seeds"]) == c["seeds_flying_different_skills"]
+            assert set(c["descriptive"]) == {"flown_delta_r", "flown_safety"}
+            assert all("verdict" not in d for d in c["descriptive"].values())
+            assert "verdict" in c["landed"] and "verdict" in c["flown_fuel"]
+
+
+def test_the_run_records_its_platform(evaluated, tmp_path):
+    info = json.loads((evaluated / "run_info.json").read_text(encoding="utf-8"))
+    assert info["platform"]["python"] == platform.python_version()
+    assert {"os", "numpy", "torch", "gymnasium"} <= set(info["platform"])
+    assert info["platform"]["torch"] != "unknown"
+    # A run recorded before the platform was: still analysed, and says so.
+    older = tmp_path / "older"
+    shutil.copytree(evaluated, older)
+    del info["platform"]
+    (older / "run_info.json").write_text(json.dumps(info), encoding="utf-8")
+    summary = analysis.analyse(older)
+    assert summary["setup"]["platform"] is None
+    assert "- platform: not recorded" in analysis.markdown(summary)
+
+
+def test_the_summary_has_every_section(evaluated):
+    summary = analysis.analyse(evaluated)
+    assert summary["rules"] == analysis.RULES
+    assert summary["setup"]["episodes"]["total"] > 0
+    assert summary["setup"]["evaluation_seeds"] == {"first": 5, "last": 6, "count": 2}
+    assert set(summary["mode_gap"]) == set(ARMS)
+    for data in summary["modes"].values():
+        for arm, m in data["arms"].items():
+            assert {"outcome", "selection"} <= set(m)
+            assert "regret" in m["selection"]
+            if arm in METAMO_ARMS:
+                assert {"decisions", "prediction", "metamo", "mdn_cvar"} <= set(m)
+                assert m["mdn_cvar"] is not None  # the development settings report the MDN
+                # PDS decides alone, so the reported PDS verdict always agrees with the real gates,
+                # also in the no-certification arm, whose own decisions admit everything.
+                assert m["mdn_cvar"]["verdict_disagreements"] == 0
+    text = analysis.markdown(summary)
+    for heading in ("## Setup", "### Headline", "### Outcomes", "### What changed decisions",
+                    "### Selection quality", "### Certificates as predictions", "### MetaMo dynamics",
+                    "### MDN and CVaR side report", "### Paired comparisons", "## Same seed against held out"):
+        assert heading in text
+    assert f"**Rule:** {analysis.RULES}" in text

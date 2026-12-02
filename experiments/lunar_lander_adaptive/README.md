@@ -57,19 +57,49 @@ python experiments/lunar_lander_adaptive/analyse.py runs/lunar_lander_adaptive/d
     > runs/lunar_lander_adaptive/development_settings/summary.md
 ```
 
+**The setup:** the settings as a table, the candidates, the seed ranges, the episodes in the cache,
+the runtime, both commits, the git status, and the platform: the Python, OS and package versions
+`run_evaluation.py` records, since flight results differ slightly by platform.
+
 **Per mode and arm,** it reports:
-- flown results, abstentions and the fallback flown, and mean flown ΔFuel;
-- the admission rate;
-- the CDS / PDS-only split of the admissions. Every record is labelled PDS, so the split comes from the margin: Δr + min Δn ≥ 0 passes CDS too;
-- reuse success on held-out starts: selected skills that land there, and admissions the same gate would also admit there;
-- results per Safety-weight band, and the ranges of ε, α, Securing and the Safety weight.
+- **outcomes:**
+  - flown results;
+  - mean flown Δr, ΔSafety, ΔFuel and episode length;
+  - abstentions, and the fallback flown;
+- **admissions:**
+  - the rate;
+  - the CDS / PDS-only split. Every record is labelled PDS, so the split comes from the margin: Δr + min Δn ≥ 0 passes CDS too;
+  - the rejections by the task-failure guard and by PDS;
+- **what changed decisions:**
+  - picks the weights changed (against the fixed starting weights, on the same admitted set);
+  - admissions gained or lost, and picks changed, by the budget (against the fixed ε);
+  - picks certification changed (the best of all candidates against the best admitted);
+  - the steps where ε or α sat at a bound.
+
+  A count that is 0 by construction in an arm (the weights in a fixed-weight arm, for example) shows as "—";
+- **selection quality:**
+  - results and selections per Safety-weight band;
+  - the score gap between the selected skill and the runner-up;
+  - regret: the best score on the start flown, among the skills that don't fail the task and the noop baseline, minus the flown skill's score, under the step's weights. The policy arms use the fixed starting weights;
+- **certificates as predictions:**
+  - the selected skill's certified Δr, ΔSafety and ΔFuel against the flown ones, and landings gained or lost. On the same seed this must be 0;
+  - on held-out starts, reuse in both directions: admissions the same gate would also admit there, and rejections it would admit there;
+  - reuse per skill;
+- **MetaMo:** the feedback it received (risk, novelty, conduciveness, effort), and the Securing, Threshold and Approach ranges;
+- **the MDN and CVaR side report:** each gate's admissions, CVaR admissions that PDS rejects, verdict disagreements, and the steps whose weights lie inside the MDN region;
+- **the ranges** of ε, α, Securing and the Safety weight.
 
 **Paired per-seed comparisons:** the settings' primary comparison first, then the secondary ones.
-For landed (0/1) and flown ΔFuel, each gives the mean difference, a 95 % bootstrap interval
-(10 000 resamples, fixed seed), the two-sided sign test, and the number of seeds where the two arms
-flew different skills.
+- **For landed (0/1) and flown ΔFuel,** each gives:
+  - the mean difference;
+  - a 95 % bootstrap interval (10 000 resamples, fixed seed);
+  - the two-sided sign test;
+  - the number of seeds where the two arms flew different skills, and those seeds.
+- **Flown Δr and ΔSafety** get the same numbers, without a verdict.
+- **Each arm on the same seed against held-out starts:** landed, flown fuel and flown Δr.
 
 **Interpretation rules, fixed before any result is read:**
+- only landed and flown fuel carry a verdict; every other number is descriptive;
 - a difference counts only if its interval excludes 0 **and** the sign test is below 0.05. The bootstrap alone over-claims when only a few seeds differ: four seeds out of fifty that differ in the same direction usually give an interval that excludes 0, at a sign-test p of 0.125;
 - "no measurable difference" is a valid result;
 - with no seed where the arms flew different skills, the comparison is uninformative.
