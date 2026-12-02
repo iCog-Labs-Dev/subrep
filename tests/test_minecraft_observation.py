@@ -16,10 +16,11 @@ def _digest():
             {"uuid": "1001,0,0,{}".format(index), "health": 20.0, "profession": "minecraft:librarian"}
             for index in range(1, 5)
         ],
-        "zombie": {"present": True},
+        "zombie": {"present": True, "uuid": "1001,0,0,5"},
         "golem_count": 0,
         "hostile_count": 0,
         "raider_count": 0,
+        "raid_active": False,
         "wall_gaps": {
             str(index): "minecraft:oak_fence_gate" if index < 6 else "minecraft:air"
             for index in range(10)
@@ -33,6 +34,15 @@ def _bot(position=(40, 64, 0)):
         "health": 20,
         "food": 14,
         "position": list(position),
+        "armor": 4,
+        "effects": [],
+        "fast_trading": False,
+        "light_samples": [
+            {"position": [68, 64, 1], "light": 4},
+            {"position": [70, 64, 1], "light": 5},
+            {"position": [68, 64, 4], "light": 4},
+            {"position": [70, 64, 4], "light": 5},
+        ],
         "inventory": [
             {"id": "emerald", "count": 20},
             {"id": "torch", "count": 4},
@@ -90,7 +100,7 @@ def test_inventory_counts_and_cure_kit():
         inventory_counts([{"id": "emerald", "count": -1}])
 
 
-def test_tracker_actions_and_refusal():
+def test_tracker_does_not_infer_world_changes_from_actions():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     with_books = _bot()
     with_books["inventory"].append({"id": "enchanted_book", "count": 3})
@@ -102,29 +112,142 @@ def test_tracker_actions_and_refusal():
     for _ in range(4):
         tracker.apply_action("cure_villager", True)
     state = tracker.state
-    assert state.books_delivered == 3
-    assert state.lit_fraction == pytest.approx(0.36)
-    assert state.wall_fraction == pytest.approx(0.7)
-    assert state.cured_villagers == 1
-    assert state.zombie_villagers == 0
-    assert state.fast_trading is True
+    assert state.books_delivered == 0
+    assert state.lit_fraction == pytest.approx(0.3)
+    assert state.wall_fraction == pytest.approx(0.6)
+    assert state.cured_villagers == 0
+    assert state.zombie_villagers == 1
+    assert state.fast_trading is False
     assert state.reputation == 0.5
+    fast_observation = _bot()
+    fast_observation["fast_trading"] = True
+    assert tracker.update_from_observation(fast_observation, 12000).fast_trading is True
     before = tracker.state
     tracker.apply_action("build_gate", False)
     assert tracker.state == before
 
 
-def test_interleaved_actions_reset_progress():
+def test_tracker_progress_requires_observed_world_state():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     tracker.apply_action("cure_villager", True)
     tracker.apply_action("wait", True)
     tracker.apply_action("cure_villager", True)
-    assert tracker.state.cure_progress == 1
+    assert tracker.state.cure_progress == 0
+
+
+def test_tracker_maps_live_world_and_player_effect_observations():
+    tracker = StateTracker(
+        build_start_state(_digest(), _bot(), MISSION),
+        MISSION,
+        zombie_uuid="1001,0,0,5",
+    )
+    digest = _digest()
+    digest["zombie"] = {"present": False}
+    digest["villagers"].append(
+        {"uuid": "1001,0,0,5", "health": 20.0, "profession": "minecraft:farmer"}
+    )
+    digest["golem_count"] = 1
+    digest["hostile_count"] = 2
+    digest["raider_count"] = 1
+    digest["raid_active"] = True
+    digest["wall_gaps"] = {
+        str(index): "minecraft:oak_fence_gate" if index < 8 else "minecraft:air"
+        for index in range(10)
+    }
+    digest["chest"]["items"] = [{"id": "minecraft:book", "count": 3}]
+    bot = _bot()
+    bot["armor"] = 6
+    bot["effects"] = [
+        {
+            "effect_id": "minecraft:weakness",
+            "amplifier": 0,
+            "duration_ticks": 120,
+        },
+        {
+            "effect_id": "minecraft:bad_omen",
+            "amplifier": 0,
+            "duration_ticks": 1200,
+        },
+    ]
+    bot["light_samples"] = [
+        {"position": sample["position"], "light": 15}
+        for sample in bot["light_samples"]
+    ]
+
+    state = tracker.update_from_observation(bot, 12345, digest)
+
+    assert state.world_tick == 12345
+    assert state.zombie_villagers == 0
+    assert state.cured_villagers == 1
+    assert state.golems == 1
+    assert state.hostiles == 2
+    assert state.raiders == 1
+    assert state.raid_active is True
+    assert state.raid_waves_left == 0
+    assert state.bad_omen is True
+    assert state.wall_fraction == pytest.approx(0.8)
+    assert state.books_delivered == 3
+    assert state.armor == 6
+    assert state.player_effects[0].effect_id == "minecraft:weakness"
+    assert state.player_effects[0].duration_ticks == 120
+    assert state.reputation == pytest.approx(0.5)
+    assert state.lit_fraction == 1.0
+
+
+def test_absent_zombie_without_matching_villager_is_not_a_cure():
+    tracker = StateTracker(
+        build_start_state(_digest(), _bot(), MISSION),
+        MISSION,
+        zombie_uuid="1001,0,0,5",
+    )
+    digest = _digest()
+    digest["zombie"] = {"present": False}
+    state = tracker.update_from_observation(_bot(), 12100, digest)
+    assert state.cured_villagers == 0
+    assert state.reputation == pytest.approx(0.5)
+
+
+def test_raid_clear_uses_observed_raid_and_raider_state():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    digest = _digest()
+    digest["raid_active"] = True
+    digest["raider_count"] = 2
+    state = tracker.update_from_observation(_bot(), 12100, digest)
+    assert state.raid_waves_left == 0
+    assert state.raid_outcome == "none"
+
+    digest["raid_active"] = False
+    digest["raider_count"] = 0
+    state = tracker.update_from_observation(_bot(), 12200, digest)
+    assert state.raid_outcome == "won"
+    assert state.hero_of_the_village is False
+    assert state.raid_waves_left == 0
+    assert state.reputation == pytest.approx(0.5)
+
+
+def test_raid_loss_invalidates_contract_when_protected_villagers_die():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    digest = _digest()
+    digest["raid_active"] = True
+    digest["raider_count"] = 2
+    tracker.update_from_observation(_bot(), 12100, digest)
+
+    digest["raid_active"] = False
+    digest["raider_count"] = 0
+    for villager in digest["villagers"]:
+        villager["health"] = 0.0
+    state = tracker.update_from_observation(_bot(), 12200, digest)
+    assert state.raid_outcome == "lost"
+    assert state.hero_of_the_village is False
+    assert state.contract_valid is False
+    assert state.trading_access is False
 
 
 def test_fast_trading_uses_one_buy_step():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
-    tracker.apply_action("set_trade_hotkeys", True)
+    fast_observation = _bot()
+    fast_observation["fast_trading"] = True
+    tracker.update_from_observation(fast_observation, 12000)
     tracker.apply_action("buy_book", True)
     assert tracker.state.trade_progress == 0
 
@@ -133,6 +256,7 @@ def test_price_result_is_action_specific():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     tracker.apply_action("buy_book", True, result={"price": 5})
     assert tracker.state.book_price == 5
+    assert tracker.state.reputation == 0.5
     tracker.apply_action("wait", True, result="done")
 
 

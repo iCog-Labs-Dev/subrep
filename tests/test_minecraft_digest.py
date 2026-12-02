@@ -3,7 +3,15 @@ from __future__ import annotations
 import hashlib
 import json
 
-from env.minecraft.digest import AREAS_PATH, canonical_digest_payload, digest_for, _entity_from_line
+from env.minecraft import areas
+from env.minecraft.digest import (
+    AREAS_PATH,
+    _digest_payload,
+    _entity_from_line,
+    _probe_block,
+    canonical_digest_payload,
+    digest_for,
+)
 
 
 LIBRARIAN = (
@@ -38,7 +46,7 @@ def _observation():
         {
             (32, 64, 0): {"id": "torch", "items": []},
             (40, 64, 0): {"id": "torch", "items": []},
-            (55, 64, 0): {"id": "chest", "items": []},
+            areas.delivery_chest(): {"id": "minecraft:chest", "items": []},
         }
     )
     return {
@@ -81,3 +89,57 @@ def test_real_entity_lines_are_categorized() -> None:
     ]
     assert observation["entities"][2]["health"] == 20.0
     assert observation["entities"][3]["health"] is None
+
+
+def test_block_probe_recognizes_torch_added_to_an_empty_spot(monkeypatch) -> None:
+    class FakeManager:
+        def __init__(self):
+            self.commands = []
+
+        def send_command(self, command):
+            self.commands.append(command)
+
+    responses = iter(("Test failed", "Test passed"))
+    monkeypatch.setattr(
+        "env.minecraft.digest._read_until",
+        lambda manager, predicate, timeout: next(responses),
+    )
+    manager = FakeManager()
+    position = areas.torch_positions()[0]
+
+    block = _probe_block(manager, position)
+
+    assert block == {"id": "minecraft:torch", "items": []}
+    assert manager.commands == [
+        "execute if block {} {} {} minecraft:air".format(*position),
+        "execute if block {} {} {} minecraft:torch".format(*position),
+    ]
+
+
+def test_digest_counts_hostiles_and_raiders_in_village_bounds() -> None:
+    observation = _observation()
+    observation["entities"].extend(
+        [
+            _entity_from_line(
+                '[12:00:00 INFO]: Skeleton has the following entity data: '
+                '{id: "minecraft:skeleton", UUID: [I; 1, 0, 0, 1], '
+                'Pos: [62.0d, 64.0d, 0.0d], Health: 20.0f}'
+            ),
+            _entity_from_line(
+                '[12:00:00 INFO]: Pillager has the following entity data: '
+                '{id: "minecraft:pillager", UUID: [I; 1, 0, 0, 2], '
+                'Pos: [63.0d, 64.0d, 0.0d], Health: 20.0f}'
+            ),
+            _entity_from_line(
+                '[12:00:00 INFO]: Zombie has the following entity data: '
+                '{id: "minecraft:zombie", UUID: [I; 1, 0, 0, 3], '
+                'Pos: [59.0d, 64.0d, 0.0d], Health: 20.0f}'
+            ),
+        ]
+    )
+
+    payload = _digest_payload(observation, {"raid_active": True})
+
+    assert payload["hostile_count"] == 1
+    assert payload["raider_count"] == 1
+    assert payload["raid_active"] is True

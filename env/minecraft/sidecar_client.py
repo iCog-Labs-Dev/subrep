@@ -98,13 +98,19 @@ class SidecarClient:
                 raise RuntimeError("sidecar rejected an oversized request") from exc
             if exc.code == 429:
                 raise RuntimeError("sidecar rate limit exceeded") from exc
-            if exc.code == 400:
-                try:
-                    result = json.loads(exc.read().decode("utf-8"))
-                except (ValueError, UnicodeDecodeError) as parse_error:
+            try:
+                result = json.loads(exc.read().decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as parse_error:
+                if exc.code == 400:
                     raise RuntimeError("sidecar returned invalid JSON") from parse_error
-                if isinstance(result, dict):
-                    return result
+                result = None
+            if exc.code == 400 and isinstance(result, dict):
+                return result
+            reason = result.get("reason") if isinstance(result, dict) else None
+            if isinstance(reason, str) and reason:
+                raise RuntimeError(
+                    "sidecar returned HTTP {}: {}".format(exc.code, reason)
+                ) from exc
             raise RuntimeError(
                 "sidecar returned HTTP {}".format(exc.code)
             ) from exc

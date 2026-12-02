@@ -1,10 +1,32 @@
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass
 from typing import Any, Dict, Mapping, Tuple
 
 from env.minecraft import areas
 from village_sim.mission import VillageMission
-from village_sim.state import VillageState, dusk_state
+from village_sim.state import (
+    RAID_LOST,
+    RAID_NONE,
+    RAID_WON,
+    TASK_OPEN,
+    VillageState,
+    dusk_state,
+)
+
+
+@dataclass(frozen=True)
+class PlayerEffect:
+    effect_id: str
+    amplifier: int
+    duration_ticks: int
+
+
+@dataclass
+class MinecraftVillageState(VillageState):
+    """Minecraft observation state with live player effects."""
+
+    player_effects: Tuple[PlayerEffect, ...] = ()
 
 
 ITEM_TO_FIELD = {
@@ -102,15 +124,173 @@ def _digest_villagers(payload: Any) -> Dict[str, float]:
     return by_uuid
 
 
-def _bot_values(observation: Any) -> Tuple[float, float, Tuple[int, int, int], Dict[str, int]]:
+def _bot_values(
+    observation: Any,
+) -> Tuple[
+    float,
+    float,
+    Tuple[int, int, int],
+    Dict[str, int],
+    float,
+    Tuple[PlayerEffect, ...],
+    float,
+]:
     data = _mapping(observation, "bot_observation")
-    for key in ("health", "food", "position", "inventory"):
+    for key in (
+        "health",
+        "food",
+        "position",
+        "inventory",
+        "armor",
+        "effects",
+        "light_samples",
+        "fast_trading",
+    ):
         if key not in data:
             raise ValueError("bot_observation is missing {}".format(key))
     health = float(_number(data["health"], "bot_observation.health"))
     food = float(_number(data["food"], "bot_observation.food"))
     position = _position(data["position"], "bot_observation.position")
-    return health, food, position, inventory_counts(data["inventory"])
+    armor = float(_number(data["armor"], "bot_observation.armor"))
+    effects = data["effects"]
+    if not isinstance(effects, list):
+        raise ValueError("bot_observation.effects must be a list")
+    if not isinstance(data["fast_trading"], bool):
+        raise ValueError("bot_observation.fast_trading must be a boolean")
+    player_effects = []
+    for index, effect in enumerate(effects):
+        entry = _mapping(effect, "bot_observation.effects[{}]".format(index))
+        effect_id = entry.get("effect_id")
+        amplifier = _number(
+            entry.get("amplifier"),
+            "bot_observation.effects[{}].amplifier".format(index),
+            True,
+        )
+        duration = _number(
+            entry.get("duration_ticks"),
+            "bot_observation.effects[{}].duration_ticks".format(index),
+            True,
+        )
+        if not isinstance(effect_id, str) or not effect_id.startswith("minecraft:"):
+            raise ValueError("bot_observation effect id must be namespaced")
+        if amplifier < 0 or duration < 0:
+            raise ValueError("bot_observation effect values must not be negative")
+        player_effects.append(PlayerEffect(effect_id, amplifier, duration))
+
+    light_samples = data["light_samples"]
+    if not isinstance(light_samples, list) or not light_samples:
+        raise ValueError("bot_observation.light_samples must be a non-empty list")
+    light_levels = []
+    for index, sample in enumerate(light_samples):
+        entry = _mapping(sample, "bot_observation.light_samples[{}]".format(index))
+        _position(entry.get("position"), "light sample position")
+        light = _number(
+            entry.get("light"),
+            "bot_observation.light_samples[{}].light".format(index),
+            True,
+        )
+        if light < 0 or light > 15:
+            raise ValueError("light sample level must be between 0 and 15")
+        light_levels.append(light)
+    lit_fraction = sum(light_levels) / float(15 * len(light_levels))
+    return (
+        health,
+        food,
+        position,
+        inventory_counts(data["inventory"]),
+        armor,
+        tuple(player_effects),
+        lit_fraction,
+    )
+
+
+def _chest_book_count(payload: Any) -> int:
+    data = _mapping(payload, "digest_payload")
+    chest = _mapping(data.get("chest"), "digest_payload.chest")
+    items = chest.get("items")
+    if not isinstance(items, list):
+        raise ValueError("digest_payload.chest.items must be a list")
+    count = 0
+    for index, item in enumerate(items):
+        entry = _mapping(item, "digest_payload.chest.items[{}]".format(index))
+        item_id = entry.get("id")
+        item_count = _number(
+            entry.get("count"),
+            "digest_payload.chest.items[{}].count".format(index),
+            True,
+        )
+        if not isinstance(item_id, str):
+            raise ValueError("digest_payload chest item id must be a string")
+        if item_id.split(":", 1)[-1] in ("book", "enchanted_book"):
+            count += item_count
+    return count
+
+
+def _update_observed_state(
+    state: VillageState,
+    digest_payload: Any,
+    bot_observation: Any,
+    world_tick: int,
+) -> None:
+    digest = _mapping(digest_payload, "digest_payload")
+    for key in (
+        "villagers",
+        "zombie",
+        "golem_count",
+        "hostile_count",
+        "raider_count",
+        "raid_active",
+        "wall_gaps",
+        "chest",
+    ):
+        if key not in digest:
+            raise ValueError("digest_payload is missing {}".format(key))
+    health, food, position, counts, armor, effects, lit_fraction = _bot_values(
+        bot_observation
+    )
+    villager_by_uuid = _digest_villagers(digest)
+    protected_uuids = areas.protected_villager_uuids()
+    state.world_tick = _number(world_tick, "world_tick", True)
+    state.location = areas.location_of(position)
+    state.route_progress = _route_progress(position)
+    state.player_health = health
+    state.player_food = food
+    state.armor = armor
+    state.player_effects = effects
+    state.fast_trading = bot_observation["fast_trading"]
+    effect_ids = {effect.effect_id for effect in effects}
+    state.bad_omen = "minecraft:bad_omen" in effect_ids
+    state.hero_of_the_village = (
+        state.hero_of_the_village
+        or "minecraft:hero_of_the_village" in effect_ids
+    )
+    state.villager_health = tuple(
+        villager_by_uuid.get(uuid, 0.0) for uuid in protected_uuids
+    )
+    state.trading_access = any(health > 0.0 for health in state.villager_health)
+    zombie = _mapping(digest["zombie"], "digest_payload.zombie")
+    if not isinstance(zombie.get("present"), bool):
+        raise ValueError("digest_payload.zombie.present must be boolean")
+    state.zombie_villagers = 1 if zombie["present"] else 0
+    state.golems = _number(digest["golem_count"], "digest_payload.golem_count", True)
+    state.hostiles = _number(digest["hostile_count"], "digest_payload.hostile_count", True)
+    state.raiders = _number(digest["raider_count"], "digest_payload.raider_count", True)
+    if not isinstance(digest["raid_active"], bool):
+        raise ValueError("digest_payload.raid_active must be boolean")
+    state.raid_active = digest["raid_active"]
+    wall_gaps = _mapping(digest["wall_gaps"], "digest_payload.wall_gaps")
+    gap_total = len(areas.gap_positions())
+    gate_count = sum(
+        value == "minecraft:oak_fence_gate" for value in wall_gaps.values()
+    )
+    state.wall_fraction = gate_count / float(gap_total)
+    state.lit_fraction = lit_fraction
+    state.books_delivered = _chest_book_count(digest)
+    state.golem_progress = 0
+    state.cure_progress = 0
+    state.trade_progress = 0
+    for field, value in counts.items():
+        setattr(state, field, value)
 
 
 def _route_progress(position: Tuple[int, int, int]) -> float:
@@ -128,34 +308,8 @@ def build_start_state(
         if key not in digest:
             raise ValueError("digest_payload is missing {}".format(key))
     tick = _number(digest["tick"], "digest_payload.tick", True)
-    health, food, position, counts = _bot_values(bot_observation)
-    villager_by_uuid = _digest_villagers(digest)
-    protected_uuids = areas.protected_villager_uuids()
-    villager_health = tuple(
-        villager_by_uuid.get(uuid, 0.0) for uuid in protected_uuids
-    )
-    zombie = _mapping(digest["zombie"], "digest_payload.zombie")
-    if not isinstance(zombie.get("present"), bool):
-        raise ValueError("digest_payload.zombie.present must be boolean")
-    wall_gaps = digest["wall_gaps"]
-    if not isinstance(wall_gaps, dict):
-        raise ValueError("digest_payload.wall_gaps must be a dict")
-    gap_total = len(areas.gap_positions())
-    gate_count = sum(value == "minecraft:oak_fence_gate" for value in wall_gaps.values())
-    state = dusk_state(mission)
-    state.world_tick = tick
-    state.location = areas.location_of(position)
-    state.route_progress = _route_progress(position)
-    state.player_health = health
-    state.player_food = food
-    state.villager_health = villager_health
-    state.zombie_villagers = 1 if zombie["present"] else 0
-    state.golems = _number(digest["golem_count"], "digest_payload.golem_count", True)
-    state.hostiles = _number(digest["hostile_count"], "digest_payload.hostile_count", True)
-    state.raiders = _number(digest["raider_count"], "digest_payload.raider_count", True)
-    state.wall_fraction = gate_count / float(gap_total)
-    for field, value in counts.items():
-        setattr(state, field, value)
+    state = MinecraftVillageState(**asdict(dusk_state(mission)))
+    _update_observed_state(state, digest, bot_observation, tick)
     return state
 
 
@@ -164,20 +318,15 @@ class StateTracker:
         self,
         start_state: VillageState,
         mission: VillageMission,
-        golem_build_steps: int = 2,
-        cure_steps: int = 4,
-        trade_steps: int = 2,
-        fast_trade_steps: int = 1,
+        zombie_uuid: str | None = None,
     ) -> None:
         if not isinstance(start_state, VillageState):
             raise ValueError("start_state must be a VillageState")
+        if zombie_uuid is not None and not isinstance(zombie_uuid, str):
+            raise ValueError("zombie_uuid must be a string or None")
         self._state = start_state.copy()
         self._mission = mission
-        # These are simulator dynamics fitted against real-server rollouts.
-        self._golem_build_steps = golem_build_steps
-        self._cure_steps = cure_steps
-        self._trade_steps = trade_steps
-        self._fast_trade_steps = fast_trade_steps
+        self._zombie_uuid = zombie_uuid
 
     @property
     def state(self) -> VillageState:
@@ -186,52 +335,75 @@ class StateTracker:
     def set_task_status(self, status: str) -> None:
         self._state.task_status = status
 
-    def update_from_observation(self, bot_observation: Any, world_tick: int) -> VillageState:
-        health, food, position, counts = _bot_values(bot_observation)
+    def set_world_tick(self, world_tick: int) -> None:
         self._state.world_tick = _number(world_tick, "world_tick", True)
-        self._state.location = areas.location_of(position)
-        self._state.route_progress = _route_progress(position)
-        self._state.player_health = health
-        self._state.player_food = food
-        for field, value in counts.items():
-            setattr(self._state, field, value)
+
+    def update_from_observation(
+        self, bot_observation: Any, world_tick: int, digest_payload: Any = None
+    ) -> VillageState:
+        if digest_payload is None:
+            health, food, position, counts, armor, effects, lit_fraction = _bot_values(
+                bot_observation
+            )
+            self._state.world_tick = _number(world_tick, "world_tick", True)
+            self._state.location = areas.location_of(position)
+            self._state.route_progress = _route_progress(position)
+            self._state.player_health = health
+            self._state.player_food = food
+            self._state.armor = armor
+            self._state.player_effects = effects
+            self._state.fast_trading = bot_observation["fast_trading"]
+            self._state.lit_fraction = lit_fraction
+            for field, value in counts.items():
+                setattr(self._state, field, value)
+        else:
+            previous_raid_active = self._state.raid_active
+            _update_observed_state(
+                self._state, digest_payload, bot_observation, world_tick
+            )
+            self._track_cure(digest_payload)
+            self._track_raid(previous_raid_active)
+            self._invalidate_contract_if_empty()
         return self.state
+
+    def _track_cure(self, digest_payload: Any) -> None:
+        digest = _mapping(digest_payload, "digest_payload")
+        zombie = _mapping(digest["zombie"], "digest_payload.zombie")
+        if zombie["present"]:
+            zombie_uuid = zombie.get("uuid")
+            if not isinstance(zombie_uuid, str):
+                raise ValueError("present zombie must include a string uuid")
+            self._zombie_uuid = zombie_uuid
+            return
+        if self._zombie_uuid is None:
+            return
+        if self._zombie_uuid in _digest_villagers(digest):
+            self._state.cured_villagers += 1
+            self._zombie_uuid = None
+
+    def _track_raid(self, previous_raid_active: bool) -> None:
+        state = self._state
+        if state.raid_active and not previous_raid_active:
+            state.raid_outcome = RAID_NONE
+            state.raid_waves_left = 0
+        elif previous_raid_active and not state.raid_active:
+            if state.villagers_alive == 0:
+                state.raid_outcome = RAID_LOST
+                if state.task_status == TASK_OPEN:
+                    state.contract_valid = False
+            elif state.raiders == 0 and state.raid_outcome == RAID_NONE:
+                state.raid_outcome = RAID_WON
+            state.raid_waves_left = 0
+
+    def _invalidate_contract_if_empty(self) -> None:
+        if self._state.task_status == TASK_OPEN and self._state.villagers_alive == 0:
+            self._state.contract_valid = False
 
     def apply_action(self, action: str, accepted: bool, result: Any = None) -> None:
         if not isinstance(action, str) or not isinstance(accepted, bool):
             raise ValueError("action must be a string and accepted must be boolean")
         if not accepted:
             return
-        if action == "deliver":
-            self._state.books_delivered += self._state.books
-        elif action == "place_torch":
-            self._state.lit_fraction = min(1.0, self._state.lit_fraction + 0.06)
-        elif action == "build_gate":
-            self._state.wall_fraction = min(1.0, self._state.wall_fraction + 0.1)
-        elif action == "cure_villager":
-            self._state.cure_progress += 1
-            if self._state.cure_progress >= self._cure_steps:
-                self._state.cure_progress = 0
-                self._state.cured_villagers += 1
-                self._state.zombie_villagers = max(0, self._state.zombie_villagers - 1)
-        elif action == "build_golem":
-            self._state.golem_progress += 1
-            if self._state.golem_progress >= self._golem_build_steps:
-                self._state.golem_progress = 0
-                self._state.golems += 1
-        elif action == "buy_book":
-            self._state.trade_progress += 1
-            needed = (
-                self._fast_trade_steps
-                if self._state.fast_trading
-                else self._trade_steps
-            )
-            if self._state.trade_progress >= needed:
-                self._state.trade_progress = 0
-        elif action == "cheap_trade":
-            self._state.trade_progress = 0
-        elif action == "set_trade_hotkeys":
-            self._state.fast_trading = True
         if action in ("buy_book", "cheap_trade"):
             if result is not None:
                 result_data = _mapping(result, "result")
@@ -239,13 +411,3 @@ class StateTracker:
                     self._state.book_price = _number(
                         result_data["price"], "result.price", True
                     )
-        if action != "buy_book":
-            self._state.trade_progress = 0
-        if action != "cure_villager":
-            self._state.cure_progress = 0
-        if action != "build_golem":
-            self._state.golem_progress = 0
-        # Reputation stays at the mission start value because live telemetry
-        # does not expose the lead's formula.
-        # The real bot wears no armor, but the mission reports armor 4.0;
-        # this discrepancy remains visible in the reported state.

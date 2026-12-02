@@ -24,6 +24,43 @@ def _number(value: Any, name: str) -> None:
         raise TelemetryError("{} must be between 0 and 20".format(name))
 
 
+def _effects(value: Any) -> None:
+    if not isinstance(value, list):
+        raise TelemetryError("effects must be a list")
+    for index, effect in enumerate(value):
+        if not isinstance(effect, dict):
+            raise TelemetryError("effects[{}] must be a dict".format(index))
+        effect_id = effect.get("effect_id")
+        amplifier = effect.get("amplifier")
+        duration = effect.get("duration_ticks")
+        if not isinstance(effect_id, str) or not effect_id.startswith("minecraft:"):
+            raise TelemetryError(
+                "effects[{}].effect_id must be namespaced".format(index)
+            )
+        if isinstance(amplifier, bool) or not isinstance(amplifier, int) or amplifier < 0:
+            raise TelemetryError(
+                "effects[{}].amplifier must be a non-negative integer".format(index)
+            )
+        if isinstance(duration, bool) or not isinstance(duration, int) or duration < 0:
+            raise TelemetryError(
+                "effects[{}].duration_ticks must be a non-negative integer".format(index)
+            )
+
+
+def _light_samples(value: Any) -> None:
+    if not isinstance(value, list) or not value:
+        raise TelemetryError("light_samples must be a non-empty list")
+    for index, sample in enumerate(value):
+        if not isinstance(sample, dict):
+            raise TelemetryError("light_samples[{}] must be a dict".format(index))
+        _position(sample.get("position"))
+        light = sample.get("light")
+        if isinstance(light, bool) or not isinstance(light, int) or not 0 <= light <= 15:
+            raise TelemetryError(
+                "light_samples[{}].light must be an integer from 0 to 15".format(index)
+            )
+
+
 def _inventory(value: Any) -> None:
     if not isinstance(value, list):
         raise TelemetryError("inventory must be a list")
@@ -43,12 +80,31 @@ def _inventory(value: Any) -> None:
 
 
 def _validate_payload(payload: Dict[str, Any]) -> None:
-    for key in ("position", "health", "food", "inventory"):
+    for key in (
+        "position",
+        "health",
+        "food",
+        "armor",
+        "effects",
+        "light_samples",
+        "raid_active",
+        "fast_trading",
+        "inventory",
+    ):
         if key not in payload:
             raise TelemetryError("telemetry is missing {}".format(key))
     _position(payload["position"])
     _number(payload["health"], "health")
     _number(payload["food"], "food")
+    armor = payload["armor"]
+    if isinstance(armor, bool) or not isinstance(armor, Number) or armor < 0:
+        raise TelemetryError("armor must be a non-negative number")
+    _effects(payload["effects"])
+    _light_samples(payload["light_samples"])
+    if not isinstance(payload["raid_active"], bool):
+        raise TelemetryError("raid_active must be a boolean")
+    if not isinstance(payload["fast_trading"], bool):
+        raise TelemetryError("fast_trading must be a boolean")
     _inventory(payload["inventory"])
 
 

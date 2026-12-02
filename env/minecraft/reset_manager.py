@@ -3,13 +3,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
+import re
 import select
 import fcntl
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
+
+
+ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 ALLOWED_CONSOLE_COMMANDS = frozenset(
@@ -22,8 +28,10 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
         "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
+        "tick unfreeze",
         "time set 12000",
         "time query daytime",
+        "seed",
         "save-all",
         "execute as @e run data get entity @s",
         "data get block 55 64 0",
@@ -98,7 +106,6 @@ _dynamic_probe_positions = tuple(
         for group in (
             _areas["perimeter"]["gap_positions"],
             _areas["torch_positions"],
-            _areas["light_sample_positions"],
             [_areas["settlement"]["delivery_chest"]],
         )
         for position in group
@@ -117,12 +124,15 @@ BLOCK_PROBE_POSITIONS = tuple(
     )
     for position in _dynamic_probe_positions
 )
+BLOCK_PROBE_IDS = ("air", "torch", "oak_fence_gate")
 BLOCK_PROBE_COMMANDS = frozenset(
-    "execute if block {} {} {} minecraft:{}".format(
-        *position,
-        dict(BLOCK_PROBE_POSITIONS)[position],
-    )
+    "execute if block {} {} {} minecraft:{}".format(*position, block_id)
     for position in _dynamic_probe_positions
+    if position != _chest_position
+    for block_id in BLOCK_PROBE_IDS
+)
+TICK_STEP_COMMANDS = frozenset(
+    "tick step {}".format(ticks) for ticks in range(1, 101)
 )
 ALLOWED_CONSOLE_COMMANDS = frozenset(
     {
@@ -134,13 +144,15 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
         "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
+        "tick unfreeze",
         "time set 12000",
         "time query daytime",
+        "seed",
         "save-all",
         "execute as @e run data get entity @s",
         "data get block {} {} {}".format(*_chest_position),
     }
-) | BLOCK_PROBE_COMMANDS | BLOCK_PROBE_COMMANDS
+) | BLOCK_PROBE_COMMANDS | TICK_STEP_COMMANDS
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SERVER_DIR = DEFAULT_ROOT / "minecraft" / "server"
@@ -183,7 +195,7 @@ def make_manifest(snapshot_dir, manifest_path):
     manifest_path = Path(manifest_path).resolve()
     files, top_hash = snapshot_hashes(snapshot_dir)
     manifest = {
-        "snapshot_name": "dusk_v1",
+        "snapshot_name": snapshot_dir.name,
         "source_files": [
             "minecraft/world/dusk_v1_build_commands.txt",
             "minecraft/world/areas.json",
@@ -209,6 +221,8 @@ def verify_snapshot(snapshot_dir, manifest_path):
 
     if not isinstance(manifest, dict):
         raise ValueError("snapshot manifest must be a JSON object")
+    if manifest.get("snapshot_name") != snapshot_dir.name:
+        raise ValueError("snapshot manifest name does not match directory")
     expected_files = manifest.get("files")
     expected_hash = manifest.get("sha256")
     if not isinstance(expected_files, dict) or not isinstance(expected_hash, str):
@@ -273,6 +287,8 @@ class ResetManager:
         self._process = None
         self._bot_process = None
         self._lock_file = None
+        self._output_queue = None
+        self._output_thread = None
 
     def send_command(self, cmd):
         if cmd not in ALLOWED_CONSOLE_COMMANDS:
@@ -282,21 +298,106 @@ class ResetManager:
         self._process.stdin.write(cmd + "\n")
         self._process.stdin.flush()
 
+    def query_game_tick(self, timeout=30):
+        self.send_command("time query daytime")
+        line = self._read_until(lambda value: "The time is " in value, timeout)
+        match = re.search(r"The time is (\d+)", line)
+        if not match:
+            raise RuntimeError("server returned an invalid game tick")
+        return int(match.group(1))
+
+    def query_world_seed(self, timeout=30):
+        self.send_command("seed")
+        line = self._read_until(
+            lambda value: "Seed: [" in value,
+            timeout,
+        )
+        match = re.search(r"Seed:\s*\[(-?\d+)\]", line)
+        if not match:
+            raise RuntimeError("server returned an invalid world seed")
+        return int(match.group(1))
+
+    def wait_for_game_tick(self, target_tick, timeout=30):
+        if isinstance(target_tick, bool) or not isinstance(target_tick, int):
+            raise ValueError("target_tick must be an integer")
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "timed out waiting for game tick {}".format(target_tick)
+                )
+            tick = self.query_game_tick(timeout=remaining)
+            if tick >= target_tick:
+                return tick
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+    def step_game_ticks(self, ticks, timeout=30):
+        """Advance a frozen game by an exact number of server ticks."""
+        if isinstance(ticks, bool) or not isinstance(ticks, int):
+            raise ValueError("ticks must be an integer")
+        if not 1 <= ticks <= 100:
+            raise ValueError("ticks must be between 1 and 100")
+        start_tick = self.query_game_tick(timeout=timeout)
+        target_tick = start_tick + ticks
+        self.send_command("tick step {}".format(ticks))
+        # /tick step runs asynchronously and refreezes on the target tick.
+        # Wait for the game clock to get there instead of issuing an
+        # immediate freeze, which would cancel the remaining ticks.
+        return self.wait_for_game_tick(target_tick, timeout=timeout)
+
+    def _start_output_reader(self):
+        output_queue = queue.Queue()
+        self._output_queue = output_queue
+        stdout = self._process.stdout
+
+        def pump():
+            try:
+                for line in iter(stdout.readline, ""):
+                    output_queue.put(line)
+            finally:
+                output_queue.put(None)
+
+        self._output_thread = threading.Thread(
+            target=pump,
+            name="minecraft-server-output",
+            daemon=True,
+        )
+        self._output_thread.start()
+
+    def collect_output(self, silence_seconds):
+        """Return all server output available before a quiet period."""
+        if self._output_queue is None:
+            raise RuntimeError("server output reader is not running")
+        lines = []
+        while True:
+            try:
+                line = self._output_queue.get(timeout=silence_seconds)
+            except queue.Empty:
+                return lines
+            if line is None:
+                raise RuntimeError("server exited while collecting output")
+            lines.append(line)
+
     def _read_until(self, predicate, timeout):
         if self._process is None or self._process.stdout is None:
             raise RuntimeError("server process is not running")
+        if self._output_queue is None:
+            raise RuntimeError("server output reader is not running")
         deadline = time.monotonic() + timeout
-        stdout = self._process.stdout
-        while time.monotonic() < deadline:
-            remaining = max(0.0, deadline - time.monotonic())
-            ready, _, _ = select.select([stdout], [], [], remaining)
-            if not ready:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 break
-            line = stdout.readline()
-            if not line:
+            try:
+                line = self._output_queue.get(timeout=remaining)
+            except queue.Empty:
+                break
+            if line is None:
                 if self._process.poll() is not None:
                     raise RuntimeError("server exited before expected output")
                 break
+            line = ANSI_PATTERN.sub("", line)
             if predicate(line):
                 return line
         raise TimeoutError("timed out waiting for server output")
@@ -356,6 +457,7 @@ class ResetManager:
             text=True,
             bufsize=1,
         )
+        self._start_output_reader()
         self._read_until(lambda line: "Done (" in line, 180)
 
     def stop(self):
@@ -371,7 +473,45 @@ class ResetManager:
         finally:
             self._process = None
 
-    def reset(self):
+    def _snapshot_paths(self, snapshot_id):
+        if snapshot_id is None:
+            return self.snapshot_dir, self.manifest_path
+        if (
+            not isinstance(snapshot_id, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", snapshot_id) is None
+        ):
+            raise ValueError("snapshot_id must be a simple snapshot name")
+        if (
+            snapshot_id == self.snapshot_dir.name
+            or (
+                snapshot_id == "dusk_v1"
+                and self.snapshot_dir.name != "dusk_v1"
+            )
+        ):
+            return self.snapshot_dir, self.manifest_path
+        return (
+            self.snapshot_dir.parent / snapshot_id,
+            self.manifest_path.parent / "{}_snapshot_manifest.json".format(snapshot_id),
+        )
+
+    def _cleanup_failed_reset(self):
+        self._stop_bot()
+        process = self._process
+        if process is None or process.poll() is not None:
+            self._process = None
+            return
+        try:
+            self.stop()
+        except (RuntimeError, TimeoutError, OSError):
+            try:
+                process.kill()
+                process.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            self._process = None
+
+    def reset(self, snapshot_id=None):
+        snapshot_dir, manifest_path = self._snapshot_paths(snapshot_id)
         started_at = time.monotonic()
         lock_path = self.server_dir / ".subrep-reset.lock"
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -385,13 +525,13 @@ class ResetManager:
         if self._process is not None and self._process.poll() is None:
             self.stop()
         try:
-            verify_snapshot(self.snapshot_dir, self.manifest_path)
+            verify_snapshot(snapshot_dir, manifest_path)
             if self.live_world_dir.is_symlink():
                 raise ValueError("live world directory must not be a symlink")
             if self.live_world_dir.exists():
                 shutil.rmtree(str(self.live_world_dir))
             shutil.copytree(
-                str(self.snapshot_dir),
+                str(snapshot_dir),
                 str(self.live_world_dir),
                 ignore=shutil.ignore_patterns("session.lock"),
                 symlinks=False,
@@ -408,6 +548,9 @@ class ResetManager:
             duration = time.monotonic() - started_at
             print("Reset completed in {:.3f} seconds".format(duration))
             return duration
+        except Exception:
+            self._cleanup_failed_reset()
+            raise
         finally:
             fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_UN)
             self._lock_file.close()

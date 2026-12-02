@@ -43,6 +43,15 @@ class FakeBotHandler(BaseHTTPRequestHandler):
                 "position": [0, 64, 0],
                 "health": 20,
                 "food": 20,
+                "armor": 0,
+                "effects": [],
+                "light_samples": [
+                    {"position": [68, 64, 1], "light": 0},
+                    {"position": [70, 64, 1], "light": 0},
+                    {"position": [68, 64, 4], "light": 0},
+                    {"position": [70, 64, 4], "light": 0},
+                ],
+                "raid_active": False,
                 "inventory": [],
             }
         elif self.path == "/act":

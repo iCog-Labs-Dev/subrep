@@ -23,18 +23,47 @@ class _MinecraftFakeSidecar:
         return {"spawned": True, "token_expires_at": "2099-01-01T00:00:00Z"}
 
     def observe(self, **kwargs):
-        return dict(self.observation)
+        return self._envelope(self.observation, kwargs)
 
     def act(self, action, **kwargs):
-        return dict(self.observation)
+        return self._envelope(self.observation, kwargs)
+
+    @staticmethod
+    def _envelope(payload, kwargs):
+        response = dict(payload)
+        for key in ("message_id", "snapshot_id", "world_tick"):
+            if key in kwargs:
+                response[key] = kwargs[key]
+        return response
 
     def emergency_stop(self):
         return {"status": "ok"}
 
 
 class _MinecraftFakeResetManager:
-    def reset(self):
+    def __init__(self):
+        self.tick = 12000
+
+    def reset(self, snapshot_id=None):
+        self.tick = 12000
         return 0
+
+    def send_command(self, command):
+        pass
+
+    def query_game_tick(self):
+        return self.tick
+
+    def query_world_seed(self):
+        return 987654321
+
+    def wait_for_game_tick(self, target_tick):
+        self.tick = max(self.tick, target_tick)
+        return self.tick
+
+    def step_game_ticks(self, ticks):
+        self.tick += ticks
+        return self.tick
 
     def stop(self):
         pass
@@ -46,6 +75,16 @@ def _minecraft_observation():
         "position": [40, 64, 0],
         "health": 20,
         "food": 14,
+        "armor": 4,
+        "effects": [],
+        "light_samples": [
+            {"position": [68, 64, 1], "light": 4},
+            {"position": [70, 64, 1], "light": 5},
+            {"position": [68, 64, 4], "light": 4},
+            {"position": [70, 64, 4], "light": 5},
+        ],
+        "raid_active": False,
+        "fast_trading": False,
         "inventory": [
             {"id": "minecraft:emerald", "count": 20},
             {"id": "minecraft:torch", "count": 4},
@@ -135,7 +174,12 @@ def env_instance(request):
     elif request.param == "minecraft_village":
         sidecar = _MinecraftFakeSidecar(_minecraft_observation())
         reset_manager = _MinecraftFakeResetManager()
-        digest_patch = patch("env.minecraft.adapter.digest.observe", return_value=_minecraft_digest())
+        digest_patch = patch(
+            "env.minecraft.adapter.digest.observe",
+            side_effect=lambda manager: dict(
+                _minecraft_digest(), tick=manager.tick
+            ),
+        )
         digest_patch.start()
         env = MinecraftVillageEnv(
             seed=42,
