@@ -656,6 +656,51 @@ def test_prompt_contains_all_required_decision_inputs(tmp_path):
     assert adapter.recommend(_request()).status == "accepted"
 
 
+def _request_with_float_noise() -> RecommendationRequest:
+    # 0.2 + 0.8 * 0.8 + 0.2 * -0.1 is 0.8200000000000001 in floating point.
+    skill = SkillEvidence(
+        skill_id="safe_skill",
+        score=0.2 + 0.8 * 0.8 + 0.2 * -0.1,
+        delta_r=0.2,
+        objective_deltas={"safety": 0.8, "fuel": -0.1},
+        gate_type="CDS",
+        admission_margin=0.1,
+        epsilon=0.0,
+        weight_region_type="FULL_SIMPLEX",
+    )
+    return RecommendationRequest(
+        request_id="request-1",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        task_context={},
+        objective_weights=(ObjectiveWeight("safety", 0.8), ObjectiveWeight("fuel", 0.2)),
+        risk_budget=RiskBudget(max_certificate_epsilon=0.0),
+        admitted_skills=(skill,),
+    )
+
+
+def test_prompt_shows_numbers_without_float_noise():
+    request = _request_with_float_noise()
+    assert repr(request.subrep_decision.selected_score) == "0.8200000000000001"
+
+    prompt = build_recommendation_prompt(request)
+    payload = json.loads(
+        prompt.split("SUBREP_REQUEST_JSON_BEGIN\n", 1)[1].split("\nSUBREP_REQUEST_JSON_END", 1)[0]
+    )
+
+    assert "0.8200000000000001" not in prompt
+    assert payload["subrep_decision"]["selected_score"] == 0.82
+
+
+def test_an_explanation_quoting_the_rounded_number_is_accepted(tmp_path):
+    raw = _response(explanation="safe_skill was selected by SubRep with a score of 0.82.")
+
+    outcome = OmegaRecommendationAdapter(
+        StaticBackend(response=raw), JsonlAuditStore(tmp_path / "audit.jsonl")
+    ).recommend(_request_with_float_noise())
+
+    assert outcome.status == "accepted"
+
+
 def _instructions(prompt: str) -> str:
     return prompt.split("Required response shape: ", 1)[0]
 

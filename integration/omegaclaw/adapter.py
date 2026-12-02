@@ -215,7 +215,7 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         "advisory_concerns": [],
     }
     concern_codes = ", ".join(sorted(VALID_ADVISORY_CONCERN_CODES))
-    request_json = json.dumps(request.to_dict(), sort_keys=True, allow_nan=False)
+    request_json = json.dumps(_display(request.to_dict()), sort_keys=True, allow_nan=False)
     response_json = json.dumps(response_shape, sort_keys=True)
     return (
         "You are the explanation stage for a decision SubRep has already made. Do not "
@@ -265,6 +265,25 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         f"{request_json}\n"
         "SUBREP_REQUEST_JSON_END"
     )
+
+
+def _display(value: Any) -> Any:
+    """Numbers as a person would write them: 0.8200000000000001 becomes 0.82.
+
+    Twelve significant digits keep every value the request means and drop float noise,
+    which the model would otherwise copy into its explanation. The audit keeps the exact
+    request, and the checks compare against the exact values.
+    """
+
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, float):
+        return float(f"{value:.12g}")
+    if isinstance(value, dict):
+        return {key: _display(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_display(child) for child in value]
+    return value
 
 
 def _exclusion_rules(request: RecommendationRequest) -> str:
