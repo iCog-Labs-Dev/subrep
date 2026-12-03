@@ -12,7 +12,7 @@ All commands below run **from the repository root**. Each command is one line an
 python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
 ```
 
-Executes all nine registered policies from each of 200 shared starting contexts and saves one measured rollout per policy. **1000 contexts produce 9000 `.npz` records**, provided collection completes successfully. `--episodes` counts starting contexts, not total policy executions. `--seed` controls reproducible starting contexts; `--save-dir` controls the output folder. `--pilot-checkpoint` can override the default `models/pilot_ppo.pt`. Output: `data/raw_mixed/*.npz`. Complete context/policy coverage is required for the comparison and offline filter.
+Executes all nine registered policies from each of 1000 shared starting contexts and saves one measured rollout per policy. **1000 contexts produce 9000 `.npz` records**, provided collection completes successfully. `--episodes` counts starting contexts, not total policy executions. `--seed` controls reproducible starting contexts; `--save-dir` controls the output folder. `--pilot-checkpoint` can override the default `models/pilot_ppo.pt`. Output: `data/raw_mixed/*.npz`. Complete context/policy coverage is required for the comparison and offline filter.
 
 ## 2. Train both comparison models
 
@@ -75,7 +75,7 @@ This optional experiment loads only the saved validation contexts and the policy
 
 Output: `reports/multi_policy/motive_weights.json`. This file stores all evaluated combinations, selected weights, validation split identity, baseline settings, the forced `noop` Fuel constraint, and the code commit/worktree state. Offline and live filtering can use this configuration or explicitly select equal weights with `--equal-weights`. Run tuning only when you want to perform the experiment or update its configuration.
 
-## 6. Evaluate candidate filtering offline
+## 7. Evaluate candidate filtering offline
 
 Choose exactly one weight source:
 
@@ -95,7 +95,7 @@ Supplying neither option or both options is an argument error; there is no silen
 
 Outputs: `reports/multi_policy/filter_metrics.json` (detailed metrics and run provenance) and `reports/multi_policy/results_summary.md` (comparison table, run metadata, and interpretation against simple baselines). The reports identify the weight source, top-K, idle-baseline settings, dataset/split, code commit, and forced `noop` Fuel constraint. The reported execution savings are **counterfactual**: collecting the offline benchmark still executed all nine candidates. Certifiable means passing **either** CDS or PDS checks on measured outcomes. Missed-certifiable rate counts certifiable candidates excluded by the filter.
 
-## 7. Run the live candidate filter
+## 8. Run the live candidate filter
 
 Choose exactly one weight source:
 
