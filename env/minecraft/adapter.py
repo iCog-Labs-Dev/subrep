@@ -267,7 +267,7 @@ class MinecraftVillageEnv:
             refusal = None
         try:
             self._freeze_and_query_tick()
-            digest_payload = self._observe_frozen_tick()
+            self._observe_frozen_tick()
         except (RuntimeError, TimeoutError, ValueError) as error:
             self._link_failure(error)
         # Judge delivery/failure at the action's own tick, before the rest
@@ -283,7 +283,7 @@ class MinecraftVillageEnv:
             if remaining > 0:
                 self.reset_manager.step_game_ticks(remaining)
             final_tick = self._freeze_and_query_tick()
-            digest_payload = self._observe_frozen_tick()
+            self._observe_frozen_tick()
         except (RuntimeError, TimeoutError, ValueError) as error:
             self._link_failure(error)
         self._world_tick = final_tick
