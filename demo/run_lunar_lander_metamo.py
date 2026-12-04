@@ -14,6 +14,10 @@ Run:
     python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on \
         --mdn models/lunar_mdn.pth --gates cvar
 
+The frozen, held-out evaluation of this loop against fixed settings and baselines
+is experiments/lunar_lander_adaptive/; its results are in
+docs/lunar_lander_adaptive_evaluation.md.
+
 What to watch:
   * `secur` / `thresh` against `eps` / `alpha`: both budgets tighten as caution
     rises.
@@ -34,6 +38,16 @@ What to watch:
     candidates each gate alone admits, and `in` says whether MetaMo's weights
     lie inside the MDN's support region {w : w_i <= s_i}. Only `--gates`
     decides admission; the other verdicts are computed beside it.
+  * With `--appraisal-scales PAYOFF,MOTIVE`, the governor uses those scales
+    instead of computing them from the first seed's candidates, so runs that
+    start at different seeds appraise outcomes the same way. The header marks
+    them `(given)`.
+  * With `--execute-seed-offset N`, each step certifies its candidates on its
+    own seed but flies the selected skill from seed + N, a start the gates did
+    not see. The row and the `flown_*` JSON fields are that flight, each step
+    records its `execution_seed`, and the certificate becomes a prediction.
+    By default (N = 0) the selected skill flies the seed it was certified on,
+    so the gate has seen the exact outcome it admits.
 
 Current behaviour the summary measures rather than assumes:
   * MetaMo's caution modulators follow the outcomes rather than pinning at 1.0,
@@ -483,6 +497,21 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
         "the baseline, as before",
     )
     parser.add_argument(
+        "--appraisal-scales",
+        default=None,
+        metavar="PAYOFF,MOTIVE",
+        help="the governor's appraisal scales, each > 0; default: computed from the "
+        "first seed's candidates",
+    )
+    parser.add_argument(
+        "--execute-seed-offset",
+        type=int,
+        default=0,
+        metavar="N",
+        help="fly the selected skill from seed + N instead of the seed its candidates were "
+        "certified on (default 0: the same seed)",
+    )
+    parser.add_argument(
         "--governor",
         choices=("metamo", "fixed"),
         default="metamo",
@@ -525,6 +554,17 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.steps < 1:
         parser.error("--steps must be >= 1")
+    if args.execute_seed_offset < 0:
+        parser.error("--execute-seed-offset must be >= 0")
+    if args.appraisal_scales is not None:
+        text = args.appraisal_scales
+        try:
+            scales = tuple(float(v) for v in text.split(","))
+        except ValueError:
+            scales = ()
+        if len(scales) != 2 or not all(np.isfinite(s) and s > 0.0 for s in scales):
+            parser.error(f"--appraisal-scales needs two positive numbers, PAYOFF,MOTIVE; got {text!r}")
+        args.appraisal_scales = scales
     if args.cvar:
         if args.gates not in (None, "pds-or-cvar"):
             parser.error(f"--cvar is --gates pds-or-cvar; it cannot be combined with --gates {args.gates}")
@@ -582,6 +622,210 @@ def _modulators_text(modulators: Optional[Dict[str, float]]) -> str:
     )
 
 
+class LiveEpisodes:
+    """The episodes the loop needs, flown live on `env`: the demo's default source.
+
+    `evaluate(seed)` scores every candidate against the baseline from `seed`;
+    `execute(skill_id, seed)` flies one policy from `seed`. Any other source
+    with the same two methods (for example a cache of these results) can run
+    the same loop. The last evaluation is kept, so evaluating the first seed
+    for the appraisal scales and again in the loop flies it once.
+    """
+
+    def __init__(self, env: SubRepEnv, candidates: Sequence[CandidatePolicy]) -> None:
+        self.env = env
+        self.candidates = tuple(candidates)
+        self.policies: Dict[str, CandidatePolicy] = {c.skill_id: c for c in self.candidates}
+        self._last: Optional[Tuple[int, Any]] = None
+
+    def evaluate(self, seed: int) -> Tuple[Dict[str, Any], List[Any]]:
+        if self._last is None or self._last[0] != seed:
+            self._last = (seed, evaluate_candidates(self.env, self.candidates, seed=seed))
+        return self._last[1]
+
+    def execute(self, skill_id: str, seed: int) -> Tuple[float, np.ndarray, Dict[str, Any]]:
+        policy = NOOP_BASELINE if skill_id == NOOP_BASELINE.skill_id else self.policies[skill_id]
+        return execute_candidate(self.env, policy, seed=seed)
+
+
+def run_loop(
+    args: argparse.Namespace,
+    episodes: Any,
+    controller: MetaMoController,
+    torch_seed: int,
+) -> List[Dict[str, Any]]:
+    """Run every decision step, print its row, and return the step records.
+
+    Step k evaluates seed `args.seed + k` and flies the selected skill from
+    that seed plus `args.execute_seed_offset`. `episodes` supplies both (see
+    `LiveEpisodes`); `torch_seed` seeds the controller's torch RNG on every
+    step.
+    """
+    seeds = [args.seed + k for k in range(args.steps)]
+    governor = controller.governor
+    scale = controller.epsilon_scale
+    fixed = args.governor == "fixed"
+    task_risk = args.risk == "task"
+    reporting = args.mdn is not None or args.gates != "pds"
+    offset = args.execute_seed_offset
+
+    steps: List[Dict[str, Any]] = []
+    for seed in seeds:
+        baseline_stats, records = episodes.evaluate(seed)
+        flown: Dict[str, Any] = {}
+
+        def outcome_for(selected: Optional[Any], _seed: int = seed + offset) -> SkillOutcome:
+            if selected is None and args.no_selection == "stop":
+                flown.update(skill_id=None, result="stopped", delta_r=0.0,
+                             delta_n=[0.0] * NUM_OBJECTIVES, steps=0)
+                return SkillOutcome(
+                    delta_r=0.0,
+                    delta_n=np.zeros(NUM_OBJECTIVES),
+                    admitted=False,
+                    effort=0.0,
+                )
+            skill_id = NOOP_BASELINE.skill_id if selected is None else selected.skill_id
+            delta_r, delta_n, info = episodes.execute(skill_id, _seed)
+            flown.update(
+                skill_id=skill_id,
+                result=episode_result(info),
+                delta_r=float(delta_r),
+                delta_n=[float(v) for v in delta_n],
+                steps=int(info["steps"]),
+            )
+            return episode_outcome(
+                delta_r, delta_n, info,
+                admitted=selected is not None,
+                task_risk=task_risk,
+            )
+
+        record = controller.step(
+            context=np.asarray(baseline_stats["info"]["start_obs"]),
+            candidate_skills=records,
+            baseline_stats=baseline_stats,
+            outcome_for=outcome_for,
+            seed=torch_seed,
+        )
+
+        # This step's own decisions, from the controller: the pipeline's
+        # verdicts plus the task failures, which never reach the pipeline
+        # and are marked rejected.
+        verdicts = {r.skill_id: bool(r.is_certified) for r in controller.last_records}
+        step_candidates = [
+            {
+                "skill_id": r.skill_id,
+                "delta_r": float(r.delta_r),
+                "delta_n": [float(v) for v in r.delta_n],
+                "pds_margin": pds_margin(r.delta_r, r.delta_n),
+                "admitted": verdicts.get(r.skill_id, False),
+                "landing_success": bool(r.metadata.get("landing_success", False)),
+                "crashed": bool(r.metadata.get("crashed", False)),
+            }
+            for r in records
+        ]
+        if scale is not None:
+            for c, r in zip(step_candidates, records):
+                c["task_failure"] = scale.fails_task(r, baseline_stats)
+        selected = record.selected_skill_id
+        step: Dict[str, Any] = {"step": record.step, "seed": seed}
+        # Only with an offset, so a same-seed run's JSON is as before.
+        if offset:
+            step["execution_seed"] = seed + offset
+        step.update({
+            "signal": {
+                "weights": [float(w) for w in record.weights],
+                "epsilon": float(record.pds_epsilon),
+                "alpha": float(record.cvar_tail_level),
+            },
+            "modulators": (
+                None if fixed else {k: float(v) for k, v in record.modulators.items()}
+            ),
+            "candidate_count": record.candidate_count,
+            "admitted_count": record.admitted_count,
+            "pds_only_admitted": pds_admitted_count(
+                step_candidates, record.pds_epsilon, scale
+            ),
+            "candidates": step_candidates,
+            "selected": selected,
+            "flown_skill_id": flown["skill_id"],
+            "result": flown["result"],
+            "flown_delta_r": flown["delta_r"],
+            "flown_delta_n": flown["delta_n"],
+            "flown_steps": flown["steps"],
+        })
+        if scale is not None:
+            step["pds_tolerance"] = float(record.pds_tolerance)
+            step["task_failures"] = int(record.task_failures)
+        if task_risk and fixed:
+            # The fixed governor does not appraise outcomes, so there is no
+            # stimulus to record; the flown outcome is in the flown_* fields.
+            step["feedback"] = None
+        elif task_risk:
+            stimulus = governor.last_stimulus
+            step["feedback"] = {
+                "admitted": selected is not None,
+                "risk": float(stimulus.risk),
+                "novelty": float(stimulus.novelty),
+                "conduciveness": float(stimulus.conduciveness),
+                "effort": float(stimulus.effort),
+            }
+        if reporting:
+            report_gates(
+                step,
+                controller.pipeline.model,
+                baseline_stats["info"]["start_obs"],
+                args.gates,
+                scale,
+                args.cvar_samples,
+                seed,
+            )
+        steps.append(step)
+
+        if selected is not None:
+            shown = selected
+        elif flown["skill_id"] is None:
+            shown = "STOP"
+        else:
+            shown = "-"
+        weights = step["signal"]["weights"]
+        print(
+            f"{step['step']:>4} {seed:>4} {_modulators_text(step['modulators'])} "
+            f"{step['signal']['epsilon']:>7.4f}"
+            + (f" {step['pds_tolerance']:>6.1f}" if scale is not None else "")
+            + f" {step['signal']['alpha']:>6.3f} "
+            f"{weights[SAFETY]:>6.3f} {weights[1]:>6.3f} "
+            f"{record.admitted_count:>2}/{record.candidate_count:<2}"
+            + (f" {step['task_failures']:>4}" if scale is not None else "")
+            + (
+                f" {step['gate_counts']['pds']:>4} {step['gate_counts']['cvar']:>4} "
+                f"{'yes' if step['w_t_inside_mdn_region'] else 'no':>3}"
+                if reporting else ""
+            )
+            + f"  {shown:<22} {flown['result']:<8} "
+            f"{flown['delta_r']:>+8.1f} {min(flown['delta_n']):>+9.1f}"
+            + (
+                (f" {'n/a':>5}" if fixed else f" {step['feedback']['risk']:>5.2f}")
+                if task_risk else ""
+            )
+        )
+        if args.verbose:
+            for c in step_candidates:
+                if c["admitted"]:
+                    verdict = "admitted"
+                elif c.get("task_failure", False):
+                    verdict = "rejected (task failure)"
+                else:
+                    verdict = "rejected"
+                print(
+                    f"{'':>11}{c['skill_id']:<24} d_r={c['delta_r']:>+7.1f}  "
+                    f"d_n=[{', '.join(f'{v:+.1f}' for v in c['delta_n'])}]  "
+                    f"margin={c['pds_margin']:>+8.1f}  "
+                    + (f"cvar={c['cvar_value']:>+8.1f}  " if reporting else "")
+                    + f"{verdict}"
+                )
+    return steps
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
 
@@ -598,12 +842,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     env = SubRepEnv(seed=seeds[0])
     try:
         candidates = build_candidates(env, kind)
-        policies: Dict[str, CandidatePolicy] = {c.skill_id: c for c in candidates}
+        episodes = LiveEpisodes(env, candidates)
 
-        # The appraisal scales come from the first step's candidates and stay
-        # fixed: the governor takes them once, at construction.
-        first = evaluate_candidates(env, candidates, seed=seeds[0])
-        payoff_scale, motive_scale = appraisal_scales(first[1])
+        # The appraisal scales come from the first step's candidates, unless
+        # given, and stay fixed: the governor takes them once, at construction.
+        # Given scales make a run that starts at another seed appraise outcomes
+        # exactly as one that starts at the seed they were computed on.
+        first = episodes.evaluate(seeds[0])
+        if args.appraisal_scales is None:
+            payoff_scale, motive_scale = appraisal_scales(first[1])
+        else:
+            payoff_scale, motive_scale = args.appraisal_scales
 
         fixed = args.governor == "fixed"
         if fixed:
@@ -635,6 +884,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             "payoff_scale": payoff_scale,
             "motive_scale": motive_scale,
         }
+        # Only when given, so a run with computed scales has the JSON it had before.
+        if args.appraisal_scales is not None:
+            config["appraisal_scales_source"] = "given"
+        # Likewise only for held-out execution.
+        if args.execute_seed_offset:
+            config["execute_seed_offset"] = args.execute_seed_offset
         # Only with the scale on, so a scale-off run's JSON is as before.
         if scale is not None:
             config["epsilon_scale"] = {"unit": scale.unit, "payoff_floor": scale.payoff_floor}
@@ -664,7 +919,8 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"({', '.join(config['candidate_ids'])}; baseline: {NOOP_BASELINE.skill_id})")
         print(f"gates: {config['gates']}   nothing admitted: {args.no_selection}   "
               f"MetaMo commit: {config['metamo_commit']}")
-        print(f"appraisal scales: payoff={payoff_scale:.3f}  motive={motive_scale:.3f}")
+        print(f"appraisal scales: payoff={payoff_scale:.3f}  motive={motive_scale:.3f}"
+              + ("  (given)" if args.appraisal_scales is not None else ""))
         if fixed:
             print(f"governor: fixed ({_weights_text(args.fixed_signal.weights)}  "
                   f"eps={args.fixed_signal.pds_epsilon:g}  "
@@ -678,6 +934,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if scale is not None:
             print(f"epsilon scale: PDS tolerates eps * {scale.unit:g}; candidates with "
                   f"own payoff < {scale.payoff_floor:g} fail the task and are rejected first")
+        if args.execute_seed_offset:
+            print(f"held-out execution: the selected skill flies seed + {args.execute_seed_offset}, "
+                  "a start the gates did not see; the row shows that flight")
         if args.gates == "pds":
             print("alpha is reported but unused: no gate reads it without --cvar")
         if reporting:
@@ -699,160 +958,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(header)
         print("-" * len(header))
 
-        steps: List[Dict[str, Any]] = []
-        for index, seed in enumerate(seeds):
-            baseline_stats, records = (
-                first if index == 0 else evaluate_candidates(env, candidates, seed=seed)
-            )
-            flown: Dict[str, Any] = {}
-
-            def outcome_for(selected: Optional[Any], _seed: int = seed) -> SkillOutcome:
-                if selected is None and args.no_selection == "stop":
-                    flown.update(skill_id=None, result="stopped", delta_r=0.0,
-                                 delta_n=[0.0] * NUM_OBJECTIVES, steps=0)
-                    return SkillOutcome(
-                        delta_r=0.0,
-                        delta_n=np.zeros(NUM_OBJECTIVES),
-                        admitted=False,
-                        effort=0.0,
-                    )
-                policy = NOOP_BASELINE if selected is None else policies[selected.skill_id]
-                delta_r, delta_n, info = execute_candidate(env, policy, seed=_seed)
-                flown.update(
-                    skill_id=policy.skill_id,
-                    result=episode_result(info),
-                    delta_r=float(delta_r),
-                    delta_n=[float(v) for v in delta_n],
-                    steps=int(info["steps"]),
-                )
-                return episode_outcome(
-                    delta_r, delta_n, info,
-                    admitted=selected is not None,
-                    task_risk=args.risk == "task",
-                )
-
-            record = controller.step(
-                context=np.asarray(baseline_stats["info"]["start_obs"]),
-                candidate_skills=records,
-                baseline_stats=baseline_stats,
-                outcome_for=outcome_for,
-                seed=args.seed,
-            )
-
-            # This step's own decisions, from the controller: the pipeline's
-            # verdicts plus the task failures, which never reach the pipeline
-            # and are marked rejected.
-            verdicts = {r.skill_id: bool(r.is_certified) for r in controller.last_records}
-            step_candidates = [
-                {
-                    "skill_id": r.skill_id,
-                    "delta_r": float(r.delta_r),
-                    "delta_n": [float(v) for v in r.delta_n],
-                    "pds_margin": pds_margin(r.delta_r, r.delta_n),
-                    "admitted": verdicts.get(r.skill_id, False),
-                    "landing_success": bool(r.metadata.get("landing_success", False)),
-                    "crashed": bool(r.metadata.get("crashed", False)),
-                }
-                for r in records
-            ]
-            if scale is not None:
-                for c, r in zip(step_candidates, records):
-                    c["task_failure"] = scale.fails_task(r, baseline_stats)
-            selected = record.selected_skill_id
-            step = {
-                "step": record.step,
-                "seed": seed,
-                "signal": {
-                    "weights": [float(w) for w in record.weights],
-                    "epsilon": float(record.pds_epsilon),
-                    "alpha": float(record.cvar_tail_level),
-                },
-                "modulators": (
-                    None if fixed else {k: float(v) for k, v in record.modulators.items()}
-                ),
-                "candidate_count": record.candidate_count,
-                "admitted_count": record.admitted_count,
-                "pds_only_admitted": pds_admitted_count(
-                    step_candidates, record.pds_epsilon, scale
-                ),
-                "candidates": step_candidates,
-                "selected": selected,
-                "flown_skill_id": flown["skill_id"],
-                "result": flown["result"],
-                "flown_delta_r": flown["delta_r"],
-                "flown_delta_n": flown["delta_n"],
-                "flown_steps": flown["steps"],
-            }
-            if scale is not None:
-                step["pds_tolerance"] = float(record.pds_tolerance)
-                step["task_failures"] = int(record.task_failures)
-            if task_risk and fixed:
-                # The fixed governor does not appraise outcomes, so there is no
-                # stimulus to record; the flown outcome is in the flown_* fields.
-                step["feedback"] = None
-            elif task_risk:
-                stimulus = governor.last_stimulus
-                step["feedback"] = {
-                    "admitted": selected is not None,
-                    "risk": float(stimulus.risk),
-                    "novelty": float(stimulus.novelty),
-                    "conduciveness": float(stimulus.conduciveness),
-                    "effort": float(stimulus.effort),
-                }
-            if reporting:
-                report_gates(
-                    step,
-                    pipeline.model,
-                    baseline_stats["info"]["start_obs"],
-                    args.gates,
-                    scale,
-                    args.cvar_samples,
-                    seed,
-                )
-            steps.append(step)
-
-            if selected is not None:
-                shown = selected
-            elif flown["skill_id"] is None:
-                shown = "STOP"
-            else:
-                shown = "-"
-            weights = step["signal"]["weights"]
-            print(
-                f"{step['step']:>4} {seed:>4} {_modulators_text(step['modulators'])} "
-                f"{step['signal']['epsilon']:>7.4f}"
-                + (f" {step['pds_tolerance']:>6.1f}" if scale is not None else "")
-                + f" {step['signal']['alpha']:>6.3f} "
-                f"{weights[SAFETY]:>6.3f} {weights[1]:>6.3f} "
-                f"{record.admitted_count:>2}/{record.candidate_count:<2}"
-                + (f" {step['task_failures']:>4}" if scale is not None else "")
-                + (
-                    f" {step['gate_counts']['pds']:>4} {step['gate_counts']['cvar']:>4} "
-                    f"{'yes' if step['w_t_inside_mdn_region'] else 'no':>3}"
-                    if reporting else ""
-                )
-                + f"  {shown:<22} {flown['result']:<8} "
-                f"{flown['delta_r']:>+8.1f} {min(flown['delta_n']):>+9.1f}"
-                + (
-                    (f" {'n/a':>5}" if fixed else f" {step['feedback']['risk']:>5.2f}")
-                    if task_risk else ""
-                )
-            )
-            if args.verbose:
-                for c in step_candidates:
-                    if c["admitted"]:
-                        verdict = "admitted"
-                    elif c.get("task_failure", False):
-                        verdict = "rejected (task failure)"
-                    else:
-                        verdict = "rejected"
-                    print(
-                        f"{'':>11}{c['skill_id']:<24} d_r={c['delta_r']:>+7.1f}  "
-                        f"d_n=[{', '.join(f'{v:+.1f}' for v in c['delta_n'])}]  "
-                        f"margin={c['pds_margin']:>+8.1f}  "
-                        + (f"cvar={c['cvar_value']:>+8.1f}  " if reporting else "")
-                        + f"{verdict}"
-                    )
+        steps = run_loop(args, episodes, controller, torch_seed=args.seed)
     finally:
         env.close()
 
