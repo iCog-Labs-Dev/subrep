@@ -12,7 +12,7 @@ from datetime import datetime
 from math import isfinite
 from typing import Any
 
-_VALID_GATE_TYPES = {"CDS", "PDS"}
+_VALID_GATE_TYPES = {"CDS", "PDS", "CVAR"}
 _VALID_WEIGHT_REGION_TYPES = {"FULL_SIMPLEX", "MDN_WX"}
 _MDN_AUDIT_FIELDS = (
     "certification_context",
@@ -28,6 +28,13 @@ _EVIDENCE_FIELDS = (
     "lower_bound",
     "return_scale",
     "evidence_ref",
+)
+_CVAR_FIELDS = (
+    "cvar_level",
+    "cvar_value",
+    "cvar_seed",
+    "cvar_weight_samples",
+    "cvar_outcomes",
 )
 
 @dataclass(frozen=True)
@@ -75,6 +82,17 @@ class Certificate:
     lower_bound: float | None = None
     return_scale: float | None = None
     evidence_ref: str | None = None
+    # PDS-CVaR evidence (gate_type "CVAR" only): the tail level, the CVaR
+    # value, the weight-sampling seed and sample count, and the paired
+    # outcomes as rows (delta_r, delta_n_1..M), so a library can recompute
+    # the value from the certificate alone. The schema checks that they are
+    # consistent, not that they match a gate's policy (tail level, minimum
+    # rollouts); like a PDS epsilon, that is the producer's responsibility.
+    cvar_level: float | None = None
+    cvar_value: float | None = None
+    cvar_seed: int | None = None
+    cvar_weight_samples: int | None = None
+    cvar_outcomes: tuple[tuple[float, ...], ...] | None = None
 
     def __post_init__(self) -> None:
         # Normalize gate labels once so downstream query logic is consistent.
@@ -181,6 +199,61 @@ class Certificate:
             validate_mdn_certificate(self)
 
         self._validate_evidence(gate_type)
+        self._validate_cvar(gate_type)
+
+    def _validate_cvar(self, gate_type: str) -> None:
+        """A CVAR certificate must carry everything needed to replay its CVaR.
+
+        It is admitted by the tail of its outcomes under the MDN's weight
+        distribution, not by a confidence bound, so it needs MDN metadata and
+        has no lower_bound. Other gates must not carry CVaR fields at all.
+        """
+        present = [getattr(self, field) is not None for field in _CVAR_FIELDS]
+        if gate_type != "CVAR":
+            if any(present):
+                raise ValueError(f"{gate_type} certificates must not carry CVaR fields")
+            return
+        if not all(present):
+            missing = [field for field, is_set in zip(_CVAR_FIELDS, present) if not is_set]
+            raise ValueError(f"CVAR certificates require {missing}")
+        if self.weight_region_type != "MDN_WX":
+            raise ValueError("CVAR certificates need the MDN's weight distribution, so weight_region_type must be MDN_WX")
+        if float(self.epsilon) != 0.0:
+            raise ValueError("CVAR certificates must have epsilon == 0.0")
+        if self.lower_bound is not None or self.confidence_level is not None:
+            raise ValueError("CVAR certificates are admitted by their CVaR, so lower_bound and confidence_level must be None")
+        self._validate_finite("cvar_level", self.cvar_level)
+        if not 0.0 < float(self.cvar_level) <= 1.0:
+            raise ValueError(f"cvar_level must be in (0, 1], got {self.cvar_level}")
+        for field in ("cvar_seed", "cvar_weight_samples"):
+            value = getattr(self, field)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{field} must be an int, got {value!r}")
+        if self.cvar_seed < 0:
+            raise ValueError(f"cvar_seed must be non-negative, got {self.cvar_seed}")
+        if self.cvar_weight_samples < 10:
+            raise ValueError(f"cvar_weight_samples must be >= 10, got {self.cvar_weight_samples}")
+        self._validate_finite("cvar_value", self.cvar_value)
+        if float(self.cvar_value) < 0.0:
+            raise ValueError(f"cvar_value must be >= 0 for an admitted option, got {self.cvar_value}")
+        if float(self.admission_margin) != float(self.cvar_value):
+            raise ValueError("admission_margin of a CVAR certificate must equal cvar_value")
+        outcomes = _finite_matrix("cvar_outcomes", self.cvar_outcomes)
+        num_objectives = len(self.delta_n)
+        if len(outcomes[0]) != num_objectives + 1:
+            raise ValueError(
+                f"cvar_outcomes rows must be (delta_r, delta_n_1..{num_objectives}), "
+                f"got width {len(outcomes[0])}"
+            )
+        if self.n_rollouts is not None and len(outcomes) != self.n_rollouts:
+            raise ValueError(f"cvar_outcomes has {len(outcomes)} rows but n_rollouts is {self.n_rollouts}")
+        means = [sum(row[i] for row in outcomes) / len(outcomes) for i in range(num_objectives + 1)]
+        recorded = (float(self.delta_r), *self.delta_n)
+        if any(abs(mean - value) > 1e-9 for mean, value in zip(means, recorded)):
+            raise ValueError("delta_r and delta_n of a CVAR certificate must be the means of cvar_outcomes")
+        object.__setattr__(self, "cvar_level", float(self.cvar_level))
+        object.__setattr__(self, "cvar_value", float(self.cvar_value))
+        object.__setattr__(self, "cvar_outcomes", outcomes)
 
     def _validate_evidence(self, gate_type: str) -> None:
         """Check the optional estimation evidence for internal consistency."""
@@ -248,6 +321,16 @@ class Certificate:
             "return_scale": _optional_float(self.return_scale),
             "evidence_ref": self.evidence_ref,
         }
+        # Only CVAR certificates carry these keys, so CDS and PDS records keep
+        # their exact shape.
+        if self.gate_type == "CVAR":
+            d.update({
+                "cvar_level": float(self.cvar_level),
+                "cvar_value": float(self.cvar_value),
+                "cvar_seed": int(self.cvar_seed),
+                "cvar_weight_samples": int(self.cvar_weight_samples),
+                "cvar_outcomes": _optional_matrix_to_list(self.cvar_outcomes),
+            })
         return d
 
     @classmethod
@@ -272,14 +355,16 @@ class Certificate:
             data["motive_names"] = tuple(str(n) for n in raw_names)
         else:
             data["motive_names"] = None
-        for field in _EVIDENCE_FIELDS:
+        for field in _EVIDENCE_FIELDS + _CVAR_FIELDS:
             data.setdefault(field, None)
+        if data["cvar_outcomes"] is not None:
+            data["cvar_outcomes"] = tuple(tuple(row) for row in data["cvar_outcomes"])
         # MeTTa vectors, and some Hyperon versions, return integers as floats;
         # restore whole numbers to int and leave anything else for the
         # constructor to reject.
         if data["rollout_seeds"] is not None:
             data["rollout_seeds"] = tuple(_whole_to_int(s) for s in data["rollout_seeds"])
-        for field in ("seed", "episode_length", "n_rollouts"):
+        for field in ("seed", "episode_length", "n_rollouts", "cvar_seed", "cvar_weight_samples"):
             data[field] = _whole_to_int(data.get(field))
         return cls(**data)
 

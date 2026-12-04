@@ -26,7 +26,7 @@ Tests:
 Fields:
 
 - `skill_id: str`
-- `gate_type: str` (`CDS` or `PDS`, normalized to uppercase)
+- `gate_type: str` (`CDS`, `PDS` or `CVAR`, normalized to uppercase)
 - `delta_r: float`
 - `delta_n: vector<float>` (at least 2 values; length M defines the certificate's objective count)
 - `admission_margin: float` (`>= 0`)
@@ -58,6 +58,22 @@ under contextual MDN/W_x gating:
 The stored MDN/W_x metadata is audit and replay evidence. Runtime skill
 selection can still use the current MDN output for the current context; old
 certificate metadata should not be treated as a live routing decision.
+
+`CVAR` certificates are issued by the village night runner's PDS-CVaR gate
+(paper Definition 3). They are always `MDN_WX`, have `epsilon == 0` and no
+`lower_bound` or `confidence_level`, and add five fields that only they carry
+(in `to_dict` and in MeTTa):
+
+- `cvar_level: float` (the tail level, in `(0, 1]`)
+- `cvar_value: float` (`>= 0`, equal to `admission_margin`)
+- `cvar_seed: int` (`>= 0`) and `cvar_weight_samples: int` (`>= 10`)
+- `cvar_outcomes: matrix<float>` (one row `(delta_r, delta_n_1..M)` per paired
+  rollout; `delta_r` and `delta_n` must be their means)
+
+The skill library recomputes the CVaR from these fields before admitting the
+skill, and admits it at query time only under a Dirichlet `current_alpha`
+that keeps the CVaR non-negative. `query_by_weights` never returns `CVAR`
+certificates, because one weight vector does not describe that distribution.
 
 Validation rules:
 
@@ -185,7 +201,7 @@ Persistence note:
 Behavior policies:
 
 - Duplicate `skill_id` on `add` is rejected (`False`).
-- `query_by_gate_type` normalizes gate type to uppercase.
+- `query_by_gate_type` normalizes gate type to uppercase and accepts `CDS`, `PDS` or `CVAR`.
 - Weight vectors must be valid simplex vectors:
   - length >= 2, matching the certificate's objective count
   - finite

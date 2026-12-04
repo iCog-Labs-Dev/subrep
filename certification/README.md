@@ -9,7 +9,7 @@ storage layer.
 |---|---|
 | `cds_test.py` | Cone-Dominant Subtask gate: `delta_r + min(delta_n) >= 0` |
 | `pds_test.py` | Pareto-Dominant Subtask gate: `delta_r + min(delta_n) >= -epsilon` |
-| `cvar_test.py` | Optional distribution-aware CVaR gate using MDN alpha |
+| `cvar_test.py` | Distribution-aware CVaR gate using MDN alpha; `outcome_cvar` is the paper's PDS-CVaR over paired outcomes, which admits village options as `CVAR` when CDS and PDS fail |
 | `gate.py` | Shared input validation base class |
 
 The gates support full-simplex certification, optional `WeightSet`-restricted certification (legacy
@@ -26,7 +26,9 @@ than enumerating vertices.
 | `metta_storage.py` | Hyperon space-backed certificate store |
 
 Certificates record gate metrics, baseline metadata, environment metadata, and
-optional MDN/W_x audit evidence for contextual certificates.
+optional MDN/W_x audit evidence for contextual certificates. `CVAR` certificates
+also carry their paired outcomes, tail level, seed and sample count, so a skill
+library recomputes the CVaR exactly before admitting the skill.
 
 ## Tests
 

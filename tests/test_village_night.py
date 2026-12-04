@@ -163,3 +163,62 @@ def test_training_the_village_mdn_saves_a_checkpoint_and_manifest(tmp_path):
     assert manifest["held_out"]["feasible_region_rate"] == 1.0
     assert set(manifest["thresholds"]) == {"max_mean_weight_error", "max_weight_error"}
     assert isinstance(manifest["passed"], bool)
+
+
+def _pairs_that_fail_pds_but_pass_cvar(model, option, state, seeds, gamma):
+    """Paired outcomes that hurt motive 5 badly, which the MDN rarely weights."""
+    from types import SimpleNamespace
+
+    pairs = []
+    for i, _ in enumerate(seeds):
+        delta_n = np.array([0.3, 0.3, 0.3, 0.3, -0.8, 0.3]) + 0.001 * (i % 3)
+        pairs.append(SimpleNamespace(
+            delta_r=0.0,
+            delta_n=delta_n,
+            candidate=SimpleNamespace(option_steps=5),
+            to_dict=lambda delta_n=delta_n: {"delta_n": delta_n.tolist()},
+        ))
+    return pairs
+
+
+def _mdn_view():
+    from village_sim.weights import WeightView
+
+    alpha = np.array([50.0, 50.0, 50.0, 50.0, 1.0, 50.0])
+    return WeightView(
+        source="mdn", weights=alpha / alpha.sum(), support_values=np.full(6, 0.5),
+        alpha=alpha, context=np.zeros(4),
+    )
+
+
+def test_an_option_that_fails_pds_is_admitted_by_the_paper_cvar_gate(monkeypatch):
+    import village_sim.night as night
+    from village_sim.options import TORCH_CORRIDOR
+
+    monkeypatch.setattr(night, "evaluate_option", _pairs_that_fail_pds_but_pass_cvar)
+    runner = NightRunner(options=[TORCH_CORRIDOR], model_seeds=30)
+    view = _mdn_view()
+    assessments, certificates, _ = runner.assess(
+        dusk_state(), view, "cvar-test", "2026-12-04T00:00:00+00:00", cvar_seed=3,
+    )
+
+    (assessment,) = assessments
+    (cert,) = certificates
+    assert assessment.lower_bound < -runner.epsilon
+    assert assessment.gate == "CVAR" and assessment.cvar == cert.cvar_value >= 0.0
+    assert cert.gate_type == "CVAR" and cert.lower_bound is None
+    assert (cert.cvar_level, cert.cvar_seed, len(cert.cvar_outcomes)) == (night.CVAR_LEVEL, 3, 30)
+    assert runner.select(certificates, view) == (TORCH_CORRIDOR.option_id, assessment.score)
+
+
+def test_the_cvar_gate_needs_at_least_thirty_pairs(monkeypatch):
+    import village_sim.night as night
+    from village_sim.options import TORCH_CORRIDOR
+
+    monkeypatch.setattr(night, "evaluate_option", _pairs_that_fail_pds_but_pass_cvar)
+    runner = NightRunner(options=[TORCH_CORRIDOR], model_seeds=night.MIN_CVAR_ROLLOUTS - 1)
+    assessments, certificates, _ = runner.assess(
+        dusk_state(), _mdn_view(), "cvar-test", "2026-12-04T00:00:00+00:00",
+    )
+    assert assessments[0].gate is None and assessments[0].cvar >= 0.0
+    assert certificates == []

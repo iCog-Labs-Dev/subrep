@@ -46,6 +46,15 @@ OPTIONAL_AUDIT_FIELDS = [
     "evidence_ref",
 ]
 CERTIFICATE_FIELDS = BASE_CERTIFICATE_FIELDS + OPTIONAL_AUDIT_FIELDS
+# PDS-CVaR evidence, written only for CVAR certificates so CDS and PDS atoms
+# keep their exact shape.
+CVAR_FIELDS = [
+    "cvar_level",
+    "cvar_value",
+    "cvar_seed",
+    "cvar_weight_samples",
+    "cvar_outcomes",
+]
 
 # A shared parser instance is sufficient for line-by-line certificate parsing.
 _PARSER = MeTTa()
@@ -59,6 +68,7 @@ def cert_to_atom(cert: Certificate) -> ExpressionAtom:
     return E(
         S("Certificate"),
         *[E(S(field), python_to_metta_value(d[field])) for field in CERTIFICATE_FIELDS],
+        *[E(S(field), python_to_metta_value(d[field])) for field in CVAR_FIELDS if field in d],
     )
 
 def atom_to_cert(atom: Any) -> Certificate:
@@ -89,7 +99,7 @@ def atom_to_cert(atom: Any) -> Certificate:
     # Enforce required fields while allowing old certificates to omit optional
     # MDN audit metadata. Extra fields still fail to avoid silent schema drift.
     required = set(BASE_CERTIFICATE_FIELDS)
-    optional = set(OPTIONAL_AUDIT_FIELDS)
+    optional = set(OPTIONAL_AUDIT_FIELDS) | set(CVAR_FIELDS)
     expected = required | optional
     actual = set(fields.keys())
     missing_required = sorted(required - actual)

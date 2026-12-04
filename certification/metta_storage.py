@@ -80,11 +80,11 @@ class CertificateStore:
         return self._certificates.get(skill_id)
 
     def query_by_gate_type(self, gate_type: str) -> list[Certificate]:
-        """Return certificates matching gate type ('CDS' or 'PDS')."""
+        """Return certificates matching gate type ('CDS', 'PDS' or 'CVAR')."""
         # Normalize input to match schema normalization behavior.
         normalized = gate_type.strip().upper()
-        if normalized not in {"CDS", "PDS"}:
-            raise ValueError(f"gate_type must be 'CDS' or 'PDS', got {gate_type!r}")
+        if normalized not in {"CDS", "PDS", "CVAR"}:
+            raise ValueError(f"gate_type must be 'CDS', 'PDS' or 'CVAR', got {gate_type!r}")
 
         return [c for c in self.load_all() if c.gate_type == normalized]
 
@@ -95,13 +95,15 @@ class CertificateStore:
         CDS certificates are globally admitted under valid simplex constraints.
         PDS certificates are checked with: delta_r + w^T delta_n >= -epsilon.
         Certificates whose objective count differs from the weight vector are
-        never returned.
+        never returned. CVAR certificates are never returned either: their
+        admission depends on the MDN's weight distribution, which a single
+        weight vector does not describe.
         """
         w = self._validated_weights_array(weights)
         results: list[Certificate] = []
 
         for cert in self.load_all():
-            if len(cert.delta_n) != w.size:
+            if len(cert.delta_n) != w.size or cert.gate_type == "CVAR":
                 continue
             if cert.gate_type == "CDS":
                 # CDS is globally admissible under the simplex assumption.

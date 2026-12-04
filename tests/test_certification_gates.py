@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 from certification.gate import AdmissionGate
 from certification.cds_test import CDSGate
-from certification.cvar_test import CVaRGate
+from certification.certificate_schema import Certificate
+from certification.cvar_test import CVaRGate, outcome_cvar
 from certification.pds_test import PDSGate
 from utils.cone_utils import (  
     validate_simplex_weights,
@@ -313,3 +314,86 @@ def test_seeded_cvar_gate_replays_the_same_value():
     state = torch.get_rng_state()
     CVaRGate(n_samples=200, seed=7).get_cvar(0.05, delta_n, alpha)
     assert torch.equal(torch.get_rng_state(), state)
+
+
+# ── PDS-CVaR over paired outcomes (paper Definition 3) ─────────────────────
+
+def test_outcome_cvar_sees_rare_bad_outcomes_that_the_mean_hides():
+    """27 good pairs and 3 bad ones: the mean score is positive, the 10% tail is not."""
+    outcomes = np.array([(0.2, 0.1, 0.1)] * 27 + [(-0.5, -0.1, -0.1)] * 3)
+    mean_score = outcomes[:, 0].mean() + outcomes[:, 1:].mean(axis=0) @ np.array([0.5, 0.5])
+    cvar = outcome_cvar(outcomes, np.array([2.0, 2.0]), 0.1, 200, seed=0)
+    assert mean_score > 0.0
+    assert cvar == pytest.approx(-0.6)
+
+
+def test_outcome_cvar_is_replayed_exactly_from_its_seed():
+    outcomes = np.array([(0.01 * i, 0.3, -0.5) for i in range(30)])
+    alpha = np.array([20.0, 1.0])
+    first = outcome_cvar(outcomes, alpha, 0.1, 200, seed=7)
+    assert outcome_cvar(outcomes, alpha, 0.1, 200, seed=7) == first
+    assert outcome_cvar(outcomes, alpha, 0.1, 200, seed=8) != first
+
+
+@pytest.mark.parametrize("outcomes, alpha, seed", [
+    (np.zeros((5, 2)), np.ones(2), 0),
+    (np.array([[0.0, np.nan, 0.0]]), np.ones(2), 0),
+    (np.zeros((5, 3)), np.array([1.0, 0.0]), 0),
+    (np.zeros((5, 3)), np.ones(2), None),
+    (np.zeros((5, 3)), np.ones(2), -1),
+])
+def test_outcome_cvar_rejects_invalid_inputs(outcomes, alpha, seed):
+    with pytest.raises(ValueError):
+        outcome_cvar(outcomes, alpha, 0.1, 200, seed=seed)
+
+
+def _cvar_certificate(**overrides) -> Certificate:
+    """A valid CVAR certificate whose CVaR is recomputed from its own outcomes."""
+    rows = np.array([(0.0, 0.3 + 0.001 * i, -0.5) for i in range(30)])
+    alpha = (20.0, 1.0)
+    value = outcome_cvar(rows, np.array(alpha), 0.1, 200, seed=7)
+    fields = dict(
+        skill_id="cvar-skill", gate_type="CVAR",
+        delta_r=float(rows[:, 0].mean()), delta_n=tuple(float(v) for v in rows[:, 1:].mean(axis=0)),
+        admission_margin=value, epsilon=0.0, timestamp="2026-12-04T00:00:00+00:00", seed=0,
+        gamma=0.99, baseline_id="protected_wait_v1", environment="village", episode_length=110,
+        version="1.0", weight_region_type="MDN_WX", certification_context=(0.0, 1.0),
+        mdn_alpha=alpha, wx_support_directions=((1.0, 0.0), (0.0, 1.0)), wx_support_values=(0.8, 0.6),
+        n_rollouts=30, cvar_level=0.1, cvar_value=value, cvar_seed=7, cvar_weight_samples=200,
+        cvar_outcomes=tuple(tuple(float(v) for v in row) for row in rows),
+    )
+    fields.update(overrides)
+    return Certificate(**fields)
+
+
+def test_cvar_certificate_round_trips_through_its_dict():
+    cert = _cvar_certificate()
+    assert cert.gate_type == "CVAR" and cert.cvar_value >= 0.0
+    assert Certificate.from_dict(cert.to_dict()) == cert
+
+
+@pytest.mark.parametrize("overrides", [
+    {"cvar_seed": None},
+    {"cvar_seed": -1},
+    {"epsilon": 0.1},
+    {"lower_bound": 0.0, "confidence_level": 0.95},
+    {"admission_margin": 1.0},
+    {"delta_r": 0.5},
+    {"n_rollouts": 29},
+    {"cvar_outcomes": ((0.0, 0.3),) * 30},
+])
+def test_cvar_certificate_rejects_inconsistent_evidence(overrides):
+    with pytest.raises(ValueError):
+        _cvar_certificate(**overrides)
+
+
+def test_cds_and_pds_certificates_keep_their_shape_and_refuse_cvar_fields():
+    cert = _cvar_certificate()
+    cds = Certificate(
+        skill_id="cds-skill", gate_type="CDS", delta_r=0.5, delta_n=(0.3, 0.2), admission_margin=0.7,
+        epsilon=0.0, timestamp="2026-12-04T00:00:00+00:00", seed=0, gamma=0.99,
+        baseline_id="baseline-noop", environment="MO-LunarLander-v2", episode_length=200, version="0.1.0",
+    )
+    assert not any(key.startswith("cvar_") for key in cds.to_dict())
+    with pytest.raises(ValueError, match="must not carry CVaR fields"):
+        Certificate(**{**cds.to_dict(), "delta_n": cds.delta_n, "cvar_seed": cert.cvar_seed})

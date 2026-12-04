@@ -9,8 +9,10 @@ At each decision point the agent observes the world state x and:
 2. evaluates every option that can start at x with paired rollouts in a
    separate simulator started from a copy of x, so the world itself is never
    used for testing;
-3. admits options with the confidence-bounded CDS / PDS gate and places their
-   certificates in a skill library that holds only the options admitted at x;
+3. admits options with the confidence-bounded CDS / PDS gate, or, when both
+   fail and the MDN gives a weight distribution D_x, with the paper's PDS-CVaR
+   gate, and places their certificates in a skill library that holds only the
+   options admitted at x;
 4. selects the admitted option with the highest delta_r + w . delta_n, or
    waits in protection for one step when none beats the baseline (with
    ``gated=False`` every assessed option competes, certified or not, which
@@ -31,7 +33,7 @@ from typing import Callable, Iterable
 import numpy as np
 
 from certification.certificate_schema import Certificate
-from certification.cvar_test import CVaRGate
+from certification.cvar_test import outcome_cvar
 from certification.statistical_gate import gate_statistics
 from env.skill_executor import SkillExecutor
 from library.skill_library import SkillLibrary
@@ -49,6 +51,11 @@ from village_sim.weights import ScenarioWeights, WeightView
 
 WeightModel = Callable[[VillageState], WeightView]
 CVAR_LEVEL = 0.1
+# Dirichlet weight samples per paired outcome for PDS-CVaR, as in CVaRGate.
+CVAR_WEIGHT_SAMPLES = 1000
+# PDS-CVaR admits only on at least as many pairs as the offline pipeline's
+# minimum, so a tail estimate never rests on a handful of rollouts.
+MIN_CVAR_ROLLOUTS = 30
 
 
 @dataclass(frozen=True)
@@ -204,8 +211,11 @@ class NightRunner:
 
         Options are certified over ``view.support_values`` when the weight source
         gives a region, otherwise over the full simplex. With Dirichlet
-        parameters available, each admitted option also gets a seeded CVaR of its
-        score under w ~ Dirichlet(alpha) for the audit.
+        parameters available, every option also gets the paper's PDS-CVaR
+        (Definition 3): the seeded CVaR at ``CVAR_LEVEL`` of delta_r + w . delta_n
+        over its paired outcomes and w ~ Dirichlet(alpha). An option that fails
+        CDS and PDS is admitted as CVAR when that value is non-negative and
+        it rests on at least ``MIN_CVAR_ROLLOUTS`` pairs.
 
         Returns the assessments, the certificates of the admitted options, and
         every paired rollout behind them, tagged with the certificate skill id.
@@ -228,6 +238,12 @@ class NightRunner:
             bound = stats.lower_bound_over(region)
             score = float(stats.mean_delta_r + np.dot(view.weights, stats.mean_delta_n))
             cvar = None
+            outcomes = None
+            if view.alpha is not None:
+                outcomes = np.array([[p.delta_r, *p.delta_n] for p in pairs], dtype=np.float64)
+                cvar = outcome_cvar(outcomes, view.alpha, CVAR_LEVEL, CVAR_WEIGHT_SAMPLES, cvar_seed)
+                if gate is None and region is not None and stats.n >= MIN_CVAR_ROLLOUTS and cvar >= 0.0:
+                    gate = "CVAR"
             if gate is not None:
                 epsilon = self.epsilon if gate == "PDS" else 0.0
                 region_fields = {}
@@ -239,16 +255,28 @@ class NightRunner:
                         "wx_support_directions": tuple(tuple(float(v) for v in row) for row in basis),
                         "wx_support_values": tuple(float(v) for v in region),
                     }
-                if view.alpha is not None:
-                    cvar = CVaRGate(confidence=CVAR_LEVEL, seed=cvar_seed).get_cvar(
-                        stats.mean_delta_r, np.asarray(stats.mean_delta_n), view.alpha
-                    )
+                if gate == "CVAR":
+                    gate_fields = {
+                        "admission_margin": cvar,
+                        "confidence_level": None,
+                        "lower_bound": None,
+                        "cvar_level": CVAR_LEVEL,
+                        "cvar_value": cvar,
+                        "cvar_seed": cvar_seed,
+                        "cvar_weight_samples": CVAR_WEIGHT_SAMPLES,
+                        "cvar_outcomes": tuple(tuple(float(v) for v in row) for row in outcomes),
+                    }
+                else:
+                    gate_fields = {
+                        "admission_margin": bound + epsilon,
+                        "confidence_level": stats.confidence,
+                        "lower_bound": bound,
+                    }
                 certificates.append(Certificate(
                     skill_id=skill_id,
                     gate_type=gate,
                     delta_r=stats.mean_delta_r,
                     delta_n=stats.mean_delta_n,
-                    admission_margin=bound + epsilon,
                     epsilon=epsilon,
                     timestamp=created,
                     seed=self.model_seeds[0],
@@ -263,11 +291,10 @@ class NightRunner:
                     context_id=label,
                     n_rollouts=stats.n,
                     rollout_seeds=self.model_seeds,
-                    confidence_level=stats.confidence,
-                    lower_bound=bound,
                     return_scale=return_scale(self.gamma, horizon),
                     evidence_ref=f"decision-evidence#{label}",
                     **region_fields,
+                    **gate_fields,
                 ))
             assessments.append(Assessment(
                 option_id=option.option_id,
@@ -294,6 +321,7 @@ class NightRunner:
             support_directions=None if region is None else make_basis_query_directions(len(view.weights)),
             support_values=region,
             schema=VILLAGE_SYNTHETIC_OBJECTIVE_SCHEMA,
+            current_alpha=view.alpha,
         )
         if not admissible:
             return None, None

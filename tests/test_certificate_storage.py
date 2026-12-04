@@ -462,3 +462,19 @@ def test_the_store_holds_many_six_objective_certificates(tmp_path):
 
     rescanned = CertificateStore(space=reloaded._space)
     assert rescanned.count() == 60
+
+
+def test_cvar_certificate_round_trips_through_metta_and_cds_atoms_keep_their_shape():
+    from tests.test_skill_library import _make_cvar_certificate
+
+    cert = _make_cvar_certificate()
+    restored = atom_to_cert(parse_atom(serialize_atom(cert_to_atom(cert))))
+    assert restored == cert
+
+    cds_text = serialize_atom(cert_to_atom(_sample_certificate(gate_type="CDS")))
+    assert "cvar_" not in cds_text
+
+    store = CertificateStore()
+    assert store.add(cert)
+    assert [c.skill_id for c in store.query_by_gate_type("cvar")] == ["cvar-skill"]
+    assert store.query_by_weights([0.95, 0.05]) == []
