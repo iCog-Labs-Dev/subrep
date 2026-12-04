@@ -13,7 +13,6 @@ const RATE_WINDOW_MS = 1000;
 const RATE_LIMIT = 10;
 const RUN_TOKEN_EXPIRES_AT = Number(process.env.SUBREP_BOT_TOKEN_EXPIRES_AT || 0) || Date.now() + 3600000;
 const AREAS_PATH = path.resolve(__dirname, "../world/areas.json");
-const { mineflayer: mineflayerViewer } = require('prismarine-viewer')
 
 function loadRouteWaypoints() {
   let areas;
@@ -1021,7 +1020,6 @@ bot.once("spawn", async () => {
     movements = new Movements(bot);
     movements.canDig = false;
     movements.scafoldingBlocks = [];
-    mineflayerViewer(bot, { port: 3000, firstPerson: true, viewDistance: 10 });
     await bot.waitForChunksToLoad();
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {

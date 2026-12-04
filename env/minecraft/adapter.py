@@ -267,7 +267,7 @@ class MinecraftVillageEnv:
             refusal = None
         try:
             self._freeze_and_query_tick()
-            digest_payload = self._observe_frozen_tick()
+            self._observe_frozen_tick()
         except (RuntimeError, TimeoutError, ValueError) as error:
             self._link_failure(error)
         # Judge delivery/failure at the action's own tick, before the rest
@@ -283,7 +283,7 @@ class MinecraftVillageEnv:
             if remaining > 0:
                 self.reset_manager.step_game_ticks(remaining)
             final_tick = self._freeze_and_query_tick()
-            digest_payload = self._observe_frozen_tick()
+            self._observe_frozen_tick()
         except (RuntimeError, TimeoutError, ValueError) as error:
             self._link_failure(error)
         self._world_tick = final_tick
@@ -370,8 +370,11 @@ class MinecraftVillageEnv:
             events.append("books_delivered")
         if after.golems > before.golems:
             events.append("iron_golem_spawned")
-        if after.zombie_villagers < before.zombie_villagers:
+        if after.cured_villagers > before.cured_villagers:
             events.append("zombie_villager_converted")
+        elif after.zombie_villagers < before.zombie_villagers:
+            # Despawned or killed: a missing zombie villager is not a cure.
+            events.append("zombie_villager_lost")
         if after.wall_fraction > before.wall_fraction:
             events.append("wall_gap_closed")
         if after.lit_fraction > before.lit_fraction:
