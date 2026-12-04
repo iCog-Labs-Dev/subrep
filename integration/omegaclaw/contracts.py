@@ -732,7 +732,11 @@ class Finding:
 
 @dataclass(frozen=True)
 class RecommendationOutcome:
-    """Validated adapter outcome; it never represents skill execution."""
+    """Adapter outcome; it never represents skill execution.
+
+    SubRep's decision is always present, whatever happened to the explanation: ``status``
+    says only whether an explanation was accepted, and ``explanation`` is None otherwise.
+    """
 
     request_id: str
     status: str
@@ -742,6 +746,8 @@ class RecommendationOutcome:
     raw_response: str | None = field(default=None, repr=False)
     response: Mapping[str, Any] | None = None
     attempts: tuple[Mapping[str, Any], ...] = ()
+    abstain: bool | None = None
+    subrep_decision: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "request_id", _non_empty(self.request_id, "request_id"))
@@ -750,6 +756,10 @@ class RecommendationOutcome:
         attempts = tuple(dict(item) for item in self.attempts)
         _json_safe(attempts, "attempts")
         object.__setattr__(self, "attempts", attempts)
+        if self.subrep_decision is not None:
+            decision = dict(self.subrep_decision)
+            _json_safe(decision, "subrep_decision")
+            object.__setattr__(self, "subrep_decision", decision)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

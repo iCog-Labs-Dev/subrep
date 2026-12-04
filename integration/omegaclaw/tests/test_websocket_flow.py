@@ -55,6 +55,8 @@ def test_complete_subrep_websocket_validated_response_flow(tmp_path):
     assert outcome.status == "accepted"
     assert outcome.selected_skill_id == "skill_safety"
     assert not client.is_alive()
+    # Once answered, the request ID counts as earlier, so a late reply to it is ignored.
+    assert "websocket-flow" in gateway._earlier_request_ids
 
 
 def test_connection_timeout_is_recorded_as_backend_error(tmp_path):
@@ -128,6 +130,17 @@ def test_structured_response_detection_ignores_progress_and_stale_responses():
     assert not _looks_like_structured_response(
         json.dumps({"request_id": "stale-request", "selected_skill_id": "skill"}),
         "current-request",
+        {"stale-request"},
+    )
+
+
+def test_a_reply_with_a_mistyped_request_id_is_surfaced_instead_of_waiting_out_the_timeout():
+    # The ID matches no request sent so far, so it is most likely this request's answer;
+    # validation then rejects it at once and the correction prompt names the ID.
+    assert _looks_like_structured_response(
+        json.dumps({"request_id": "SR-TYPO", "selected_skill_id": "skill"}),
+        "SR-REAL",
+        {"SR-EARLIER"},
     )
 
 

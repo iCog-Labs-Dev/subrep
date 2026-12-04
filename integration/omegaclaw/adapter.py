@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Protocol
+from dataclasses import asdict
+from typing import Any, Protocol
 
 from .audit import JsonlAuditStore
 from .contracts import (
     CERTIFICATION_STAGE,
+    FORMAT_FINDING,
     INTEGRATION_MODE,
     MAX_EXPLANATION_CHARS,
     OBJECTIVE_COMPATIBILITY_STAGE,
@@ -17,10 +19,11 @@ from .contracts import (
     RESPONSE_SCHEMA_VERSION,
     SELECTION_BASIS,
     VALID_ADVISORY_CONCERN_CODES,
+    Finding,
     RecommendationOutcome,
     RecommendationRequest,
 )
-from .validation import assess_raw_response
+from .validation import ResponseAssessment, assess_raw_response
 
 
 class RecommendationBackend(Protocol):
@@ -39,28 +42,34 @@ class OmegaRecommendationAdapter:
         audit_store: JsonlAuditStore | None = None,
         timeout_seconds: float = 120.0,
         invalid_response_retries: int = 1,
+        backend_error_retries: int = 1,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         if invalid_response_retries < 0:
             raise ValueError("invalid_response_retries must be non-negative")
+        if backend_error_retries < 0:
+            raise ValueError("backend_error_retries must be non-negative")
         self.backend = backend
         self.audit_store = audit_store or JsonlAuditStore()
         self.timeout_seconds = float(timeout_seconds)
         self.invalid_response_retries = int(invalid_response_retries)
+        self.backend_error_retries = int(backend_error_retries)
 
     def recommend(self, request: RecommendationRequest) -> RecommendationOutcome:
+        """Return SubRep's decision with Omega's explanation, or with the reason there is none.
+
+        An invalid response gets one correction prompt. A transport error is retried once
+        with the same prompt; a timeout is not, since waiting again rarely helps.
+        """
+
         prompt = build_recommendation_prompt(request)
         attempts: list[dict] = []
         raw_response: str | None = None
-        validation_error: str | None = None
-
-        for attempt_number in range(1, self.invalid_response_retries + 2):
-            if attempt_number > 1:
-                prompt = build_correction_prompt(
-                    request,
-                    validation_error or "invalid response",
-                )
+        invalid_left = self.invalid_response_retries
+        backend_left = self.backend_error_retries
+        while True:
+            attempt_number = len(attempts) + 1
             try:
                 raw_response = self.backend.complete(
                     prompt=prompt,
@@ -77,63 +86,79 @@ class OmegaRecommendationAdapter:
                         "raw_response": None,
                     }
                 )
-                outcome = RecommendationOutcome(
-                    request_id=request.request_id,
-                    status="backend_error",
-                    error=error,
-                    attempts=tuple(attempts),
-                )
-                self.audit_store.append(request, outcome)
-                return outcome
+                if backend_left > 0 and not isinstance(exc, TimeoutError):
+                    backend_left -= 1
+                    continue
+                return self._finish(request, "backend_error", attempts, error=error)
 
-            assessment = assess_raw_response(request, raw_response)
-            findings = [finding.to_dict() for finding in assessment.findings]
-            if not assessment.valid:
-                validation_error = assessment.error
-                attempts.append(
-                    {
-                        "attempt": attempt_number,
-                        "status": "invalid_response",
-                        "error": validation_error,
-                        "findings": findings,
-                        "explanation_checked": assessment.explanation_checked,
-                        "raw_response": raw_response,
-                    }
-                )
-                continue
-
-            response = assessment.response
+            assessment = _assess(request, raw_response)
             attempts.append(
                 {
                     "attempt": attempt_number,
-                    "status": "valid",
-                    "error": None,
-                    "findings": findings,
+                    "status": "valid" if assessment.valid else "invalid_response",
+                    "error": assessment.error,
+                    "findings": [finding.to_dict() for finding in assessment.findings],
                     "explanation_checked": assessment.explanation_checked,
                     "raw_response": raw_response,
                 }
             )
-            outcome = RecommendationOutcome(
-                request_id=request.request_id,
-                status="abstained" if response.abstain else "accepted",
-                selected_skill_id=response.selected_skill_id,
-                explanation=response.explanation,
+            if assessment.valid:
+                response = assessment.response
+                return self._finish(
+                    request,
+                    "abstained" if response.abstain else "accepted",
+                    attempts,
+                    explanation=response.explanation,
+                    raw_response=raw_response,
+                    response=response.to_dict(),
+                )
+            if invalid_left > 0:
+                invalid_left -= 1
+                prompt = build_correction_prompt(request, assessment.error or "invalid response")
+                continue
+            return self._finish(
+                request,
+                "invalid_response",
+                attempts,
+                error=assessment.error,
                 raw_response=raw_response,
-                response=response.to_dict(),
-                attempts=tuple(attempts),
             )
-            self.audit_store.append(request, outcome)
-            return outcome
 
+    def _finish(
+        self, request: RecommendationRequest, status: str, attempts: list[dict], **fields: Any
+    ) -> RecommendationOutcome:
+        """Build and audit the outcome; it always carries SubRep's decision."""
+
+        decision = request.subrep_decision
         outcome = RecommendationOutcome(
             request_id=request.request_id,
-            status="invalid_response",
-            error=validation_error,
-            raw_response=raw_response,
+            status=status,
+            selected_skill_id=decision.selected_skill_id,
+            abstain=decision.abstain,
+            subrep_decision=asdict(decision),
             attempts=tuple(attempts),
+            **fields,
         )
         self.audit_store.append(request, outcome)
         return outcome
+
+
+def _assess(request: RecommendationRequest, raw_response: Any) -> ResponseAssessment:
+    """Check a response; an unexpected error in the checks is recorded, never raised.
+
+    SubRep's decision must reach the caller even if checking one response fails, so the
+    error becomes a finding on that attempt and the audit keeps it.
+    """
+
+    try:
+        return assess_raw_response(request, raw_response)
+    except Exception as exc:  # noqa: BLE001 - any failure here must not lose the decision
+        finding = Finding(
+            "INTERNAL_VALIDATION_ERROR",
+            FORMAT_FINDING,
+            f"SubRep could not check this response: {type(exc).__name__}: {exc}",
+        )
+        return ResponseAssessment(None, (finding,), explanation_checked=False)
 
 
 # What each exclusion stage means, and the wrong causes a model tends to give it.
@@ -190,7 +215,7 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         "advisory_concerns": [],
     }
     concern_codes = ", ".join(sorted(VALID_ADVISORY_CONCERN_CODES))
-    request_json = json.dumps(request.to_dict(), sort_keys=True, allow_nan=False)
+    request_json = json.dumps(_display(request.to_dict()), sort_keys=True, allow_nan=False)
     response_json = json.dumps(response_shape, sort_keys=True)
     return (
         "You are the explanation stage for a decision SubRep has already made. Do not "
@@ -240,6 +265,25 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         f"{request_json}\n"
         "SUBREP_REQUEST_JSON_END"
     )
+
+
+def _display(value: Any) -> Any:
+    """Numbers as a person would write them: 0.8200000000000001 becomes 0.82.
+
+    Twelve significant digits keep every value the request means and drop float noise,
+    which the model would otherwise copy into its explanation. The audit keeps the exact
+    request, and the checks compare against the exact values.
+    """
+
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, float):
+        return float(f"{value:.12g}")
+    if isinstance(value, dict):
+        return {key: _display(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_display(child) for child in value]
+    return value
 
 
 def _exclusion_rules(request: RecommendationRequest) -> str:
