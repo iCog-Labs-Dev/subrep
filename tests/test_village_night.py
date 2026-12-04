@@ -141,9 +141,13 @@ def test_every_night_runs_to_sunrise_unless_the_player_dies(raid_night):
 def test_the_night_report_compares_policies_at_sunrise(tmp_path):
     from demo.run_village_night import POLICIES, SCENARIOS, run_comparison
 
-    out = run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None, verbose=False)
+    store_file = tmp_path / "weight_store.json"
+    out = run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None,
+                         weight_store=store_file, verbose=False)
     report = out["report"]
     assert report["mdn_fallback"]
+    assert report["weight_store"] == str(store_file) and report["weight_store_sha256_before"] is None
+    assert store_file.exists()
     assert set(report["scenarios"]) == set(SCENARIOS)
     for scenario in SCENARIOS:
         assert set(report["scenarios"][scenario]) == set(POLICIES)
@@ -274,3 +278,45 @@ def test_the_cvar_gate_needs_at_least_thirty_pairs(monkeypatch):
     )
     assert assessments[0].gate is None and assessments[0].cvar >= 0.0
     assert certificates == []
+
+
+def _region_view(support_values):
+    from village_sim.weights import WeightView
+
+    weights = np.array([0.2, 0.25, 0.2, 0.15, 0.1, 0.1])
+    return WeightView(source="mdn", weights=weights, support_values=np.asarray(support_values, dtype=np.float64))
+
+
+def test_a_stored_region_only_grows_within_its_partition(tmp_path):
+    from utils.weight_set_store import WeightSetStore
+    from village_sim.night import partition_context
+
+    store = WeightSetStore(num_objectives=6)
+    runner = NightRunner(options=(), weight_store=store)
+    dusk = dusk_state()
+    wide = [0.5, 0.3, 0.3, 0.3, 0.1, 0.1]
+    narrow = [0.2, 0.5, 0.2, 0.2, 0.1, 0.1]
+
+    assert np.allclose(runner.grow_region(dusk, _region_view(wide)).support_values, wide)
+    merged = runner.grow_region(dusk, _region_view(narrow)).support_values
+    assert np.allclose(merged, np.maximum(wide, narrow), atol=1e-7)
+    vertices = store.total_vertex_count()
+    assert np.allclose(runner.grow_region(dusk, _region_view(narrow)).support_values, merged)
+    assert store.total_vertex_count() == vertices
+
+    store.save(tmp_path / "store.json")
+    reloaded = WeightSetStore.load(tmp_path / "store.json")
+    assert np.allclose(reloaded.get_support_values(partition_context(dusk)), merged, atol=1e-7)
+
+
+def test_without_a_store_or_a_region_the_weights_are_left_as_they_are():
+    from utils.weight_set_store import WeightSetStore
+    from village_sim.weights import WeightView
+
+    view = _region_view([0.5, 0.3, 0.3, 0.3, 0.1, 0.1])
+    assert NightRunner(options=()).grow_region(dusk_state(), view) is view
+    schedule = WeightView(source="scenario", weights=view.weights)
+    stored = NightRunner(options=(), weight_store=WeightSetStore(num_objectives=6))
+    assert stored.grow_region(dusk_state(), schedule) is schedule
+    with pytest.raises(ValueError):
+        NightRunner(weight_store=WeightSetStore(num_objectives=2))

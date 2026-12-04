@@ -5,7 +5,8 @@ At each decision point the agent observes the world state x and:
 
 1. takes the motive weights for x from a weight source: the scenario schedule
    (certified over the full simplex), or a trained MDN that also gives a
-   region of plausible weights W_x to certify over;
+   region of plausible weights W_x to certify over (with a weight store, the
+   region of x's partition only ever grows, as the paper requires);
 2. evaluates every option that can start at x with paired rollouts in a
    separate simulator started from a copy of x, so the world itself is never
    used for testing;
@@ -27,7 +28,7 @@ player dies or the contract fails first.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Callable, Iterable
 
@@ -42,13 +43,14 @@ from schemas.minecraft_objective_schema import VILLAGE_SYNTHETIC_OBJECTIVE_SCHEM
 from utils.mdn_contracts import CandidateSkillRecord
 from utils.mdn_selection import select_best_candidate
 from utils.support_geometry import make_basis_query_directions
-from village_sim.contexts import partition_of
+from utils.weight_set_store import WeightSetStore
+from village_sim.contexts import PARTITIONS, partition_of
 from village_sim.env import VillageEnv
-from village_sim.motives import phi
+from village_sim.motives import MOTIVE_NAMES, phi
 from village_sim.options import CANDIDATE_OPTIONS, PROTECTED_WAIT, VillageOption
 from village_sim.rollouts import evaluate_option, return_scale, steps_to_sunrise
 from village_sim.state import VillageState
-from village_sim.weights import ScenarioWeights, WeightView
+from village_sim.weights import ScenarioWeights, WeightView, region_vertices
 
 WeightModel = Callable[[VillageState], WeightView]
 CVAR_LEVEL = 0.1
@@ -57,6 +59,14 @@ CVAR_WEIGHT_SAMPLES = 1000
 # PDS-CVaR admits only on at least as many pairs as the offline pipeline's
 # minimum, so a tail estimate never rests on a handful of rollouts.
 MIN_CVAR_ROLLOUTS = 30
+# The weight store keeps float32 points, so a stored region counts as grown
+# only when a support value rises by more than float32 rounding.
+REGION_GROWTH_TOLERANCE = 1e-6
+
+
+def partition_context(state: VillageState) -> np.ndarray:
+    """One-hot key of the partition ``state`` is in, for the weight store."""
+    return np.eye(len(PARTITIONS))[PARTITIONS.index(partition_of(state))]
 
 
 @dataclass(frozen=True)
@@ -186,9 +196,15 @@ class NightRunner:
         max_decisions: int = 500,
         gated: bool = True,
         wait_steps: int = 5,
+        weight_store: WeightSetStore | None = None,
     ) -> None:
         if model_seeds < 2:
             raise ValueError("model_seeds must be at least 2 for a confidence bound")
+        if weight_store is not None and weight_store.num_objectives != len(MOTIVE_NAMES):
+            raise ValueError(
+                f"weight_store has {weight_store.num_objectives} objectives; the village needs {len(MOTIVE_NAMES)}"
+            )
+        self.weight_store = weight_store
         self.weight_model = weight_model or ScenarioWeights()
         self.options = tuple(options)
         self.model_seeds = tuple(range(model_seeds))
@@ -199,6 +215,29 @@ class NightRunner:
         self.gated = gated
         self.wait_steps = wait_steps
         self.model = VillageEnv()
+
+    def grow_region(self, state: VillageState, view: WeightView) -> WeightView:
+        """Merge the MDN's region into the stored one for x's partition.
+
+        The paper keeps W_x(t+1) = conv(W_x(t) U W_new) so that a later region
+        never invalidates earlier admissions (section 3.3). The capped simplex
+        with caps max(s_old, s_new) contains that hull, so certifying over it is
+        at least as strict, and the stored region never shrinks. Without a
+        store, or for a weight source without a region, ``view`` is unchanged.
+        """
+        if self.weight_store is None or view.support_values is None:
+            return view
+        key = partition_context(state)
+        merged = np.asarray(view.support_values, dtype=np.float64)
+        grown = True
+        if self.weight_store.get_weight_set(key) is not None:
+            stored = self.weight_store.get_support_values(key).astype(np.float64)
+            grown = bool(np.any(merged > stored + REGION_GROWTH_TOLERANCE))
+            merged = np.maximum(merged, stored)
+        if grown:
+            for vertex in region_vertices(merged):
+                self.weight_store.observe_certified_weight(key, vertex)
+        return replace(view, support_values=merged)
 
     def assess(
         self,
@@ -366,7 +405,7 @@ class NightRunner:
             if state.night_over(mission):
                 break
             label = f"night-{seed}-tick-{state.world_tick}"
-            view = self.weight_model(state)
+            view = self.grow_region(state, self.weight_model(state))
             assessments, certificates, pairs = self.assess(state, view, label, created, cvar_seed=index)
             audit.extend(certificates)
             evidence.extend(pairs)

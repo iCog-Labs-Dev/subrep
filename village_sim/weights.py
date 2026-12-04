@@ -57,6 +57,30 @@ def scenario_region(state: VillageState) -> np.ndarray:
     return np.minimum(1.0, scenario_weights(state) + MOTIVE_SHIFT)
 
 
+def region_vertices(support_values: Sequence[float]) -> np.ndarray:
+    """M points of W_x = {w in simplex : w_i <= s_i} whose basis support values are s.
+
+    Point i puts the most weight W_x allows on motive i (s_i) and fills the rest
+    greedily in index order up to the caps. A ``WeightSetStore`` that keeps
+    these points reports s back, and after two regions it reports their
+    elementwise maximum.
+    """
+    s = np.asarray(support_values, dtype=np.float64).reshape(-1)
+    if s.size < 2 or not np.all(np.isfinite(s)) or np.any(s < 0.0) or np.any(s > 1.0):
+        raise ValueError(f"support values must be at least two finite values in [0, 1], got {s.tolist()}")
+    if s.sum() < 1.0 - 1e-9:
+        raise ValueError(f"support values must sum to at least 1 or W_x is empty, got sum {s.sum():.6f}")
+    vertices = np.zeros((s.size, s.size), dtype=np.float64)
+    for i in range(s.size):
+        vertices[i, i] = s[i]
+        rest = 1.0 - s[i]
+        for j in range(s.size):
+            if j != i:
+                vertices[i, j] = min(s[j], rest)
+                rest -= vertices[i, j]
+    return vertices
+
+
 @dataclass(frozen=True)
 class WeightView:
     """Weights for one decision, and the region they are certified over."""
