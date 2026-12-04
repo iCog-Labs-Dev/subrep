@@ -114,7 +114,6 @@ async function main() {
     Module._load = function(request, parent, isMain) {
       if (request === "mineflayer") return require(${JSON.stringify(path.join(mockDir, "mineflayer.js"))});
       if (request === "mineflayer-pathfinder") return require(${JSON.stringify(path.join(mockDir, "mineflayer-pathfinder", "index.js"))});
-      if (request === "prismarine-viewer") return { mineflayer: () => {} };
       return original.apply(this, arguments);
     };
   `);
