@@ -19,11 +19,29 @@ class SidecarClient:
         self.timeout = timeout
         self._last_request_at = 0.0
 
-    def observe(self) -> Dict[str, Any]:
-        return self._post("/observe", {}, 5)
+    def observe(
+        self, message_id=None, snapshot_id=None, world_tick=None
+    ) -> Dict[str, Any]:
+        payload = {}
+        if message_id is not None:
+            payload["message_id"] = message_id
+        if snapshot_id is not None:
+            payload["snapshot_id"] = snapshot_id
+        if world_tick is not None:
+            payload["world_tick"] = world_tick
+        return self._post("/observe", payload, 5)
 
-    def act(self, action: str) -> Dict[str, Any]:
-        return self._post("/act", {"action": action}, self.timeout)
+    def act(
+        self, action: str, message_id=None, snapshot_id=None, world_tick=None
+    ) -> Dict[str, Any]:
+        payload = {"action": action}
+        if message_id is not None:
+            payload["message_id"] = message_id
+        if snapshot_id is not None:
+            payload["snapshot_id"] = snapshot_id
+        if world_tick is not None:
+            payload["world_tick"] = world_tick
+        return self._post("/act", payload, self.timeout)
 
     def emergency_stop(self) -> Dict[str, Any]:
         return self._post("/stop", {}, 5)
@@ -80,13 +98,19 @@ class SidecarClient:
                 raise RuntimeError("sidecar rejected an oversized request") from exc
             if exc.code == 429:
                 raise RuntimeError("sidecar rate limit exceeded") from exc
-            if exc.code == 400:
-                try:
-                    result = json.loads(exc.read().decode("utf-8"))
-                except (ValueError, UnicodeDecodeError) as parse_error:
+            try:
+                result = json.loads(exc.read().decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as parse_error:
+                if exc.code == 400:
                     raise RuntimeError("sidecar returned invalid JSON") from parse_error
-                if isinstance(result, dict):
-                    return result
+                result = None
+            if exc.code == 400 and isinstance(result, dict):
+                return result
+            reason = result.get("reason") if isinstance(result, dict) else None
+            if isinstance(reason, str) and reason:
+                raise RuntimeError(
+                    "sidecar returned HTTP {}: {}".format(exc.code, reason)
+                ) from exc
             raise RuntimeError(
                 "sidecar returned HTTP {}".format(exc.code)
             ) from exc

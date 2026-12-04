@@ -5,10 +5,8 @@ import hashlib
 import math
 from pathlib import Path
 import re
-import select
-import time
 
-from env.minecraft.reset_manager import BLOCK_PROBE_POSITIONS
+from env.minecraft.reset_manager import BLOCK_PROBE_POSITIONS as RESET_BLOCK_PROBE_POSITIONS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,10 +73,21 @@ HOSTILE_TYPES = frozenset(
         "stray",
         "phantom",
         "blaze",
+        "bogged",
+        "breeze",
+        "elder_guardian",
+        "endermite",
         "ghast",
+        "guardian",
+        "shulker",
+        "vex",
+        "warden",
+        "wither",
+        "wither_skeleton",
         "magma_cube",
         "silverfish",
         "zombie_pigman",
+        "zombified_piglin",
         "piglin_brute",
         "hoglin",
         "zoglin",
@@ -105,7 +114,7 @@ BLOCK_PATTERN = re.compile(r"has the following block data:\s*(\{.*\})")
 BLOCK_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[^"]+)"')
 PROBED_BLOCK_ID_PATTERN = re.compile(r"block_id=(minecraft:[a-z0-9_]+)")
 ITEM_PATTERN = re.compile(
-    r'\{\s*id:\s*"(minecraft:[^"]+)"\s*,\s*count:\s*(\d+)'
+    r'\{[^}]*?id:\s*"(minecraft:[^"]+)"\s*,\s*count:\s*(\d+)'
 )
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ENTITY_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[a-z0-9_]+)"')
@@ -124,36 +133,25 @@ LIGHT_SAMPLE_POSITIONS = tuple(
 )
 CHEST_POSITION = tuple(_AREA_DATA["settlement"]["delivery_chest"])
 VILLAGE_BOUNDS = _AREA_DATA["village_bounds"]
+BLOCK_PROBE_POSITIONS = tuple(
+    (
+        position,
+        "air" if position in TORCH_POSITIONS else block_id,
+    )
+    for position, block_id in RESET_BLOCK_PROBE_POSITIONS
+)
 
 
 def _read_until(manager, predicate, timeout):
-    stdout = manager._process.stdout
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        remaining = max(0.0, deadline - time.monotonic())
-        ready, _, _ = select.select([stdout], [], [], remaining)
-        if not ready:
-            break
-        line = stdout.readline()
-        if not line:
-            raise RuntimeError("server exited while reading observation")
-        clean_line = ANSI_PATTERN.sub("", line)
-        if predicate(clean_line):
-            return clean_line
-    raise TimeoutError("timed out waiting for observation output")
+    try:
+        line = manager._read_until(predicate, timeout)
+    except TimeoutError as error:
+        raise TimeoutError("timed out waiting for observation output") from error
+    return ANSI_PATTERN.sub("", line)
 
 
 def _collect_batch(manager, silence_seconds):
-    stdout = manager._process.stdout
-    lines = []
-    while True:
-        ready, _, _ = select.select([stdout], [], [], silence_seconds)
-        if not ready:
-            return lines
-        line = stdout.readline()
-        if not line:
-            raise RuntimeError("server exited while collecting entity data")
-        lines.append(line)
+    return manager.collect_output(silence_seconds)
 
 
 def _entity_from_line(line):
@@ -163,12 +161,21 @@ def _entity_from_line(line):
     if marker not in line:
         raise ValueError("unparseable entity observation: {}".format(line.rstrip()))
     prefix = line.split(marker, 1)[0]
-    entity_id = ENTITY_ID_PATTERN.search(line)
-    entity_type = (
-        entity_id.group(1).split(":", 1)[1]
-        if entity_id
-        else re.sub(r"^.*?\]:\s*", "", prefix).strip().lower().replace(" ", "_")
+    recognized_types = (
+        {"player", "villager", "zombie_villager", "iron_golem"}
+        | HOSTILE_TYPES
+        | RAIDER_TYPES
     )
+    entity_type = None
+    for entity_id in ENTITY_ID_PATTERN.finditer(line):
+        candidate = entity_id.group(1).split(":", 1)[1].lower()
+        if candidate in recognized_types:
+            entity_type = candidate
+            break
+    if entity_type is None:
+        entity_type = re.sub(
+            r"^.*?\]:\s*", "", prefix
+        ).strip().lower().replace(" ", "_")
     if not entity_type:
         raise ValueError("entity display name is missing: {}".format(line.rstrip()))
     uuid_match = UUID_PATTERN.search(line)
@@ -232,30 +239,29 @@ def _block_from_line(line, position, chest=False):
     return {"id": block_id.group(1), "items": items}
 
 
-def _probe_block(manager, position, block_id):
-    x, y, z = position
-    command = (
-        "execute if block {} {} {} minecraft:{}"
-    ).format(x, y, z, block_id)
-    manager.send_command(command)
-    line = _read_until(
-        manager, lambda value: "Test passed" in value or "Test failed" in value, 30
-    )
-    if "Test failed" in line:
-        raise ValueError("unexpected block at {}".format(position))
-    return {"id": "minecraft:" + block_id, "items": []}
+def _probe_block(manager, position):
+    if position in GAP_POSITIONS:
+        candidates = ("air", "oak_fence_gate")
+    elif position in TORCH_POSITIONS:
+        candidates = ("air", "torch")
+    else:
+        candidates = ("air", "torch", "oak_fence_gate")
+    for candidate in candidates:
+        command = "execute if block {} {} {} minecraft:{}".format(
+            *position, candidate
+        )
+        manager.send_command(command)
+        line = _read_until(
+            manager,
+            lambda value: "Test passed" in value or "Test failed" in value,
+            30,
+        )
+        if "Test passed" in line:
+            return {"id": "minecraft:" + candidate, "items": []}
+    raise ValueError("unrecognized block at {}".format(position))
 
 
 def observe(manager):
-    manager.send_command("time query daytime")
-    time_line = _read_until(manager, lambda line: "The time is " in line, 30)
-    time_match = re.search(r"The time is (\d+)", time_line)
-    if not time_match:
-        raise ValueError("time observation is missing the tick")
-    tick = int(time_match.group(1))
-    if tick != 12000:
-        raise ValueError("expected time 12000, got {}".format(tick))
-
     manager.send_command("execute as @e run data get entity @s")
     entity_records = _entity_lines(_collect_batch(manager, 3.0))
     if not entity_records:
@@ -267,19 +273,18 @@ def observe(manager):
     for position in probe_ids:
         if position == CHEST_POSITION:
             continue
-        block_observations[position] = _probe_block(
-            manager, position, probe_ids[position]
-        )
+        block_observations[position] = _probe_block(manager, position)
     manager.send_command("data get block {} {} {}".format(*CHEST_POSITION))
     line = _read_until(manager, lambda value: "has the following block data:" in value, 30)
     block_observations[CHEST_POSITION] = _block_from_line(
         line, CHEST_POSITION, chest=True
     )
 
+    tick = manager.query_game_tick()
     return {"tick": tick, "entities": entities, "blocks": block_observations}
 
 
-def _digest_payload(observation):
+def _digest_payload(observation, bot_observation=None):
     villagers = []
     zombie = None
     golem_count = 0
@@ -319,6 +324,7 @@ def _digest_payload(observation):
         elif is_zombie_villager:
             zombie = {
                 "present": True,
+                "uuid": entity["uuid"],
                 "health": round(entity["health"], 2),
                 "pos": position,
                 "profession": entity["profession"],
@@ -350,9 +356,6 @@ def _digest_payload(observation):
         for position in LIGHT_SAMPLE_POSITIONS
         if position in blocks
     }
-    gap_positions = []
-    with AREAS_PATH.open(encoding="utf-8") as areas_file:
-        gap_positions = [tuple(position) for position in json.load(areas_file)["perimeter"]["gap_positions"]]
     wall_gaps = {
         "{},{},{}".format(*position): blocks[position]["id"]
         for position in GAP_POSITIONS
@@ -360,10 +363,7 @@ def _digest_payload(observation):
     }
     chest = blocks.get(CHEST_POSITION)
     if chest is None:
-        chest = next(
-            (value for value in blocks.values() if value.get("id") in ("chest", "minecraft:chest")),
-            {"id": "minecraft:chest", "items": []},
-        )
+        raise ValueError("delivery chest observation is missing")
     result = {
         "tick": int(observation["tick"]),
         "player": player,
@@ -373,7 +373,11 @@ def _digest_payload(observation):
         "hostile_count": hostile_count,
         "raider_count": raider_count,
         "other_entities": sorted(other_entities),
-        "raid_active": bool(observation.get("raid_active", False)),
+        "raid_active": (
+            bot_observation["raid_active"]
+            if bot_observation is not None
+            else bool(observation.get("raid_active", False))
+        ),
         "light_samples": light_samples,
         "wall_gaps": wall_gaps,
         "chest": {"id": chest["id"], "items": chest["items"]},
@@ -381,11 +385,11 @@ def _digest_payload(observation):
     return result
 
 
-def canonical_digest_payload(observation):
-    payload = _digest_payload(observation)
+def canonical_digest_payload(observation, bot_observation=None):
+    payload = _digest_payload(observation, bot_observation)
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
-def digest_for(observation):
-    canonical = canonical_digest_payload(observation)
+def digest_for(observation, bot_observation=None):
+    canonical = canonical_digest_payload(observation, bot_observation)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
