@@ -203,6 +203,17 @@ def test_sustainability_ignores_renewable_charcoal():
     assert phi(coal_used)[SUSTAINABILITY] < phi(state)[SUSTAINABILITY]
 
 
+def test_sustainability_is_the_mean_of_coal_and_food_and_ignores_iron():
+    state = dusk_state()
+    no_iron = dusk_state()
+    no_iron.iron_blocks = 0
+    coal = state.coal / MISSION.coal_capacity
+    food_capacity = 20.0 + MISSION.food_item_capacity * MISSION.food_item_value
+    food = (state.player_food + state.food_items * MISSION.food_item_value) / food_capacity
+    assert phi(state)[SUSTAINABILITY] == pytest.approx((coal + food) / 2.0)
+    assert phi(no_iron)[SUSTAINABILITY] == phi(state)[SUSTAINABILITY]
+
+
 def test_blocked_trading_access_halves_infrastructure():
     open_state, blocked = dusk_state(), dusk_state()
     blocked.trading_access = False
@@ -625,9 +636,9 @@ def test_defensive_options_raise_safety_and_infrastructure_at_dusk(option):
     assert delta_n[INFRASTRUCTURE] > 0.0
 
 
-def test_the_golem_costs_sustainability():
+def test_the_golem_spends_iron_not_sustainability():
     _, delta_n = _mean_delta(IRON_GOLEM_SPAWN, dusk_state())
-    assert delta_n[SUSTAINABILITY] < 0.0
+    assert delta_n[SUSTAINABILITY] == 0.0
 
 
 @pytest.mark.parametrize("option", [DISCOUNT_CHAIN, REPUTATION_FIRST])
