@@ -165,6 +165,58 @@ def test_training_the_village_mdn_saves_a_checkpoint_and_manifest(tmp_path):
     assert isinstance(manifest["passed"], bool)
 
 
+def _scripted_pairs(threshold_by_option):
+    """A fake evaluate_option: each option's deltas clear ``threshold`` at 95% but not at 97.5%."""
+    from types import SimpleNamespace
+
+    from certification.statistical_gate import gate_statistics
+
+    def evaluate(model, option, state, seeds, gamma):
+        threshold = threshold_by_option[option.option_id]
+        noise = np.random.default_rng(len(option.option_id)).normal(0.0, 0.3, len(seeds))
+        if threshold is None:
+            delta_r = 1.0 + 0.01 * noise
+        else:
+            zeros = np.zeros((len(seeds), 6))
+            b95 = gate_statistics(noise, zeros, 0.95).lower_bound
+            b975 = gate_statistics(noise, zeros, 0.975).lower_bound
+            delta_r = noise + threshold - (b95 + b975) / 2.0
+        return [
+            SimpleNamespace(delta_r=float(r), delta_n=np.zeros(6), candidate=SimpleNamespace(option_steps=5),
+                            to_dict=lambda: {})
+            for r in delta_r
+        ]
+
+    return evaluate
+
+
+@pytest.mark.parametrize("partner, expected", [
+    ("strong", {"torch_corridor_v1": ("PDS", 0.95), "iron_golem_spawn_v1": ("CDS", 0.975)}),
+    ("borderline", {"torch_corridor_v1": (None, 0.975), "iron_golem_spawn_v1": (None, 0.975)}),
+])
+def test_a_decision_gates_its_options_as_one_holm_family(monkeypatch, partner, expected):
+    import village_sim.night as night
+    from village_sim.options import IRON_GOLEM_SPAWN, TORCH_CORRIDOR
+    from village_sim.weights import ScenarioWeights
+
+    epsilon = 0.10
+    golem = None if partner == "strong" else -epsilon
+    monkeypatch.setattr(night, "evaluate_option", _scripted_pairs({
+        TORCH_CORRIDOR.option_id: -epsilon, IRON_GOLEM_SPAWN.option_id: golem,
+    }))
+    state, view = dusk_state(), ScenarioWeights()(dusk_state())
+    alone, _, _ = NightRunner(options=[TORCH_CORRIDOR], model_seeds=30, epsilon=epsilon).assess(
+        state, view, "holm", "2026-12-04T00:00:00+00:00",
+    )
+    assert alone[0].gate == "PDS"
+
+    runner = NightRunner(options=[TORCH_CORRIDOR, IRON_GOLEM_SPAWN], model_seeds=30, epsilon=epsilon)
+    assessments, certificates, _ = runner.assess(state, view, "holm", "2026-12-04T00:00:00+00:00")
+    assert {a.option_id: a.gate for a in assessments} == {k: gate for k, (gate, _) in expected.items()}
+    levels = {cert.skill_id.split("@")[0]: cert.confidence_level for cert in certificates}
+    assert levels == pytest.approx({k: level for k, (gate, level) in expected.items() if gate is not None})
+
+
 def _pairs_that_fail_pds_but_pass_cvar(model, option, state, seeds, gamma):
     """Paired outcomes that hurt motive 5 badly, which the MDN rarely weights."""
     from types import SimpleNamespace

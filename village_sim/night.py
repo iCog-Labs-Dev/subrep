@@ -9,7 +9,8 @@ At each decision point the agent observes the world state x and:
 2. evaluates every option that can start at x with paired rollouts in a
    separate simulator started from a copy of x, so the world itself is never
    used for testing;
-3. admits options with the confidence-bounded CDS / PDS gate, or, when both
+3. admits options with the confidence-bounded CDS / PDS gate, Holm-corrected
+   across the options assessed at x, or, when both
    fail and the MDN gives a weight distribution D_x, with the paper's PDS-CVaR
    gate, and places their certificates in a skill library that holds only the
    options admitted at x;
@@ -34,7 +35,7 @@ import numpy as np
 
 from certification.certificate_schema import Certificate
 from certification.cvar_test import outcome_cvar
-from certification.statistical_gate import gate_statistics
+from certification.statistical_gate import holm_gates
 from env.skill_executor import SkillExecutor
 from library.skill_library import SkillLibrary
 from schemas.minecraft_objective_schema import VILLAGE_SYNTHETIC_OBJECTIVE_SCHEMA
@@ -210,7 +211,10 @@ class NightRunner:
         """Gate every startable option at ``state``; certify the admitted ones.
 
         Options are certified over ``view.support_values`` when the weight source
-        gives a region, otherwise over the full simplex. With Dirichlet
+        gives a region, otherwise over the full simplex. CDS and PDS are decided
+        for all startable options together with Holm's correction
+        (``holm_gates``), so ``confidence`` is the chance that no option at this
+        decision is wrongly admitted, not just each one on its own. With Dirichlet
         parameters available, every option also gets the paper's PDS-CVaR
         (Definition 3): the seeded CVaR at ``CVAR_LEVEL`` of delta_r + w . delta_n
         over its paired outcomes and w ~ Dirichlet(alpha). An option that fails
@@ -227,14 +231,23 @@ class NightRunner:
         assessments: list[Assessment] = []
         certificates: list[Certificate] = []
         evidence: list[dict] = []
+        sampled = []
         for option in self.options:
             if not option.can_start(state, self.model.mission):
                 continue
             skill_id = f"{option.option_id}@{label}"
             pairs = evaluate_option(self.model, option, state, self.model_seeds, self.gamma)
             evidence.extend({"skill_id": skill_id, "context_id": label, **pair.to_dict()} for pair in pairs)
-            stats = gate_statistics([p.delta_r for p in pairs], [p.delta_n for p in pairs], self.confidence)
-            gate = stats.admitting_gate(self.epsilon, region)
+            sampled.append((option, skill_id, pairs))
+        family = holm_gates(
+            {skill_id: ([p.delta_r for p in pairs], [p.delta_n for p in pairs]) for _, skill_id, pairs in sampled},
+            self.epsilon,
+            self.confidence,
+            region,
+        )
+        for option, skill_id, pairs in sampled:
+            stats = family[skill_id].statistics
+            gate = family[skill_id].gate
             bound = stats.lower_bound_over(region)
             score = float(stats.mean_delta_r + np.dot(view.weights, stats.mean_delta_n))
             cvar = None
