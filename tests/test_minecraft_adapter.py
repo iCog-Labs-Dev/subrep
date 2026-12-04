@@ -464,6 +464,18 @@ def test_observed_events_record_book_purchase_from_inventory_change():
     assert MinecraftVillageEnv._observed_events(before, after) == ["book_bought"]
 
 
+def test_observed_events_report_a_cure_only_when_the_cure_count_rises():
+    before = VillageState(zombie_villagers=1, cured_villagers=0)
+    cured = before.copy()
+    cured.zombie_villagers = 0
+    cured.cured_villagers = 1
+    lost = before.copy()
+    lost.zombie_villagers = 0
+
+    assert MinecraftVillageEnv._observed_events(before, cured) == ["zombie_villager_converted"]
+    assert MinecraftVillageEnv._observed_events(before, lost) == ["zombie_villager_lost"]
+
+
 def test_deliver_sets_payoff_from_observed_chest():
     env, sidecar = make_env(run_id="deliver")
     try:

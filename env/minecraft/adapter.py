@@ -370,8 +370,11 @@ class MinecraftVillageEnv:
             events.append("books_delivered")
         if after.golems > before.golems:
             events.append("iron_golem_spawned")
-        if after.zombie_villagers < before.zombie_villagers:
+        if after.cured_villagers > before.cured_villagers:
             events.append("zombie_villager_converted")
+        elif after.zombie_villagers < before.zombie_villagers:
+            # Despawned or killed: a missing zombie villager is not a cure.
+            events.append("zombie_villager_lost")
         if after.wall_fraction > before.wall_fraction:
             events.append("wall_gap_closed")
         if after.lit_fraction > before.lit_fraction:
