@@ -2,8 +2,10 @@
 Run village nights with SubRep option selection and compare it with two references.
 
 Scenarios:
-    calm_dusk     the reference start: dusk at the trading hall
-    raid_at_dusk  the same start with a raid already under way
+    calm_dusk       the reference start: dusk at the trading hall
+    raid_at_dusk    the same start with a raid already under way
+    patrol_at_dusk  the paper's walkthrough (section 5.3): the same start with a
+                    pillager patrol at the village edge
 
 Policies:
     subrep       certified selection with the scenario weight schedule
@@ -48,6 +50,9 @@ from village_sim.weights import load_weight_model
 
 DEFAULT_REPORT_DIR = Path("demo/artifacts/village")
 DEFAULT_MDN_CHECKPOINT = Path("models/village_mdn.pth")
+# A Java patrol is a captain plus ceil(local difficulty) pillagers (Minecraft
+# wiki, Patrol); a young Normal world sits near local difficulty 1.5 to 2.
+PATROL_SIZE = 3
 
 
 def _raid_at_dusk() -> VillageState:
@@ -58,7 +63,19 @@ def _raid_at_dusk() -> VillageState:
     return state
 
 
-SCENARIOS = {"calm_dusk": dusk_state, "raid_at_dusk": _raid_at_dusk}
+def _patrol_at_dusk() -> VillageState:
+    """The paper's walkthrough start: patrol risk at dusk, before any raid.
+
+    The patrol is present from the first decision rather than arriving in
+    early night, so the simulator runs unchanged. In 1.21 killing the captain
+    drops an ominous bottle instead of giving Bad Omen, so no raid is primed.
+    """
+    state = dusk_state()
+    state.hostiles = PATROL_SIZE
+    return state
+
+
+SCENARIOS = {"calm_dusk": dusk_state, "raid_at_dusk": _raid_at_dusk, "patrol_at_dusk": _patrol_at_dusk}
 POLICIES = ("subrep", "subrep_mdn", "ungated", "wait")
 
 

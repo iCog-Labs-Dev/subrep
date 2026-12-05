@@ -164,6 +164,15 @@ def test_the_night_report_compares_policies_at_sunrise(tmp_path):
     assert "First SubRep night" in markdown and "Ungated pick" in markdown and "Gate changed" in markdown
 
 
+def test_the_walkthrough_starts_at_dusk_with_a_patrol_and_no_raid():
+    from demo.run_village_night import PATROL_SIZE, SCENARIOS
+
+    start = SCENARIOS["patrol_at_dusk"]()
+    assert partition_of(start) == "dusk"
+    assert start.hostiles == PATROL_SIZE and not start.raid_active and not start.bad_omen
+    assert SCENARIOS["patrol_at_dusk"]() == start
+
+
 def _decision(assessments, chosen):
     from village_sim.night import Assessment, Decision
 
