@@ -302,6 +302,29 @@ def _route_progress(position: Tuple[int, int, int]) -> float:
     return max(0.0, min(1.0, (position[0] - first_x) / float(last_x - first_x)))
 
 
+def reputation_from_price(
+    price: int,
+    hero_of_the_village: bool,
+    cured_villagers: int,
+    mission: VillageMission,
+    params: VillageModelParams,
+) -> float:
+    """Reputation read back from a librarian's book price.
+
+    The game keeps reputation as villager gossip that a bot cannot read, so it
+    is recovered by inverting the simulator's pricing rule
+    (``VillageEnv.book_price``): price = base x hero factor - cure discount x
+    cured - slope x (reputation - 0.5). Prices are whole emeralds, so the
+    result moves in steps of 1/slope, and it is clamped to [0, 1] as in the
+    simulator.
+    """
+    if isinstance(price, bool) or not isinstance(price, int) or price < 1:
+        raise ValueError("book price must be a positive whole number of emeralds, got {!r}".format(price))
+    base = mission.base_book_price * (params.hero_price_factor if hero_of_the_village else 1.0)
+    reputation = 0.5 + (base - params.cure_price_discount * cured_villagers - price) / params.reputation_price_slope
+    return min(1.0, max(0.0, reputation))
+
+
 def build_start_state(
     digest_payload: Any, bot_observation: Any, mission: VillageMission
 ) -> VillageState:
@@ -330,7 +353,8 @@ class StateTracker:
         self._state = start_state.copy()
         self._mission = mission
         self._zombie_uuid = zombie_uuid
-        self._raid_waves = (params or VillageModelParams()).raid_waves
+        self._params = params or VillageModelParams()
+        self._raid_waves = self._params.raid_waves
 
     @property
     def state(self) -> VillageState:
@@ -429,4 +453,11 @@ class StateTracker:
                 if "price" in result_data:
                     self._state.book_price = _number(
                         result_data["price"], "result.price", True
+                    )
+                    self._state.reputation = reputation_from_price(
+                        self._state.book_price,
+                        self._state.hero_of_the_village,
+                        self._state.cured_villagers,
+                        self._mission,
+                        self._params,
                     )

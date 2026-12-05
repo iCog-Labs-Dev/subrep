@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from env.minecraft.observation import StateTracker, build_start_state, inventory_counts
-from village_sim.mission import VillageMission
+from env.minecraft.observation import StateTracker, build_start_state, inventory_counts, reputation_from_price
+from village_sim.env import VillageEnv
+from village_sim.mission import VillageMission, VillageModelParams
+from village_sim.state import dusk_state
 
 
 MISSION = VillageMission()
@@ -110,6 +112,26 @@ def test_raid_waves_count_down_as_each_wave_is_cleared():
     assert observe(12600, True, 0).raid_waves_left == 3
     ended = observe(12700, False, 0)
     assert ended.raid_waves_left == 0 and ended.raid_outcome == "won"
+
+
+@pytest.mark.parametrize("reputation, hero, cured", [
+    (0.5, False, 0), (0.2, False, 0), (0.8, False, 1), (0.6, True, 0), (1.0, True, 1),
+])
+def test_reputation_read_from_the_price_inverts_the_simulators_pricing(reputation, hero, cured):
+    state = dusk_state(MISSION)
+    state.reputation, state.hero_of_the_village, state.cured_villagers = reputation, hero, cured
+    price = VillageEnv().book_price(state)
+    recovered = reputation_from_price(price, hero, cured, MISSION, VillageModelParams())
+    assert abs(recovered - reputation) <= 0.5 / VillageModelParams().reputation_price_slope + 1e-12
+
+
+def test_a_trade_price_updates_reputation_and_a_bad_price_is_refused():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    tracker.apply_action("cheap_trade", True, {"price": 6})
+    assert tracker.state.book_price == 6
+    assert tracker.state.reputation == pytest.approx(0.5 + 1 / 3)
+    with pytest.raises(ValueError):
+        reputation_from_price(0, False, 0, MISSION, VillageModelParams())
 
 
 def test_inventory_counts_and_cure_kit():
@@ -280,8 +302,9 @@ def test_price_result_is_action_specific():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     tracker.apply_action("buy_book", True, result={"price": 5})
     assert tracker.state.book_price == 5
-    assert tracker.state.reputation == 0.5
+    assert tracker.state.reputation == 1.0  # 0.5 + (7 - 5) / 3, clamped
     tracker.apply_action("wait", True, result="done")
+    assert tracker.state.reputation == 1.0
 
 
 def test_malformed_bot_observation_raises():
