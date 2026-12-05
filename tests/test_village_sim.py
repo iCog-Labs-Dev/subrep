@@ -18,6 +18,8 @@ from village_sim.options import (
     ARCHER_KITE,
     CANDIDATE_OPTIONS,
     DISCOUNT_CHAIN,
+    GATE_THEN_ARCHER,
+    GOLEM_THEN_TORCHES,
     IRON_GOLEM_SPAWN,
     OPTIONS,
     PROTECTED_WAIT,
@@ -27,6 +29,7 @@ from village_sim.options import (
     SWING_GATE_BARRICADE,
     TORCH_CORRIDOR,
     TRADE_MENU_HOTKEYS,
+    composite,
 )
 from village_sim.rollouts import evaluate_option, paired_rollout, return_scale, run_option, steps_to_sunrise
 from village_sim.state import (
@@ -589,6 +592,48 @@ def test_return_to_village_never_abandons_carried_books_or_starts_at_home():
     assert RETURN_TO_VILLAGE.can_start(_dusk(location="settlement", route_progress=1.0), MISSION)
     assert not RETURN_TO_VILLAGE.can_start(_dusk(location="settlement", route_progress=1.0, books=3), MISSION)
     assert not RETURN_TO_VILLAGE.can_start(dusk_state(), MISSION)
+
+
+def _option_actions(option, start, seed=0) -> list[str]:
+    env, run, state, actions = _env_at(start, seed), option.new_run(start, MISSION), start, []
+    while len(actions) < option.max_steps and not (actions and run.done(state)):
+        actions.append(run.act(state))
+        state = env.step(actions[-1])[0]
+    return actions
+
+
+def test_a_composite_runs_its_second_option_after_the_first():
+    actions = _option_actions(GATE_THEN_ARCHER, _night_state(hostiles=3))
+    assert actions[:3] == ["move_perimeter", "build_gate", "build_gate"]
+    assert actions[3:] and set(actions[3:]) == {"shoot"}
+
+
+def test_a_composite_stops_after_the_first_option_when_the_second_cannot_start():
+    start = dusk_state()
+    assert start.threats == 0
+    alone = run_option(VillageEnv(), SWING_GATE_BARRICADE, start, seed=0, gamma=GAMMA)
+    chained = run_option(VillageEnv(), GATE_THEN_ARCHER, start, seed=0, gamma=GAMMA)
+    assert chained == alone
+
+
+def test_golem_then_torches_builds_a_golem_and_lights_the_perimeter():
+    start = dusk_state()
+    env = VillageEnv()
+    rollout = run_option(env, GOLEM_THEN_TORCHES, start, seed=0, gamma=GAMMA)
+    assert rollout.stop_reason == "done"
+    assert env.state.golems == start.golems + 1
+    assert env.state.lit_fraction > start.lit_fraction
+    assert GOLEM_THEN_TORCHES.max_steps == IRON_GOLEM_SPAWN.max_steps + TORCH_CORRIDOR.max_steps
+
+
+def test_a_composite_starts_only_where_its_first_option_can():
+    assert not GOLEM_THEN_TORCHES.can_start(_dusk(iron_blocks=0), MISSION)
+    assert GATE_THEN_ARCHER.can_start(dusk_state(), MISSION)
+
+
+def test_a_composite_of_one_option_twice_is_refused():
+    with pytest.raises(ValueError, match="two different options"):
+        composite("gate_twice_v1", "defend", SWING_GATE_BARRICADE, SWING_GATE_BARRICADE)
 
 
 def test_archer_kite_stops_when_the_threats_are_gone():

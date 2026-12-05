@@ -7,6 +7,10 @@ behaviour over primitive actions (``OptionRun.act``), a termination condition
 on the state it starts from. ``PROTECTED_WAIT`` is the conservative baseline
 every candidate is compared against: it steps back into the hall from the
 perimeter, eats when hungry and otherwise waits.
+
+``composite`` chains two options into one (the paper's multi-step defence,
+such as IronGolemSpawn then TorchCorridor), so SubRep certifies the sequence
+as a single option with the same paired rollouts and gates.
 """
 
 from __future__ import annotations
@@ -200,6 +204,49 @@ class _ReturnToVillage(OptionRun):
         return state.location == "hall"
 
 
+class _CompositeRun(OptionRun):
+    """Run FIRST until it ends, then SECOND if it can start from there.
+
+    Each part keeps its own termination and step limit. The composite ends
+    when FIRST ends and SECOND cannot start, or when SECOND ends.
+    """
+
+    FIRST: VillageOption
+    SECOND: VillageOption
+
+    def __init__(self, start, mission):
+        super().__init__(start, mission)
+        self.option = self.FIRST
+        self.run = self.FIRST.new_run(start, mission)
+        self.part_steps = 0
+
+    def _part_over(self, state) -> bool:
+        return self.part_steps >= self.option.max_steps or self.run.done(state)
+
+    def act(self, state):
+        if self.option is self.FIRST and self._part_over(state) and self.SECOND.can_start(state, self.mission):
+            self.option = self.SECOND
+            self.run = self.SECOND.new_run(state, self.mission)
+            self.part_steps = 0
+        self.part_steps += 1
+        return self.run.act(state)
+
+    def done(self, state):
+        if not self._part_over(state):
+            return False
+        return self.option is self.SECOND or not self.SECOND.can_start(state, self.mission)
+
+
+def composite(option_id: str, group: str, first: VillageOption, second: VillageOption) -> VillageOption:
+    """One option that runs ``first`` and then, if it can start, ``second``."""
+    if first.option_id == second.option_id:
+        raise ValueError(f"a composite needs two different options, got {first.option_id!r} twice")
+    run_type = type(f"_Composite_{option_id}", (_CompositeRun,), {"FIRST": first, "SECOND": second})
+    return VillageOption(
+        option_id, "1.0", group, first.max_steps + second.max_steps, first.can_start, run_type,
+    )
+
+
 def _carries_contract(state: VillageState, mission: VillageMission) -> bool:
     return state.books_still_needed(mission) == 0 and state.books > 0
 
@@ -265,6 +312,11 @@ RETURN_TO_VILLAGE = VillageOption(
     _ReturnToVillage,
 )
 
+# The paper's multi-step defence: a golem then torches at dusk (T0), and a
+# gate then archery when the patrol reaches the village (T1 to T2).
+GOLEM_THEN_TORCHES = composite("golem_then_torches_v1", "defend", IRON_GOLEM_SPAWN, TORCH_CORRIDOR)
+GATE_THEN_ARCHER = composite("gate_then_archer_v1", "defend", SWING_GATE_BARRICADE, ARCHER_KITE)
+
 CANDIDATE_OPTIONS = (
     TORCH_CORRIDOR,
     IRON_GOLEM_SPAWN,
@@ -276,5 +328,7 @@ CANDIDATE_OPTIONS = (
     TRADE_MENU_HOTKEYS,
     SAFE_SPRINT_PATH_FOLLOW,
     RETURN_TO_VILLAGE,
+    GOLEM_THEN_TORCHES,
+    GATE_THEN_ARCHER,
 )
 OPTIONS = {option.option_id: option for option in (PROTECTED_WAIT, *CANDIDATE_OPTIONS)}
