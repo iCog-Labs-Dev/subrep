@@ -154,7 +154,40 @@ def test_the_night_report_compares_policies_at_sunrise(tmp_path):
         assert report["scenarios"][scenario]["wait"]["delivered_rate"] == 0.0
         for name in ("night_{}.json", "night_{}_certificates.metta", "night_{}_evidence.jsonl"):
             assert (tmp_path / name.format(scenario)).stat().st_size > 0
-    assert "First SubRep night" in out["report_md"].read_text(encoding="utf-8")
+    for scenario in SCENARIOS:
+        cells = report["scenarios"][scenario]
+        assert cells["ungated"]["gate_changed_decisions"] == 0
+        for policy in POLICIES:
+            assert 0 <= cells[policy]["gate_changed_decisions"] <= cells[policy]["decisions"]
+        assert cells["subrep"]["decisions"] > 0 and cells["subrep_mdn"]["decisions"] > 0
+    markdown = out["report_md"].read_text(encoding="utf-8")
+    assert "First SubRep night" in markdown and "Ungated pick" in markdown and "Gate changed" in markdown
+
+
+def _decision(assessments, chosen):
+    from village_sim.night import Assessment, Decision
+
+    return Decision(
+        index=0, world_tick=12000, partition="dusk", weight_source="scenario", weights=(1 / 6,) * 6,
+        support_values=None, chosen=chosen, score=None, steps=1, payoff=0.0, events=(),
+        phi_before=(0.0,) * 6, phi_after=(0.0,) * 6,
+        assessments=tuple(
+            Assessment(option_id=o, gate=g, mean_delta_r=0.0, mean_delta_n=(0.0,) * 6, lower_bound=0.0,
+                       mean_option_steps=1.0, score=score)
+            for o, g, score in assessments
+        ),
+    )
+
+
+def test_the_report_names_the_admitting_gate_and_the_ungated_pick():
+    from demo.run_village_night import _chosen_gate, _ungated_choice
+
+    decision = _decision([("risky_v1", None, 0.5), ("safe_v1", "PDS", 0.2)], chosen="safe_v1")
+    assert _ungated_choice(decision) == "risky_v1"
+    assert _chosen_gate(decision) == "PDS"
+    waiting = _decision([("risky_v1", None, -0.1)], chosen="protected_wait_v1")
+    assert _ungated_choice(waiting) == "protected_wait_v1"
+    assert _chosen_gate(waiting) == ""
 
 
 def test_training_the_village_mdn_saves_a_checkpoint_and_manifest(tmp_path):
