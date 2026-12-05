@@ -30,8 +30,8 @@ Action gate:
 
 | Actions | Response |
 | --- | --- |
-| `wait`, `move_hall`, `move_perimeter` | Working |
-| `walk_route`, `sprint_route`, `deliver`, `craft_torches`, `place_torch`, `build_gate`, `build_golem`, `buy_book`, `cheap_trade`, `cure_villager`, `set_trade_hotkeys`, `shoot`, `eat` | HTTP 200 with `status: "not_implemented"` |
+| `wait`, `move_hall`, `move_perimeter`, `walk_route`, `sprint_route`, `deliver`, `craft_torches`, `place_torch`, `build_gate`, `build_golem`, `buy_book`, `cheap_trade`, `cure_villager`, `set_trade_hotkeys`, `shoot`, `eat` | Working |
+| `return_route` | HTTP 200 with `status: "not_implemented"` |
 | Anything else, such as `fly` | HTTP 400 with `status: "error"` and `reason: "unknown_action"` |
 
 The bot spawns at world spawn `(0, 64, 0)`. `move_hall` targets

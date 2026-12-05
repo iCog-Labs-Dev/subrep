@@ -258,6 +258,14 @@ async function main() {
       world_tick: 12000,
     });
     assert.strictEqual(shoot.body.reason, "no_hostile_target");
+    const goHome = await request("POST", `${base}/act`, token, {
+      action: "return_route",
+      message_id: "protocol-act-19",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(goHome.statusCode, 200);
+    assert.strictEqual(goHome.body.status, "not_implemented");
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));

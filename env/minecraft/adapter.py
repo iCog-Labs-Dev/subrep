@@ -174,6 +174,7 @@ class MinecraftVillageEnv:
                 s.location in ("hall", "route") and s.player_food > 6.0
             ),
             "deliver": s.location == "settlement" and s.books > 0,
+            "return_route": s.location in ("route", "settlement"),
             "craft_torches": s.charcoal + s.coal > 0,
             "place_torch": s.location == "perimeter" and s.torches > 0,
             "build_gate": s.location == "perimeter" and s.wall_fraction < 1.0,

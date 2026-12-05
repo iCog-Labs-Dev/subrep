@@ -158,6 +158,7 @@ const RAIDER_TYPES = new Set([
   "pillager", "vindicator", "evoker", "ravager", "illusioner",
 ]);
 const NOT_IMPLEMENTED_ACTIONS = new Set([
+  "return_route",
 ]);
 
 if (!TOKEN) {

@@ -190,6 +190,16 @@ class _SafeSprintPathFollow(OptionRun):
         return state.task_status == TASK_DELIVERED or (state.location == "settlement" and state.books == 0)
 
 
+class _ReturnToVillage(OptionRun):
+    def act(self, state):
+        if state.player_food <= 6.0 and state.food_items > 0:
+            return "eat"
+        return "return_route"
+
+    def done(self, state):
+        return state.location == "hall"
+
+
 def _carries_contract(state: VillageState, mission: VillageMission) -> bool:
     return state.books_still_needed(mission) == 0 and state.books > 0
 
@@ -248,6 +258,12 @@ SAFE_SPRINT_PATH_FOLLOW = VillageOption(
     lambda s, m: s.location in ("hall", "route", "settlement") and _carries_contract(s, m),
     _SafeSprintPathFollow,
 )
+# The way back: once nothing is left to deliver, walk home to defend the village.
+RETURN_TO_VILLAGE = VillageOption(
+    "return_to_village_v1", "1.0", "logistics", 8,
+    lambda s, m: s.location in ("route", "settlement") and s.books == 0,
+    _ReturnToVillage,
+)
 
 CANDIDATE_OPTIONS = (
     TORCH_CORRIDOR,
@@ -259,5 +275,6 @@ CANDIDATE_OPTIONS = (
     ARCHER_KITE,
     TRADE_MENU_HOTKEYS,
     SAFE_SPRINT_PATH_FOLLOW,
+    RETURN_TO_VILLAGE,
 )
 OPTIONS = {option.option_id: option for option in (PROTECTED_WAIT, *CANDIDATE_OPTIONS)}

@@ -22,6 +22,7 @@ from village_sim.options import (
     OPTIONS,
     PROTECTED_WAIT,
     REPUTATION_FIRST,
+    RETURN_TO_VILLAGE,
     SAFE_SPRINT_PATH_FOLLOW,
     SWING_GATE_BARRICADE,
     TORCH_CORRIDOR,
@@ -292,6 +293,7 @@ def test_unknown_action_is_rejected_without_changing_state():
     ({"cure_kits": 0}, "cure_villager"),
     ({}, "shoot"),
     ({}, "deliver"),
+    ({}, "return_route"),
     ({"player_food": 4.0}, "sprint_route"),
     ({"fast_trading": True}, "set_trade_hotkeys"),
 ])
@@ -307,7 +309,7 @@ def test_unmet_preconditions_are_rejected_without_changing_state(state_changes, 
 
 
 def test_every_action_has_a_named_precondition_or_none():
-    assert len(set(ACTIONS)) == len(ACTIONS) == 16
+    assert len(set(ACTIONS)) == len(ACTIONS) == 17
 
 
 def test_torches_are_crafted_from_charcoal_first_then_coal():
@@ -563,6 +565,30 @@ def test_safe_sprint_delivers_a_carried_contract():
     rollout = run_option(env, SAFE_SPRINT_PATH_FOLLOW, _dusk(books=3), seed=0, gamma=GAMMA)
     assert rollout.task_status == TASK_DELIVERED
     assert rollout.payoff > 0.9
+
+
+def test_return_route_walks_back_from_the_settlement_to_the_hall():
+    env = _env_at(_dusk(location="settlement", route_progress=1.0))
+    for _ in range(MISSION.route_steps - 1):
+        state = env.step("return_route")[0]
+        assert state.location == "route" and 0.0 < state.route_progress < 1.0
+    state = env.step("return_route")[0]
+    assert state.location == "hall" and state.route_progress == 0.0
+
+
+def test_return_to_village_brings_the_player_home_after_delivery():
+    start = _dusk(location="settlement", route_progress=1.0, books_delivered=3, task_status=TASK_DELIVERED)
+    env = VillageEnv()
+    rollout = run_option(env, RETURN_TO_VILLAGE, start, seed=0, gamma=GAMMA)
+    assert env.state.location == "hall"
+    assert rollout.stop_reason == "done"
+    assert rollout.option_steps == MISSION.route_steps
+
+
+def test_return_to_village_never_abandons_carried_books_or_starts_at_home():
+    assert RETURN_TO_VILLAGE.can_start(_dusk(location="settlement", route_progress=1.0), MISSION)
+    assert not RETURN_TO_VILLAGE.can_start(_dusk(location="settlement", route_progress=1.0, books=3), MISSION)
+    assert not RETURN_TO_VILLAGE.can_start(dusk_state(), MISSION)
 
 
 def test_archer_kite_stops_when_the_threats_are_gone():
