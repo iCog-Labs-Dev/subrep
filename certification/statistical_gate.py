@@ -20,13 +20,18 @@ to one and the M bounds hold simultaneously.
 
 Each bound is at most its sample mean, so anything admitted here also passes
 the point-estimate gates that the skill library re-verifies.
+
+When several options are gated together, ``holm_gates`` adds Holm's step-down
+correction across them, so the chance that any wrongly admitted option slips
+into the library stays within 1 - confidence for the whole family, not just
+for each option on its own.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from statistics import NormalDist
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -124,3 +129,76 @@ def gate_statistics(
         worst_coordinate=worst,
         coordinate_bounds=tuple(float(b) for b in bounds),
     )
+
+
+@dataclass(frozen=True)
+class FamilyDecision:
+    """One option's outcome within a family gated together.
+
+    ``statistics`` back the decision and any certificate: the CDS level for a
+    CDS admission, otherwise the Holm level at which the option was admitted
+    or finally rejected. ``cds_statistics`` are always at the CDS level.
+    """
+
+    gate: str | None
+    statistics: GateStatistics
+    cds_statistics: GateStatistics
+
+
+def holm_gates(
+    deltas: Mapping[str, tuple[Sequence[float], Sequence[Sequence[float]]]],
+    epsilon: float,
+    family_confidence: float = 0.95,
+    support_values: Sequence[float] | None = None,
+) -> dict[str, FamilyDecision]:
+    """CDS/PDS admission with Holm's step-down correction across options.
+
+    Each option tests "its worst-case score over the region is below
+    -epsilon". With r options not yet admitted, every one of them is bounded
+    at confidence 1 - alpha / r (alpha = 1 - family_confidence; the M motive
+    bounds inside share that, as in ``gate_statistics``). Those that reach
+    -epsilon are admitted and the round repeats with fewer options. This is
+    Holm's procedure on the bounds' implicit p-values: the family-wise error
+    stays within alpha, and it never admits less than Bonferroni (every option
+    at 1 - alpha / K).
+
+    An admitted option is labelled CDS only when its bound at the Bonferroni
+    level 1 - alpha / K is non-negative; otherwise it is PDS. The two
+    guarantees are separate: the chance of any wrong admission is within
+    alpha, and so is the chance of any wrong CDS label, but together they may
+    reach 2 * alpha. A wrong label still never admits an option that fails
+    PDS. With a single option this is exactly ``admitting_gate`` at
+    ``family_confidence``.
+
+    Args:
+        deltas: (delta_r, delta_n) samples per option id, as for ``gate_statistics``.
+        epsilon: PDS tolerance.
+        family_confidence: Confidence that no option in the family is wrongly admitted.
+        support_values: Region W_x shared by the family, or None for the full simplex.
+    """
+    if epsilon < 0.0:
+        raise ValueError(f"epsilon must be non-negative, got {epsilon}")
+    if not 0.0 < family_confidence < 1.0:
+        raise ValueError(f"family_confidence must be in (0, 1), got {family_confidence}")
+    alpha = 1.0 - family_confidence
+    cds_level = 1.0 - alpha / max(1, len(deltas))
+    cds_statistics = {key: gate_statistics(*deltas[key], cds_level) for key in sorted(deltas)}
+
+    decisions: dict[str, FamilyDecision] = {}
+    remaining = sorted(deltas)
+    while remaining:
+        level = 1.0 - alpha / len(remaining)
+        statistics = {key: gate_statistics(*deltas[key], level) for key in remaining}
+        cleared = [key for key in remaining if statistics[key].lower_bound_over(support_values) >= -epsilon]
+        if not cleared:
+            for key in remaining:
+                decisions[key] = FamilyDecision(None, statistics[key], cds_statistics[key])
+            break
+        for key in cleared:
+            cds = cds_statistics[key]
+            if cds.lower_bound_over(support_values) >= 0.0:
+                decisions[key] = FamilyDecision("CDS", cds, cds)
+            else:
+                decisions[key] = FamilyDecision("PDS", statistics[key], cds)
+        remaining = [key for key in remaining if key not in cleared]
+    return decisions

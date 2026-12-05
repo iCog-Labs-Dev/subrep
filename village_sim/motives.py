@@ -96,12 +96,15 @@ def inventory_value(state: VillageState, mission: VillageMission) -> float:
 
 
 def sustainability(state: VillageState, mission: VillageMission) -> float:
-    """Depleting coal, iron and food reserves; renewable charcoal costs nothing."""
+    """Depleting coal and food reserves; renewable charcoal costs nothing.
+
+    Iron is a building material, not a fuel or consumable, so spending it on a
+    golem is an infrastructure choice rather than a sustainability cost.
+    """
     coal = min(1.0, state.coal / mission.coal_capacity)
-    iron = min(1.0, state.iron_blocks / mission.iron_block_capacity)
     food_capacity = 20.0 + mission.food_item_capacity * mission.food_item_value
     food = min(1.0, (state.player_food + state.food_items * mission.food_item_value) / food_capacity)
-    return _clip01((coal + iron + food) / 3.0)
+    return _clip01((coal + food) / 2.0)
 
 
 def infrastructure(state: VillageState, mission: VillageMission) -> float:

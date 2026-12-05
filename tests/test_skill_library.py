@@ -1203,3 +1203,63 @@ def test_library_roundtrip_no_schema(tmp_path):
     assert lib2.schema is None
     assert lib2.count() == 0
 
+
+# PDS-CVaR certificates (paper Definition 3)
+def _make_cvar_certificate(**overrides) -> Certificate:
+    """A CVAR certificate: safe under alpha (20, 1), unsafe once motive 2 dominates."""
+    from certification.cvar_test import outcome_cvar
+
+    rows = np.array([(0.0, 0.3 + 0.001 * i, -0.5) for i in range(30)])
+    alpha = (20.0, 1.0)
+    value = outcome_cvar(rows, np.array(alpha), 0.1, 200, seed=7)
+    fields = dict(
+        skill_id="cvar-skill", gate_type="CVAR",
+        delta_r=float(rows[:, 0].mean()), delta_n=tuple(float(v) for v in rows[:, 1:].mean(axis=0)),
+        admission_margin=value, epsilon=0.0, timestamp=datetime.now().isoformat(), seed=0,
+        gamma=0.99, baseline_id="protected_wait_v1", environment="village", episode_length=110,
+        version="1.0", weight_region_type=MDN_WX, certification_context=(0.0, 1.0),
+        mdn_alpha=alpha, wx_support_directions=((1.0, 0.0), (0.0, 1.0)), wx_support_values=(0.8, 0.6),
+        n_rollouts=30, cvar_level=0.1, cvar_value=value, cvar_seed=7, cvar_weight_samples=200,
+        cvar_outcomes=tuple(tuple(float(v) for v in row) for row in rows),
+    )
+    fields.update(overrides)
+    return Certificate(**fields)
+
+
+def _add_cvar(lib: SkillLibrary, cert: Certificate) -> bool:
+    return lib.add_skill(
+        cert.skill_id, cert, make_dummy_policy(),
+        weight_region_type=MDN_WX,
+        certification_context=cert.certification_context,
+        mdn_alpha=cert.mdn_alpha,
+        wx_support_directions=cert.wx_support_directions,
+        wx_support_values=cert.wx_support_values,
+    )
+
+
+def test_add_skill_replays_a_cvar_certificate_and_refuses_a_tampered_one():
+    cert = _make_cvar_certificate()
+    assert _add_cvar(SkillLibrary(), cert)
+    tampered = _make_cvar_certificate(
+        cvar_value=cert.cvar_value + 0.01, admission_margin=cert.cvar_value + 0.01,
+    )
+    assert not _add_cvar(SkillLibrary(), tampered)
+    lib = SkillLibrary()
+    assert not lib.add_skill(cert.skill_id, cert, make_dummy_policy(), mdn_alpha=cert.mdn_alpha)
+    assert lib.count() == 0
+
+
+def test_cvar_skills_are_admissible_only_under_a_distribution_that_keeps_them_safe():
+    lib = SkillLibrary()
+    cert = _make_cvar_certificate()
+    assert _add_cvar(lib, cert)
+    query = dict(
+        support_directions=np.eye(2),
+        support_values=np.array(cert.wx_support_values),
+    )
+    w = np.array([0.95, 0.05])
+    assert lib.query_admissible(w, **query) == []
+    admitted = lib.query_admissible(w, **query, current_alpha=np.array(cert.mdn_alpha))
+    assert [entry.skill_id for entry in admitted] == ["cvar-skill"]
+    assert lib.query_admissible(w, **query, current_alpha=np.array([1.0, 20.0])) == []
+

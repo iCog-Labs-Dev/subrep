@@ -16,6 +16,7 @@ from utils.cone_utils import validate_simplex_weights
 from utils.support_geometry import FEASIBILITY_TOLERANCE, greedy_support_function
 from certification.certificate_schema import Certificate
 from certification.cds_test import CDSGate
+from certification.cvar_test import outcome_cvar
 from certification.pds_test import PDSGate
 
 logger = logging.getLogger(__name__)
@@ -137,6 +138,16 @@ def support_values_feasible(support_values: np.ndarray) -> bool:
     """
     return _support_values_feasible(support_values)
 
+def _certificate_cvar(certificate: Certificate, mdn_alpha) -> float:
+    """PDS-CVaR of a CVAR certificate's recorded outcomes under ``mdn_alpha``."""
+    return outcome_cvar(
+        np.asarray(certificate.cvar_outcomes, dtype=np.float64),
+        np.asarray(mdn_alpha, dtype=np.float64),
+        certificate.cvar_level,
+        certificate.cvar_weight_samples,
+        certificate.cvar_seed,
+    )
+
 def _compute_wx_worst_case(delta_n: np.ndarray, support_directions: np.ndarray, support_values: np.ndarray,) -> float:
     """Compute h_{W_x}(-Δn) = max_{w ∈ W_x} w · (-Δn) exactly, for any M.
 
@@ -217,6 +228,8 @@ class SkillLibrary:
             gate = CDSGate()
         elif certificate.gate_type == "PDS":
             gate = PDSGate(epsilon=certificate.epsilon)
+        elif certificate.gate_type == "CVAR":
+            gate = None
         else:
             return False
 
@@ -229,7 +242,21 @@ class SkillLibrary:
         # Δr + min_w(w·Δn) >= -ε, and min_w(w·Δn) = -h_{W_x}(-Δn), so the
         # condition below is identical -- at M = 2 it is exactly the value the
         # previous two-vertex WeightSet produced.
-        if weight_region_type == MDN_WX:
+        #
+        # A CVAR certificate is recomputed from its own paired outcomes, seed
+        # and Dirichlet parameters, and must reproduce the recorded value. The
+        # library replays the recorded tail level, sample count and rollouts;
+        # it does not police them, just as it trusts a PDS certificate's
+        # epsilon, so producers must use the gate's own settings.
+        if certificate.gate_type == "CVAR":
+            if weight_region_type != MDN_WX:
+                return False
+            if mdn_alpha is None or tuple(float(a) for a in mdn_alpha) != certificate.mdn_alpha:
+                return False
+            replayed = _certificate_cvar(certificate, certificate.mdn_alpha)
+            if not (replayed >= 0.0 and abs(replayed - certificate.cvar_value) <= 1e-9):
+                return False
+        elif weight_region_type == MDN_WX:
             if wx_support_directions is None or wx_support_values is None:
                 raise ValueError(
                     f"MDN_WX skill '{skill_id}' requires wx_support_directions and wx_support_values for certificate verification."
@@ -305,7 +332,9 @@ class SkillLibrary:
 
         admissible = []
         for entry in self._skills.values():
-            if entry.weight_region_type == MDN_WX:
+            # CVAR skills depend on the MDN's weight distribution, which one
+            # weight vector does not describe; query_admissible handles them.
+            if entry.weight_region_type == MDN_WX or entry.gate_type == "CVAR":
                 continue
             if len(entry.delta_n) != w.size:
                 continue
@@ -328,6 +357,7 @@ class SkillLibrary:
         support_directions: Optional[np.ndarray] = None,
         support_values: Optional[np.ndarray] = None,
         schema: "ObjectiveSchema | None" = None,
+        current_alpha: Optional[np.ndarray] = None,
     ) -> List[SkillEntry]:
         """
         Return skills admissible under the current MDN weight and W_x region.
@@ -340,6 +370,10 @@ class SkillLibrary:
                 compatible schema are returned.  Legacy skills (no schema
                 fields) are EXCLUDED (strict mode).  Pass None to disable
                 schema filtering and return all admissible skills.
+            current_alpha: The MDN's current Dirichlet parameters. CVAR skills
+                are admissible only when their CVaR, recomputed under this
+                distribution, is still non-negative; without it they are
+                never returned.
         """
         w = np.asarray(current_weight, dtype=np.float64).reshape(-1)
         if not validate_simplex_weights(w):
@@ -364,6 +398,15 @@ class SkillLibrary:
         for entry in self._skills.values():
             # Schema filter: reject entries that don't match the requested domain.
             if not _entry_schema_compatible(entry, schema):
+                continue
+
+            if entry.gate_type == "CVAR":
+                if (
+                    current_alpha is not None
+                    and len(current_alpha) == len(entry.delta_n)
+                    and _certificate_cvar(entry.certificate, current_alpha) >= 0.0
+                ):
+                    admissible.append(entry)
                 continue
 
             if entry.weight_region_type == FULL_SIMPLEX:

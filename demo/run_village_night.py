@@ -9,7 +9,8 @@ Policies:
     subrep       certified selection with the scenario weight schedule
     subrep_mdn   certified selection with MDN weights over the MDN's weight
                  region (falls back to the schedule, and says so, when the
-                 checkpoint is missing or incompatible)
+                 checkpoint is missing or incompatible); with --weight-store
+                 the region of each partition only grows, kept across runs
     ungated      the schedule's scores with certification ignored
     wait         the protected-wait baseline only
 
@@ -21,11 +22,13 @@ paired rollouts behind them.
 
 Usage:
     python -m demo.run_village_night [--nights N] [--model-seeds K] [--mdn-checkpoint PATH]
+                                     [--weight-store PATH]
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -33,6 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from certification.metta_storage import CertificateStore
+from utils.weight_set_store import WeightSetStore
 from village_sim.motives import MOTIVE_NAMES, phi
 from village_sim.night import NightResult, NightRunner
 from village_sim.options import PROTECTED_WAIT
@@ -100,15 +104,30 @@ def run_comparison(
     *,
     model_seeds: int = 30,
     mdn_checkpoint: Path | None = DEFAULT_MDN_CHECKPOINT,
+    weight_store: Path | None = None,
     verbose: bool = True,
 ) -> dict:
-    """Run every scenario under every policy and write the night report."""
+    """Run every scenario under every policy and write the night report.
+
+    With ``weight_store``, subrep_mdn certifies over regions that only grow per
+    partition; the store is loaded from that file when it exists and saved back
+    after the run. The report records the file's sha256 from before the run,
+    because the nights depend on what the store already held.
+    """
     report_dir = Path(report_dir or DEFAULT_REPORT_DIR)
     report_dir.mkdir(parents=True, exist_ok=True)
     mdn_weights, mdn_fallback = load_weight_model(mdn_checkpoint)
+    store, store_sha256 = None, None
+    if weight_store is not None:
+        weight_store = Path(weight_store)
+        if weight_store.exists():
+            store_sha256 = hashlib.sha256(weight_store.read_bytes()).hexdigest()
+            store = WeightSetStore.load(weight_store)
+        else:
+            store = WeightSetStore(num_objectives=len(MOTIVE_NAMES))
     runners = {
         "subrep": dict(gated=True),
-        "subrep_mdn": dict(gated=True, weight_model=mdn_weights),
+        "subrep_mdn": dict(gated=True, weight_model=mdn_weights, weight_store=store),
         "ungated": dict(gated=False),
         "wait": dict(options=()),
     }
@@ -117,6 +136,8 @@ def run_comparison(
         "model_seeds": model_seeds,
         "mdn_checkpoint": None if mdn_checkpoint is None else str(mdn_checkpoint),
         "mdn_fallback": mdn_fallback,
+        "weight_store": None if weight_store is None else str(weight_store),
+        "weight_store_sha256_before": store_sha256,
         "scenarios": {},
     }
     markdown = ["# Village night report", "",
@@ -153,6 +174,8 @@ def run_comparison(
                      f"{first_subrep.casualties} casualties, raid {first_subrep.final_state.raid_outcome}", ""]
         markdown += _timeline_markdown(first_subrep) + [""]
 
+    if store is not None:
+        store.save(weight_store)
     report_json = report_dir / "night_report.json"
     report_md = report_dir / "night_report.md"
     report_json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -167,5 +190,8 @@ if __name__ == "__main__":
     parser.add_argument("--nights", type=int, default=10)
     parser.add_argument("--model-seeds", type=int, default=30)
     parser.add_argument("--mdn-checkpoint", type=Path, default=DEFAULT_MDN_CHECKPOINT)
+    parser.add_argument("--weight-store", type=Path, default=None,
+                        help="keep subrep_mdn's weight regions in this JSON file so they only grow")
     args = parser.parse_args()
-    run_comparison(nights=args.nights, model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint)
+    run_comparison(nights=args.nights, model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint,
+                   weight_store=args.weight_store)

@@ -61,3 +61,41 @@ class CVaRGate(AdmissionGate):
         if len(tail_values) == 0:
             return float(np.min(values))
         return float(np.mean(tail_values))
+
+
+def outcome_cvar(
+    outcomes: np.ndarray,
+    mdn_alpha: np.ndarray,
+    level: float,
+    n_weight_samples: int,
+    seed: int,
+) -> float:
+    """PDS-CVaR over paired outcomes and the MDN's weight distribution.
+
+    The paper's Definition 3 asks for CVaR_level(delta_r + w^T delta_n) >= 0 with
+    w ~ D_x. The risk is over the rollout outcomes as well as the weights, so a
+    rare bad outcome lowers the tail even when the mean deltas look safe;
+    ``CVaRGate`` above scores mean deltas only. Each row of ``outcomes`` is
+    (delta_r, delta_n_1, ..., delta_n_M) for one paired rollout, and every row
+    is scored under every weight sample. The seed makes the value replayable,
+    so a skill library can recompute it from the certificate alone.
+    """
+    rows = np.asarray(outcomes, dtype=np.float64)
+    alpha = np.asarray(mdn_alpha, dtype=np.float64).reshape(-1)
+    if rows.ndim != 2 or rows.shape[0] < 1 or rows.shape[1] != alpha.size + 1:
+        raise ValueError(f"outcomes must have shape (n, {alpha.size + 1}), got {rows.shape}")
+    if not np.all(np.isfinite(rows)):
+        raise ValueError("outcomes must contain only finite values")
+    if not np.all(np.isfinite(alpha)) or np.any(alpha <= 0.0):
+        raise ValueError(f"mdn_alpha must be finite and strictly positive, got {alpha.tolist()}")
+    if not 0.0 < float(level) <= 1.0:
+        raise ValueError(f"level must be in (0, 1], got {level}")
+    if not isinstance(n_weight_samples, int) or isinstance(n_weight_samples, bool) or n_weight_samples < 10:
+        raise ValueError(f"n_weight_samples must be an int >= 10, got {n_weight_samples!r}")
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        raise ValueError(f"seed must be a non-negative int so the value can be replayed, got {seed!r}")
+
+    weights = np.random.default_rng(seed).dirichlet(alpha, size=n_weight_samples)
+    values = (rows[:, :1] + rows[:, 1:] @ weights.T).reshape(-1)
+    threshold = np.quantile(values, level)
+    return float(np.mean(values[values <= threshold]))

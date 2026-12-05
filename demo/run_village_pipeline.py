@@ -5,7 +5,8 @@ For every certification partition and every option that can start there:
 
     sampled contexts from the option's initiation set
         -> paired option/baseline rollouts until sunrise
-        -> confidence-bounded CDS / PDS gate (FULL_SIMPLEX, six objectives)
+        -> confidence-bounded CDS / PDS gate (FULL_SIMPLEX, six objectives),
+           Holm-corrected across every option and partition in the run
         -> certificate with its evidence -> MeTTa store -> skill library
         -> admission audit report
 
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from certification.certificate_schema import Certificate
 from certification.metta_storage import CertificateStore
-from certification.statistical_gate import GateStatistics, gate_statistics
+from certification.statistical_gate import GateStatistics, gate_statistics, holm_gates
 from library.skill_library import SkillLibrary
 from schemas.minecraft_objective_schema import VILLAGE_SYNTHETIC_OBJECTIVE_SCHEMA
 from utils.admission_report import AdmissionReport, GateEvaluation, RejectionCategory
@@ -56,6 +57,7 @@ def _config(contexts_per_partition: int, seeds_per_context: int, partitions, opt
         "horizon": "until_sunrise",
         "pds_epsilon": PDS_EPSILON,
         "confidence": CONFIDENCE,
+        "multiple_testing": "holm",
         "contexts_per_partition": contexts_per_partition,
         "seeds_per_context": seeds_per_context,
         "min_pairs": MIN_PAIRS,
@@ -67,14 +69,18 @@ def _config(contexts_per_partition: int, seeds_per_context: int, partitions, opt
     }
 
 
-def _gate_evaluations(stats: GateStatistics) -> tuple[GateEvaluation, ...]:
-    level = f"lcb{round(stats.confidence * 100)}"
-    lhs = stats.lower_bound
+def _gate_evaluations(stats: GateStatistics, cds_stats: GateStatistics) -> tuple[GateEvaluation, ...]:
+    """CDS at the run's Bonferroni level, PDS at the option's Holm level."""
+    cds, pds = cds_stats.lower_bound, stats.lower_bound
     return (
-        GateEvaluation("CDS", lhs, 0.0, lhs >= 0.0, f"{level}(delta_r + min(delta_n)) >= 0"),
-        GateEvaluation("PDS", lhs, -PDS_EPSILON, lhs >= -PDS_EPSILON,
-                       f"{level}(delta_r + min(delta_n)) >= -epsilon"),
+        GateEvaluation("CDS", cds, 0.0, cds >= 0.0, f"{_level(cds_stats)}(delta_r + min(delta_n)) >= 0"),
+        GateEvaluation("PDS", pds, -PDS_EPSILON, pds >= -PDS_EPSILON,
+                       f"{_level(stats)}(delta_r + min(delta_n)) >= -epsilon"),
     )
+
+
+def _level(stats: GateStatistics) -> str:
+    return f"lcb{stats.confidence * 100:.4g}"
 
 
 def _certificate(
@@ -172,6 +178,7 @@ def run_pipeline(
               f"epsilon={PDS_EPSILON}  confidence={CONFIDENCE}")
         print(f"{'skill':40s} {'pairs':>5s} {'mean dr':>8s} {'worst':>8s} {'lcb':>8s}  result")
 
+    sampled: dict[str, tuple[list, list[PairedOutcome], bool]] = {}
     for partition in partitions:
         for option in options:
             contexts = option_contexts(option, partition, contexts_per_partition, CONTEXT_SEED, env.mission, env.params)
@@ -184,11 +191,31 @@ def run_pipeline(
                     outcome = paired_rollout(env, option, context, seed, GAMMA)
                     pairs.append(outcome)
                     evidence.append(_evidence_line(run_id, skill_id, partition, index, outcome))
-
-            stats = gate_statistics([p.delta_r for p in pairs], [p.delta_n for p in pairs], CONFIDENCE)
-            horizon = max(1, round(sum(p.horizon for p in pairs) / len(pairs)))
             enough = len(contexts) >= contexts_per_partition and len(pairs) >= MIN_PAIRS
-            gate = stats.admitting_gate(PDS_EPSILON) if enough else None
+            sampled[skill_id] = (contexts, pairs, enough)
+
+    # One Holm family for the whole run: every option and partition with enough
+    # evidence, so the run's confidence covers the library as a whole.
+    family = holm_gates(
+        {skill_id: ([p.delta_r for p in pairs], [p.delta_n for p in pairs])
+         for skill_id, (_, pairs, enough) in sampled.items() if enough},
+        PDS_EPSILON,
+        CONFIDENCE,
+    )
+
+    for partition in partitions:
+        for option in options:
+            skill_id = f"{option.option_id}@{partition}"
+            if skill_id not in sampled:
+                continue
+            contexts, pairs, enough = sampled[skill_id]
+            if enough:
+                decision = family[skill_id]
+                stats, cds_stats, gate = decision.statistics, decision.cds_statistics, decision.gate
+            else:
+                stats = cds_stats = gate_statistics([p.delta_r for p in pairs], [p.delta_n for p in pairs], CONFIDENCE)
+                gate = None
+            horizon = max(1, round(sum(p.horizon for p in pairs) / len(pairs)))
             failure_reason = None
             category = None
             if not enough:
@@ -201,7 +228,7 @@ def run_pipeline(
                 category = RejectionCategory.GATE_FAILED
                 failure_reason = (
                     f"lower bound of delta_r + min(delta_n) = {stats.lower_bound:.4f} "
-                    f"< -epsilon = {-PDS_EPSILON}"
+                    f"< -epsilon = {-PDS_EPSILON} at the Holm level {stats.confidence:.4f}"
                 )
             else:
                 cert = _certificate(skill_id, partition, gate, stats, seeds, horizon, env, created, run_id)
@@ -223,7 +250,7 @@ def run_pipeline(
                 "epsilon": PDS_EPSILON if gate == "PDS" else 0.0,
                 "failure_reason": failure_reason,
                 "weight_region_type": "FULL_SIMPLEX",
-                "gate_evaluations": _gate_evaluations(stats),
+                "gate_evaluations": _gate_evaluations(stats, cds_stats),
                 "rejection_category": category,
                 "baseline_id": PROTECTED_WAIT.option_id,
                 "environment": env.metadata["environment_id"],

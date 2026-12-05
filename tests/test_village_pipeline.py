@@ -106,10 +106,24 @@ def test_certificates_carry_identity_and_evidence(run):
         assert cert.baseline_id == "protected_wait_v1"
         assert cert.context_id == cert.skill_id.split("@")[1]
         assert cert.n_rollouts >= MIN_PAIRS
-        assert cert.confidence_level == CONFIDENCE
+        assert CONFIDENCE <= cert.confidence_level < 1.0
         assert cert.epsilon == (PDS_EPSILON if cert.gate_type == "PDS" else 0.0)
         assert cert.lower_bound >= -cert.epsilon
         assert cert.evidence_ref.endswith(run["run_id"])
+
+
+def test_one_holm_family_covers_every_option_with_enough_evidence(run):
+    family = sum(r["rejection_category"] != "INSUFFICIENT_EVIDENCE" for r in run["records"])
+    alpha = 1.0 - CONFIDENCE
+    holm_levels = [1.0 - alpha / r for r in range(1, family + 1)]
+    certificates = _store(run).load_all()
+    assert family > 1 and run["manifest"]["config"]["multiple_testing"] == "holm"
+    assert any(cert.gate_type == "CDS" for cert in certificates)
+    for cert in certificates:
+        if cert.gate_type == "CDS":
+            assert cert.confidence_level == pytest.approx(1.0 - alpha / family)
+        else:
+            assert any(cert.confidence_level == pytest.approx(level) for level in holm_levels)
 
 
 def test_every_certificate_can_be_recomputed_from_the_evidence(run):

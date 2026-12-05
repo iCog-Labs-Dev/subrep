@@ -141,9 +141,13 @@ def test_every_night_runs_to_sunrise_unless_the_player_dies(raid_night):
 def test_the_night_report_compares_policies_at_sunrise(tmp_path):
     from demo.run_village_night import POLICIES, SCENARIOS, run_comparison
 
-    out = run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None, verbose=False)
+    store_file = tmp_path / "weight_store.json"
+    out = run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None,
+                         weight_store=store_file, verbose=False)
     report = out["report"]
     assert report["mdn_fallback"]
+    assert report["weight_store"] == str(store_file) and report["weight_store_sha256_before"] is None
+    assert store_file.exists()
     assert set(report["scenarios"]) == set(SCENARIOS)
     for scenario in SCENARIOS:
         assert set(report["scenarios"][scenario]) == set(POLICIES)
@@ -163,3 +167,156 @@ def test_training_the_village_mdn_saves_a_checkpoint_and_manifest(tmp_path):
     assert manifest["held_out"]["feasible_region_rate"] == 1.0
     assert set(manifest["thresholds"]) == {"max_mean_weight_error", "max_weight_error"}
     assert isinstance(manifest["passed"], bool)
+
+
+def _scripted_pairs(threshold_by_option):
+    """A fake evaluate_option: each option's deltas clear ``threshold`` at 95% but not at 97.5%."""
+    from types import SimpleNamespace
+
+    from certification.statistical_gate import gate_statistics
+
+    def evaluate(model, option, state, seeds, gamma):
+        threshold = threshold_by_option[option.option_id]
+        noise = np.random.default_rng(len(option.option_id)).normal(0.0, 0.3, len(seeds))
+        if threshold is None:
+            delta_r = 1.0 + 0.01 * noise
+        else:
+            zeros = np.zeros((len(seeds), 6))
+            b95 = gate_statistics(noise, zeros, 0.95).lower_bound
+            b975 = gate_statistics(noise, zeros, 0.975).lower_bound
+            delta_r = noise + threshold - (b95 + b975) / 2.0
+        return [
+            SimpleNamespace(delta_r=float(r), delta_n=np.zeros(6), candidate=SimpleNamespace(option_steps=5),
+                            to_dict=lambda: {})
+            for r in delta_r
+        ]
+
+    return evaluate
+
+
+@pytest.mark.parametrize("partner, expected", [
+    ("strong", {"torch_corridor_v1": ("PDS", 0.95), "iron_golem_spawn_v1": ("CDS", 0.975)}),
+    ("borderline", {"torch_corridor_v1": (None, 0.975), "iron_golem_spawn_v1": (None, 0.975)}),
+])
+def test_a_decision_gates_its_options_as_one_holm_family(monkeypatch, partner, expected):
+    import village_sim.night as night
+    from village_sim.options import IRON_GOLEM_SPAWN, TORCH_CORRIDOR
+    from village_sim.weights import ScenarioWeights
+
+    epsilon = 0.10
+    golem = None if partner == "strong" else -epsilon
+    monkeypatch.setattr(night, "evaluate_option", _scripted_pairs({
+        TORCH_CORRIDOR.option_id: -epsilon, IRON_GOLEM_SPAWN.option_id: golem,
+    }))
+    state, view = dusk_state(), ScenarioWeights()(dusk_state())
+    alone, _, _ = NightRunner(options=[TORCH_CORRIDOR], model_seeds=30, epsilon=epsilon).assess(
+        state, view, "holm", "2026-12-04T00:00:00+00:00",
+    )
+    assert alone[0].gate == "PDS"
+
+    runner = NightRunner(options=[TORCH_CORRIDOR, IRON_GOLEM_SPAWN], model_seeds=30, epsilon=epsilon)
+    assessments, certificates, _ = runner.assess(state, view, "holm", "2026-12-04T00:00:00+00:00")
+    assert {a.option_id: a.gate for a in assessments} == {k: gate for k, (gate, _) in expected.items()}
+    levels = {cert.skill_id.split("@")[0]: cert.confidence_level for cert in certificates}
+    assert levels == pytest.approx({k: level for k, (gate, level) in expected.items() if gate is not None})
+
+
+def _pairs_that_fail_pds_but_pass_cvar(model, option, state, seeds, gamma):
+    """Paired outcomes that hurt motive 5 badly, which the MDN rarely weights."""
+    from types import SimpleNamespace
+
+    pairs = []
+    for i, _ in enumerate(seeds):
+        delta_n = np.array([0.3, 0.3, 0.3, 0.3, -0.8, 0.3]) + 0.001 * (i % 3)
+        pairs.append(SimpleNamespace(
+            delta_r=0.0,
+            delta_n=delta_n,
+            candidate=SimpleNamespace(option_steps=5),
+            to_dict=lambda delta_n=delta_n: {"delta_n": delta_n.tolist()},
+        ))
+    return pairs
+
+
+def _mdn_view():
+    from village_sim.weights import WeightView
+
+    alpha = np.array([50.0, 50.0, 50.0, 50.0, 1.0, 50.0])
+    return WeightView(
+        source="mdn", weights=alpha / alpha.sum(), support_values=np.full(6, 0.5),
+        alpha=alpha, context=np.zeros(4),
+    )
+
+
+def test_an_option_that_fails_pds_is_admitted_by_the_paper_cvar_gate(monkeypatch):
+    import village_sim.night as night
+    from village_sim.options import TORCH_CORRIDOR
+
+    monkeypatch.setattr(night, "evaluate_option", _pairs_that_fail_pds_but_pass_cvar)
+    runner = NightRunner(options=[TORCH_CORRIDOR], model_seeds=30)
+    view = _mdn_view()
+    assessments, certificates, _ = runner.assess(
+        dusk_state(), view, "cvar-test", "2026-12-04T00:00:00+00:00", cvar_seed=3,
+    )
+
+    (assessment,) = assessments
+    (cert,) = certificates
+    assert assessment.lower_bound < -runner.epsilon
+    assert assessment.gate == "CVAR" and assessment.cvar == cert.cvar_value >= 0.0
+    assert cert.gate_type == "CVAR" and cert.lower_bound is None
+    assert (cert.cvar_level, cert.cvar_seed, len(cert.cvar_outcomes)) == (night.CVAR_LEVEL, 3, 30)
+    assert runner.select(certificates, view) == (TORCH_CORRIDOR.option_id, assessment.score)
+
+
+def test_the_cvar_gate_needs_at_least_thirty_pairs(monkeypatch):
+    import village_sim.night as night
+    from village_sim.options import TORCH_CORRIDOR
+
+    monkeypatch.setattr(night, "evaluate_option", _pairs_that_fail_pds_but_pass_cvar)
+    runner = NightRunner(options=[TORCH_CORRIDOR], model_seeds=night.MIN_CVAR_ROLLOUTS - 1)
+    assessments, certificates, _ = runner.assess(
+        dusk_state(), _mdn_view(), "cvar-test", "2026-12-04T00:00:00+00:00",
+    )
+    assert assessments[0].gate is None and assessments[0].cvar >= 0.0
+    assert certificates == []
+
+
+def _region_view(support_values):
+    from village_sim.weights import WeightView
+
+    weights = np.array([0.2, 0.25, 0.2, 0.15, 0.1, 0.1])
+    return WeightView(source="mdn", weights=weights, support_values=np.asarray(support_values, dtype=np.float64))
+
+
+def test_a_stored_region_only_grows_within_its_partition(tmp_path):
+    from utils.weight_set_store import WeightSetStore
+    from village_sim.night import partition_context
+
+    store = WeightSetStore(num_objectives=6)
+    runner = NightRunner(options=(), weight_store=store)
+    dusk = dusk_state()
+    wide = [0.5, 0.3, 0.3, 0.3, 0.1, 0.1]
+    narrow = [0.2, 0.5, 0.2, 0.2, 0.1, 0.1]
+
+    assert np.allclose(runner.grow_region(dusk, _region_view(wide)).support_values, wide)
+    merged = runner.grow_region(dusk, _region_view(narrow)).support_values
+    assert np.allclose(merged, np.maximum(wide, narrow), atol=1e-7)
+    vertices = store.total_vertex_count()
+    assert np.allclose(runner.grow_region(dusk, _region_view(narrow)).support_values, merged)
+    assert store.total_vertex_count() == vertices
+
+    store.save(tmp_path / "store.json")
+    reloaded = WeightSetStore.load(tmp_path / "store.json")
+    assert np.allclose(reloaded.get_support_values(partition_context(dusk)), merged, atol=1e-7)
+
+
+def test_without_a_store_or_a_region_the_weights_are_left_as_they_are():
+    from utils.weight_set_store import WeightSetStore
+    from village_sim.weights import WeightView
+
+    view = _region_view([0.5, 0.3, 0.3, 0.3, 0.1, 0.1])
+    assert NightRunner(options=()).grow_region(dusk_state(), view) is view
+    schedule = WeightView(source="scenario", weights=view.weights)
+    stored = NightRunner(options=(), weight_store=WeightSetStore(num_objectives=6))
+    assert stored.grow_region(dusk_state(), schedule) is schedule
+    with pytest.raises(ValueError):
+        NightRunner(weight_store=WeightSetStore(num_objectives=2))
