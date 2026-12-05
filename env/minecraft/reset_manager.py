@@ -14,18 +14,14 @@ import sys
 import threading
 import time
 
+from env.minecraft.server_profile import PROFILE_ENV, give_commands, load_profile, profile_path, sync_online_mode
+
 
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 ALLOWED_CONSOLE_COMMANDS = frozenset(
     {
-        '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-        "/give subrep_bot minecraft:bow 1",
-        "/give subrep_bot minecraft:arrow 8",
-        "/give subrep_bot minecraft:stick 16",
-        "/give subrep_bot minecraft:oak_fence_gate 4",
-        "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
         "tick unfreeze",
@@ -136,12 +132,6 @@ TICK_STEP_COMMANDS = frozenset(
 )
 ALLOWED_CONSOLE_COMMANDS = frozenset(
     {
-        '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-        "/give subrep_bot minecraft:bow 1",
-        "/give subrep_bot minecraft:arrow 8",
-        "/give subrep_bot minecraft:stick 16",
-        "/give subrep_bot minecraft:oak_fence_gate 4",
-        "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
         "tick unfreeze",
@@ -269,7 +259,11 @@ class ResetManager:
         manifest_path=DEFAULT_MANIFEST_PATH,
         bot_dir=DEFAULT_BOT_DIR,
         bot_entry=DEFAULT_BOT_ENTRY,
+        server_profile=None,
     ):
+        self.profile_path = profile_path(server_profile)
+        self.profile = load_profile(self.profile_path)
+        self.allowed_commands = ALLOWED_CONSOLE_COMMANDS | frozenset(give_commands(self.profile))
         self.server_dir = Path(server_dir).resolve()
         self.snapshot_dir = Path(snapshot_dir).resolve()
         self.manifest_path = Path(manifest_path).resolve()
@@ -291,7 +285,7 @@ class ResetManager:
         self._output_thread = None
 
     def send_command(self, cmd):
-        if cmd not in ALLOWED_CONSOLE_COMMANDS:
+        if cmd not in self.allowed_commands:
             raise ValueError("command is not allowlisted: {!r}".format(cmd))
         if self._process is None or self._process.poll() is not None:
             raise RuntimeError("server process is not running")
@@ -416,7 +410,7 @@ class ResetManager:
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            env=dict(os.environ),
+            env=dict(os.environ, **{PROFILE_ENV: str(self.profile_path)}),
         )
         deadline = time.monotonic() + 60
         stdout = self._bot_process.stdout
@@ -448,9 +442,11 @@ class ResetManager:
     def start(self):
         if self._process is not None and self._process.poll() is None:
             return
+        sync_online_mode(self.server_dir / "server.properties", self.profile)
         self._process = subprocess.Popen(
             ["./start.sh"],
             cwd=str(self.server_dir),
+            env=dict(os.environ, **{PROFILE_ENV: str(self.profile_path)}),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

@@ -13,6 +13,39 @@ const RATE_WINDOW_MS = 1000;
 const RATE_LIMIT = 10;
 const RUN_TOKEN_EXPIRES_AT = Number(process.env.SUBREP_BOT_TOKEN_EXPIRES_AT || 0) || Date.now() + 3600000;
 const AREAS_PATH = path.resolve(__dirname, "../world/areas.json");
+const PROFILE_PATH = path.resolve(
+  process.env.SUBREP_SERVER_PROFILE || path.join(__dirname, "../server/profile.json"),
+);
+const PROFILE_FIELDS = ["profile_id", "host", "port", "online_mode", "bot_auth", "bot_username"];
+
+// The server profile is the only place that names the server, its login mode
+// and the bot; see env/minecraft/server_profile.py, which validates the same rules.
+function loadProfile() {
+  let profile;
+  try {
+    profile = JSON.parse(fs.readFileSync(PROFILE_PATH, "utf8"));
+  } catch (error) {
+    console.error(`Unable to load the server profile from ${PROFILE_PATH}: ${error.message}`);
+    process.exit(1);
+  }
+  const keys = Object.keys(profile || {}).sort();
+  const valid = (
+    keys.join(",") === [...PROFILE_FIELDS].sort().join(",")
+    && typeof profile.host === "string" && profile.host.length > 0
+    && Number.isInteger(profile.port) && profile.port >= 1 && profile.port <= 65535
+    && typeof profile.online_mode === "boolean"
+    && ["offline", "microsoft"].includes(profile.bot_auth)
+    && (!profile.online_mode || profile.bot_auth === "microsoft")
+    && /^[A-Za-z0-9_]{3,16}$/.test(profile.bot_username)
+  );
+  if (!valid) {
+    console.error(`Invalid server profile in ${PROFILE_PATH}`);
+    process.exit(1);
+  }
+  return profile;
+}
+
+const PROFILE = loadProfile();
 
 function loadRouteWaypoints() {
   let areas;
@@ -166,11 +199,32 @@ if (!TOKEN) {
   process.exit(1);
 }
 
+function botLogin() {
+  if (PROFILE.bot_auth === "offline") {
+    return { username: PROFILE.bot_username, auth: PROFILE.bot_auth };
+  }
+  // A Microsoft login uses the account, not the player name; neither the
+  // account nor its cached token may live in the repository.
+  const account = process.env.SUBREP_BOT_ACCOUNT;
+  const cacheDir = process.env.SUBREP_BOT_AUTH_CACHE;
+  if (!account || !cacheDir) {
+    console.error("A Microsoft login needs SUBREP_BOT_ACCOUNT and SUBREP_BOT_AUTH_CACHE");
+    process.exit(1);
+  }
+  const repoRoot = path.resolve(__dirname, "../..");
+  const resolvedCache = path.resolve(cacheDir);
+  if (resolvedCache === repoRoot || resolvedCache.startsWith(repoRoot + path.sep)) {
+    console.error("SUBREP_BOT_AUTH_CACHE must be outside the repository");
+    process.exit(1);
+  }
+  return { username: account, auth: "microsoft", profilesFolder: resolvedCache };
+}
+
 const bot = mineflayer.createBot({
-  host: "127.0.0.1",
-  port: 25565,
-  username: "subrep_bot",
+  host: PROFILE.host,
+  port: PROFILE.port,
   version: "1.21.8",
+  ...botLogin(),
 });
 bot.loadPlugin(pathfinder);
 
@@ -915,7 +969,8 @@ async function handle(request, response) {
       status: "ok",
       health: bot.entity ? bot.health : null,
       spawned: Boolean(bot.entity),
-      auth: "offline",
+      auth: PROFILE.bot_auth,
+      profile_id: PROFILE.profile_id,
       token_expires_at: new Date(RUN_TOKEN_EXPIRES_AT).toISOString(),
     });
     return;
@@ -1017,6 +1072,10 @@ server.listen(PORT, HOST, () => {
 });
 
 bot.once("spawn", async () => {
+  if (bot.username !== PROFILE.bot_username) {
+    console.error(`Logged in as ${bot.username}, but the profile names ${PROFILE.bot_username}`);
+    process.exit(1);
+  }
   try {
     movements = new Movements(bot);
     movements.canDig = false;

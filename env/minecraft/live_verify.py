@@ -7,17 +7,10 @@ import time
 from pathlib import Path
 
 from env.minecraft.adapter import MinecraftVillageEnv
+from env.minecraft.server_profile import give_commands
 from env.minecraft.sidecar_client import SidecarClient
 
 
-GIVE_COMMANDS = (
-    '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-    "/give subrep_bot minecraft:bow 1",
-    "/give subrep_bot minecraft:arrow 8",
-    "/give subrep_bot minecraft:stick 16",
-    "/give subrep_bot minecraft:oak_fence_gate 4",
-    "/give subrep_bot minecraft:carved_pumpkin 1",
-)
 SWEEP_ACTIONS = (
     "wait",
     "move_perimeter",
@@ -56,7 +49,7 @@ def _sweep():
     run_id = None
     try:
         _, info = env.reset()
-        for command in GIVE_COMMANDS:
+        for command in give_commands(env.reset_manager.profile):
             env.reset_manager.send_command(command)
         run_id = info["run_id"]
         print("run 1 missing_start_items:", info["missing_start_items"])

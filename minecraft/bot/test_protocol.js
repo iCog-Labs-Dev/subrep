@@ -50,6 +50,7 @@ async function main() {
       },
     });
     bot._client = new EventEmitter();
+    bot.username = "protocol_bot";
     bot.entity = {
       position: position(68, 64, -2),
       attributes: {},
@@ -117,6 +118,15 @@ async function main() {
       return original.apply(this, arguments);
     };
   `);
+  const profilePath = path.join(mockDir, "profile.json");
+  fs.writeFileSync(profilePath, JSON.stringify({
+    profile_id: "protocol_test",
+    host: "127.0.0.1",
+    port: 25565,
+    online_mode: false,
+    bot_auth: "offline",
+    bot_username: "protocol_bot",
+  }));
   const token = "protocol-test-token";
   const child = spawn(process.execPath, ["index.js"], {
     cwd: __dirname,
@@ -125,6 +135,7 @@ async function main() {
       NODE_PATH: mockDir,
       NODE_OPTIONS: `--require ${path.join(mockDir, "preload.js")}`,
       SUBREP_BOT_TOKEN: token,
+      SUBREP_SERVER_PROFILE: profilePath,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
