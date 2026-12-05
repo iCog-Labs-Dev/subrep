@@ -362,3 +362,54 @@ def test_without_a_store_or_a_region_the_weights_are_left_as_they_are():
     assert stored.grow_region(dusk_state(), schedule) is schedule
     with pytest.raises(ValueError):
         NightRunner(weight_store=WeightSetStore(num_objectives=2))
+
+
+class _SnapshotWorld:
+    """A world that, like the real server, restores a saved snapshot and refuses a state."""
+
+    SNAPSHOTS = {"dusk_v2": dusk_state}
+
+    def __init__(self):
+        from village_sim.env import VillageEnv
+
+        self.env = VillageEnv()
+        self.resets = []
+
+    @property
+    def metadata(self):
+        return self.env.metadata
+
+    @property
+    def mission(self):
+        return self.env.mission
+
+    @property
+    def state(self):
+        return self.env.state
+
+    def reset(self, seed=None, options=None):
+        if not options or "state" in options:
+            raise ValueError("this world only restores snapshots")
+        self.resets.append(options["snapshot_id"])
+        return self.env.reset(seed=seed, options={"state": self.SNAPSHOTS[options["snapshot_id"]]()})
+
+    def step(self, action):
+        return self.env.step(action)
+
+    def close(self):
+        pass
+
+
+def test_a_night_runs_unchanged_in_a_world_that_restores_snapshots():
+    runner = NightRunner(model_seeds=3)
+    world = _SnapshotWorld()
+    real = runner.run(seed=2, world=world, reset_options={"snapshot_id": "dusk_v2"})
+    simulated = runner.run(seed=2, start=dusk_state())
+    assert world.resets == ["dusk_v2"]
+    assert [(d.chosen, d.steps, d.events) for d in real.decisions] ==         [(d.chosen, d.steps, d.events) for d in simulated.decisions]
+    assert real.final_state == simulated.final_state
+
+
+def test_a_night_refuses_a_start_state_together_with_reset_options():
+    with pytest.raises(ValueError, match="not both"):
+        NightRunner(model_seeds=3).run(seed=0, start=dusk_state(), reset_options={"snapshot_id": "dusk_v2"})
