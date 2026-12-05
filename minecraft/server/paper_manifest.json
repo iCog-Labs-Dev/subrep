@@ -10,5 +10,5 @@
   "mineflayer": "4.39.0",
   "mineflayer_pathfinder": "2.4.5",
   "bot_lockfile": "minecraft/bot/package-lock.json",
-  "bot_lockfile_sha256": "7ad1d903af0a3046163c9d97af997bd7880c2a9da126b4f3044ff5e3882edc7d"
+  "bot_lockfile_sha256": "86e8d6f4a7a23705910704362809aca8ff561fbaa71a1a057566c7975e2fda18"
 }
