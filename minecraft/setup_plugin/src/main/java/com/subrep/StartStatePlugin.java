@@ -86,7 +86,7 @@ public final class StartStatePlugin extends JavaPlugin implements Listener {
         give(player, Material.COAL, 4);
         give(player, Material.IRON_BLOCK, 4);
         give(player, Material.PUMPKIN, 1);
-        give(player, Material.COOKED_BEEF, 3);
+        give(player, Material.COOKED_MUTTON, 3);
         give(player, Material.GOLDEN_APPLE, 1);
         getLogger().info("Applied deterministic start state to " + botName);
     }

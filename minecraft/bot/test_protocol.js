@@ -276,7 +276,7 @@ async function main() {
       world_tick: 12000,
     });
     assert.strictEqual(goHome.statusCode, 200);
-    assert.strictEqual(goHome.body.status, "not_implemented");
+    assert.strictEqual(goHome.body.status, "ok");
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));

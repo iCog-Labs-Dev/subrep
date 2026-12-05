@@ -37,11 +37,10 @@ def _bot(position=(40, 64, 0)):
         "armor": 4,
         "effects": [],
         "fast_trading": False,
+        # Ten sample positions, three of them lit: the dusk lit share of 0.3.
         "light_samples": [
-            {"position": [68, 64, 1], "light": 4},
-            {"position": [70, 64, 1], "light": 5},
-            {"position": [68, 64, 4], "light": 4},
-            {"position": [70, 64, 4], "light": 5},
+            {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}
+            for index in range(10)
         ],
         "inventory": [
             {"id": "emerald", "count": 20},
@@ -50,7 +49,7 @@ def _bot(position=(40, 64, 0)):
             {"id": "coal", "count": 4},
             {"id": "iron_block", "count": 4},
             {"id": "carved_pumpkin", "count": 1},
-            {"id": "cooked_chicken", "count": 3},
+            {"id": "cooked_mutton", "count": 3},
             {"id": "splash_potion", "count": 1},
             {"id": "golden_apple", "count": 1},
         ],
@@ -86,6 +85,31 @@ def test_tracker_updates_live_fields_and_route_progress():
     assert state.player_health == 17
     assert state.player_food == 9
     assert state.emeralds == 12
+
+
+def test_lit_fraction_is_the_share_of_samples_any_light_reaches():
+    bot = _bot()
+    bot["light_samples"] = [
+        {"position": [60 + 2 * index, 64, 1], "light": level} for index, level in enumerate((1, 15, 0, 0))
+    ]
+    assert build_start_state(_digest(), bot, MISSION).lit_fraction == 0.5
+
+
+def test_raid_waves_count_down_as_each_wave_is_cleared():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+
+    def observe(tick, raid_active, raiders):
+        digest = _digest() | {"tick": tick, "raid_active": raid_active, "raider_count": raiders}
+        return tracker.update_from_observation(_bot(), tick, digest)
+
+    assert observe(12100, True, 0).raid_waves_left == 5
+    assert observe(12200, True, 5).raid_waves_left == 5
+    assert observe(12300, True, 0).raid_waves_left == 4
+    assert observe(12400, True, 0).raid_waves_left == 4
+    assert observe(12500, True, 6).raid_waves_left == 4
+    assert observe(12600, True, 0).raid_waves_left == 3
+    ended = observe(12700, False, 0)
+    assert ended.raid_waves_left == 0 and ended.raid_outcome == "won"
 
 
 def test_inventory_counts_and_cure_kit():
@@ -183,7 +207,7 @@ def test_tracker_maps_live_world_and_player_effect_observations():
     assert state.hostiles == 2
     assert state.raiders == 1
     assert state.raid_active is True
-    assert state.raid_waves_left == 0
+    assert state.raid_waves_left == 5
     assert state.bad_omen is True
     assert state.wall_fraction == pytest.approx(0.8)
     assert state.books_delivered == 3
@@ -213,7 +237,7 @@ def test_raid_clear_uses_observed_raid_and_raider_state():
     digest["raid_active"] = True
     digest["raider_count"] = 2
     state = tracker.update_from_observation(_bot(), 12100, digest)
-    assert state.raid_waves_left == 0
+    assert state.raid_waves_left == 5
     assert state.raid_outcome == "none"
 
     digest["raid_active"] = False

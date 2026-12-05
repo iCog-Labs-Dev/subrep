@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, Mapping, Tuple
 
 from env.minecraft import areas
-from village_sim.mission import VillageMission
+from village_sim.mission import VillageMission, VillageModelParams
 from village_sim.state import (
     RAID_LOST,
     RAID_NONE,
@@ -38,8 +38,8 @@ ITEM_TO_FIELD = {
     "carved_pumpkin": "pumpkins",
     "enchanted_book": "books",
     "book": "books",
-    "cooked_chicken": "food_items",
-    "cooked_beef": "food_items",
+    # The mission's food item: 6 hunger each, as VillageMission.food_item_value.
+    "cooked_mutton": "food_items",
 }
 _COUNT_FIELDS = (
     "emeralds",
@@ -192,7 +192,9 @@ def _bot_values(
         if light < 0 or light > 15:
             raise ValueError("light sample level must be between 0 and 15")
         light_levels.append(light)
-    lit_fraction = sum(light_levels) / float(15 * len(light_levels))
+    # The share of sample positions a light source reaches (block light above 0),
+    # the same quantity as the simulator's lit share of the perimeter.
+    lit_fraction = sum(level > 0 for level in light_levels) / float(len(light_levels))
     return (
         health,
         food,
@@ -319,6 +321,7 @@ class StateTracker:
         start_state: VillageState,
         mission: VillageMission,
         zombie_uuid: str | None = None,
+        params: VillageModelParams | None = None,
     ) -> None:
         if not isinstance(start_state, VillageState):
             raise ValueError("start_state must be a VillageState")
@@ -327,6 +330,7 @@ class StateTracker:
         self._state = start_state.copy()
         self._mission = mission
         self._zombie_uuid = zombie_uuid
+        self._raid_waves = (params or VillageModelParams()).raid_waves
 
     @property
     def state(self) -> VillageState:
@@ -358,11 +362,12 @@ class StateTracker:
                 setattr(self._state, field, value)
         else:
             previous_raid_active = self._state.raid_active
+            previous_raiders = self._state.raiders
             _update_observed_state(
                 self._state, digest_payload, bot_observation, world_tick
             )
             self._track_cure(digest_payload)
-            self._track_raid(previous_raid_active)
+            self._track_raid(previous_raid_active, previous_raiders)
             self._invalidate_contract_if_empty()
         return self.state
 
@@ -381,11 +386,25 @@ class StateTracker:
             self._state.cured_villagers += 1
             self._zombie_uuid = None
 
-    def _track_raid(self, previous_raid_active: bool) -> None:
+    def _track_raid(self, previous_raid_active: bool, previous_raiders: int) -> None:
+        """Follow the raid's waves as the simulator counts them.
+
+        The boss bar does not show the wave, so waves are counted from the raiders:
+        a raid starts with every wave left, and each time the raiders in bounds
+        drop to zero while the raid goes on, one wave is cleared. Waves are apart
+        by a pause longer than one step, so a cleared wave is always observed.
+        """
         state = self._state
         if state.raid_active and not previous_raid_active:
             state.raid_outcome = RAID_NONE
-            state.raid_waves_left = 0
+            state.raid_waves_left = self._raid_waves
+        elif (
+            state.raid_active
+            and previous_raiders > 0
+            and state.raiders == 0
+            and state.raid_waves_left > 1
+        ):
+            state.raid_waves_left -= 1
         elif previous_raid_active and not state.raid_active:
             if state.villagers_alive == 0:
                 state.raid_outcome = RAID_LOST

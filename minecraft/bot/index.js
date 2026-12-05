@@ -191,7 +191,6 @@ const RAIDER_TYPES = new Set([
   "pillager", "vindicator", "evoker", "ravager", "illusioner",
 ]);
 const NOT_IMPLEMENTED_ACTIONS = new Set([
-  "return_route",
 ]);
 
 if (!TOKEN) {
@@ -447,8 +446,18 @@ function nextRouteWaypoint() {
   return ROUTE_WAYPOINTS.find((position) => position[0] > currentX);
 }
 
-async function moveRoute(sprint) {
-  const waypoint = nextRouteWaypoint();
+// The way back walks the route waypoints in reverse, then on to the hall.
+function previousRouteWaypoint() {
+  const currentX = Math.floor(bot.entity.position.x);
+  const behind = ROUTE_WAYPOINTS.filter((position) => position[0] < currentX);
+  if (behind.length > 0) {
+    return behind[behind.length - 1];
+  }
+  return HALL_START[0] < currentX ? HALL_START : undefined;
+}
+
+async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
+  const waypoint = chooseWaypoint();
   if (!waypoint) {
     return observation();
   }
@@ -906,7 +915,7 @@ async function shoot() {
 
 async function eat() {
   const food = bot.inventory.items().find((item) => (
-    item.name === "cooked_beef" || item.name === "cooked_chicken"
+    item.name === "cooked_mutton"
   ));
   if (!food) {
     return { status: "error", reason: "missing_food" };
@@ -1022,6 +1031,8 @@ async function handle(request, response) {
         sendJson(response, 200, envelope(await moveRoute(false), body));
       } else if (body.action === "sprint_route") {
         sendJson(response, 200, envelope(await moveRoute(true), body));
+      } else if (body.action === "return_route") {
+        sendJson(response, 200, envelope(await moveRoute(false, previousRouteWaypoint), body));
       } else if (body.action === "craft_torches") {
         sendJson(response, 200, envelope(await craftTorches(), body));
       } else if (body.action === "place_torch") {

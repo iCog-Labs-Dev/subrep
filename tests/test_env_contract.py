@@ -78,10 +78,8 @@ def _minecraft_observation():
         "armor": 4,
         "effects": [],
         "light_samples": [
-            {"position": [68, 64, 1], "light": 4},
-            {"position": [70, 64, 1], "light": 5},
-            {"position": [68, 64, 4], "light": 4},
-            {"position": [70, 64, 4], "light": 5},
+            {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}
+            for index in range(10)
         ],
         "raid_active": False,
         "fast_trading": False,
@@ -92,7 +90,7 @@ def _minecraft_observation():
             {"id": "minecraft:coal", "count": 4},
             {"id": "minecraft:iron_block", "count": 4},
             {"id": "minecraft:pumpkin", "count": 1},
-            {"id": "minecraft:cooked_beef", "count": 3},
+            {"id": "minecraft:cooked_mutton", "count": 3},
             {"id": "minecraft:golden_apple", "count": 1},
         ],
     }
