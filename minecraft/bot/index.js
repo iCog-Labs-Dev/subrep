@@ -235,6 +235,35 @@ const raidBossBars = new Set();
 let pendingBookTrade = null;
 let fastTrading = false;
 
+// The server sends an attribute's base value and its modifiers separately; worn
+// armour arrives only as modifiers, so the total is computed as the game does:
+// add values, then add multiples of that base, then multiply the total.
+function attributeTotal(attribute) {
+  const modifiers = attribute.modifiers || [];
+  let base = attribute.value;
+  for (const modifier of modifiers) {
+    if (modifier.operation === 0) base += modifier.amount;
+  }
+  let total = base;
+  for (const modifier of modifiers) {
+    if (modifier.operation === 1) total += base * modifier.amount;
+  }
+  for (const modifier of modifiers) {
+    if (modifier.operation === 2) total *= 1 + modifier.amount;
+  }
+  return total;
+}
+
+// prismarine-chunk 1.41.0 decodes light arrays as big-endian 64-bit longs, but
+// the protocol sends them as plain bytes, so each 16-block x row comes back with
+// its 8 bytes reversed. The true light of a block therefore sits at a mirrored x
+// within the same chunk; the mapping is its own inverse.
+function storedLightPosition(x, y, z) {
+  const localX = x & 15;
+  const storedX = 2 * (7 - (localX >> 1)) + (localX & 1);
+  return blockPosition(x - localX + storedX, y, z);
+}
+
 function observation() {
   if (!bot.entity) {
     throw new Error("bot is not spawned");
@@ -257,7 +286,7 @@ function observation() {
     };
   });
   const lightSamples = LIGHT_SAMPLE_POSITIONS.map((samplePosition) => {
-    const block = bot.blockAt(blockPosition(...samplePosition));
+    const block = bot.blockAt(storedLightPosition(...samplePosition));
     if (!block || !Number.isInteger(block.light)) {
       throw new Error(
         `Light data is unavailable at (${samplePosition.join(", ")})`,
@@ -270,7 +299,7 @@ function observation() {
     position: [Math.floor(position.x), Math.floor(position.y), Math.floor(position.z)],
     health: bot.health,
     food: bot.food,
-    armor: armorAttribute ? armorAttribute.value : 0,
+    armor: armorAttribute ? attributeTotal(armorAttribute) : 0,
     effects,
     light_samples: lightSamples,
     raid_active: raidBossBars.size > 0,

@@ -34,6 +34,8 @@ function request(method, url, token, body) {
 
 async function main() {
   const mockDir = fs.mkdtempSync(path.join(os.tmpdir(), "subrep-bot-mock-"));
+  const areas = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "world", "areas.json"), "utf8"));
+  const librarianAt = areas.protected_villagers[0].position.join(", ");
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -52,8 +54,16 @@ async function main() {
     bot._client = new EventEmitter();
     bot.username = "protocol_bot";
     bot.entity = {
-      position: position(68, 64, -2),
-      attributes: {},
+      position: position(${librarianAt}),
+      attributes: {
+        "generic.armor": {
+          value: 0,
+          modifiers: [
+            { uuid: "minecraft:armor.boots", amount: 2, operation: 0 },
+            { uuid: "minecraft:armor.helmet", amount: 2, operation: 0 },
+          ],
+        },
+      },
       effects: {},
     };
     bot.health = 20;
@@ -70,7 +80,7 @@ async function main() {
     bot.inventory = { items: () => items };
     const librarian = {
       name: "villager",
-      position: position(68, 64, -2),
+      position: position(${librarianAt}),
     };
     bot.entities = { librarian };
     bot.openVillager = async () => {
@@ -90,7 +100,8 @@ async function main() {
       };
       return window;
     };
-    bot.blockAt = () => ({ light: 0 });
+    // Each block reports its local x as its light, as prismarine-chunk stores it.
+    bot.blockAt = (point) => ({ light: point.x & 15 });
     bot.waitForChunksToLoad = async () => {};
     bot.lookAt = async () => {};
     bot.nearestEntity = () => null;
@@ -178,6 +189,13 @@ async function main() {
     });
     assert.strictEqual(first.statusCode, 200);
     assert.strictEqual(first.body.book_price, 5);
+    assert.strictEqual(first.body.armor, 4);
+    // prismarine-chunk reverses the bytes of each 8-byte light row, so the
+    // true light of local x is stored at local 2 * (7 - (x >> 1)) + (x & 1).
+    for (const sample of first.body.light_samples) {
+      const localX = sample.position[0] & 15;
+      assert.strictEqual(sample.light, 2 * (7 - (localX >> 1)) + (localX & 1));
+    }
     assert.strictEqual(first.body.book_bought, undefined);
     assert.strictEqual(first.body.inventory.find((item) => item.id === "book"), undefined);
 
