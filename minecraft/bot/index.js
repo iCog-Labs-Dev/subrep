@@ -248,7 +248,23 @@ function botLogin() {
     console.error("SUBREP_BOT_AUTH_CACHE must be outside the repository");
     process.exit(1);
   }
-  return { username: account, auth: "microsoft", profilesFolder: resolvedCache };
+  return {
+    username: account,
+    auth: "microsoft",
+    profilesFolder: resolvedCache,
+    // The first sign-in shows a device code for a person to enter. When the
+    // reset manager starts the bot nobody can see it, so stop at once and say
+    // how to sign in by hand; the cached token is used from then on.
+    onMsaCode: (data) => {
+      if (!process.stdin.isTTY) {
+        console.error(
+          "A Microsoft sign-in is needed: run the bot once by hand in a terminal to fill SUBREP_BOT_AUTH_CACHE",
+        );
+        process.exit(1);
+      }
+      console.log(data.message);
+    },
+  };
 }
 
 const bot = mineflayer.createBot({

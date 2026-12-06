@@ -14,7 +14,12 @@ The free profile is `127.0.0.1:25565`, offline login, player `subrep_bot`.
 A Microsoft login (the paid server) also needs `SUBREP_BOT_ACCOUNT`, the
 account to log in with, and `SUBREP_BOT_AUTH_CACHE`, a token cache directory
 outside the repository; the bot stops if the account's player name differs
-from the profile's. Its authenticated JSON API listens only on
+from the profile's. The first Microsoft login needs a person: run the bot
+once by hand in a terminal with the same environment, enter the device code
+it prints, and stop it after it spawns. The token is then cached in
+`SUBREP_BOT_AUTH_CACHE`. Started by the reset manager, which nobody watches,
+the bot exits with that instruction instead of waiting for a code. Its
+authenticated JSON API listens only on
 `127.0.0.1:25566`. Every request must include `X-SubRep-Token` matching
 the required `SUBREP_BOT_TOKEN` environment variable.
 

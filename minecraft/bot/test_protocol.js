@@ -212,7 +212,14 @@ async function main() {
     };
     bot.loadPlugin = () => {};
     bot.quit = () => bot.emit("end");
-    exports.createBot = () => { setImmediate(() => bot.emit("spawn")); return bot; };
+    exports.createBot = (options) => {
+      console.log(\`mock login username=\${options.username} auth=\${options.auth}\`);
+      if (process.env.MOCK_MSA_CODE) {
+        options.onMsaCode({ message: "mock device code" });
+      }
+      setImmediate(() => bot.emit("spawn"));
+      return bot;
+    };
   `);
   fs.writeFileSync(path.join(mockDir, "mineflayer-pathfinder", "index.js"), `
     exports.pathfinder = () => {};
@@ -454,8 +461,72 @@ async function main() {
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));
   } finally {
     if (!child.killed) child.kill("SIGTERM");
+  }
+  try {
+    await checkStartGuards(mockDir, profilePath);
+  } finally {
     fs.rmSync(mockDir, { recursive: true, force: true });
   }
+}
+
+// Start the bot with extra environment and profile settings; resolve with its
+// exit code and output once it exits.
+function runBot(mockDir, profile, extraEnv) {
+  const profilePath = path.join(mockDir, "guard-profile.json");
+  fs.writeFileSync(profilePath, JSON.stringify(profile));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["index.js"], {
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        NODE_PATH: mockDir,
+        NODE_OPTIONS: `--require ${path.join(mockDir, "preload.js")}`,
+        SUBREP_BOT_TOKEN: "protocol-test-token",
+        SUBREP_SERVER_PROFILE: profilePath,
+        SUBREP_BOT_ACCOUNT: "",
+        SUBREP_BOT_AUTH_CACHE: "",
+        ...extraEnv,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (data) => { output += data.toString(); });
+    child.stderr.on("data", (data) => { output += data.toString(); });
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`bot did not exit: ${output}`));
+    }, 5000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, output });
+    });
+  });
+}
+
+async function checkStartGuards(mockDir, offlineProfilePath) {
+  const offline = JSON.parse(fs.readFileSync(offlineProfilePath, "utf8"));
+  const paid = { ...offline, online_mode: true, bot_auth: "microsoft" };
+  const noAccount = await runBot(mockDir, paid, {});
+  assert.strictEqual(noAccount.code, 1);
+  assert.match(noAccount.output, /needs SUBREP_BOT_ACCOUNT and SUBREP_BOT_AUTH_CACHE/);
+
+  const cacheInRepo = await runBot(mockDir, paid, {
+    SUBREP_BOT_ACCOUNT: "player@example.com",
+    SUBREP_BOT_AUTH_CACHE: path.join(__dirname, "auth-cache"),
+  });
+  assert.strictEqual(cacheInRepo.code, 1);
+  assert.match(cacheInRepo.output, /must be outside the repository/);
+
+  const outsideCache = path.join(mockDir, "auth-cache");
+  const firstSignIn = await runBot(mockDir, paid, {
+    SUBREP_BOT_ACCOUNT: "player@example.com",
+    SUBREP_BOT_AUTH_CACHE: outsideCache,
+    MOCK_MSA_CODE: "1",
+  });
+  assert.strictEqual(firstSignIn.code, 1);
+  assert.match(firstSignIn.output, /mock login username=player@example\.com auth=microsoft/);
+  assert.match(firstSignIn.output, /Microsoft sign-in is needed: run the bot once by hand/);
+  assert.doesNotMatch(firstSignIn.output, /mock device code/);
 }
 
 main().catch((error) => {
