@@ -514,11 +514,19 @@ certified seed, so the gate has seen the exact outcome it admits.
   points lie above the Safety weights MetaMo visits after landings.
 - **Its budget changed 2:** it admitted a landing where the fixed budget
   abstained, and the `noop` fallback crashes.
-- **Certified ranking clearly beats random selection.**
+- **Certified ranking does much better than random selection,** in this run.
 - **About 65 % of admissions still hold on an unseen start.**
 
-The evaluation report lists what limits these results: the fallback, the
-baseline, single-start certificates and the candidate set.
+Each MetaMo arm ran as one sequence of connected steps, so these comparisons
+are exploratory. The evaluation report lists what limits these results: the
+fallback, the baseline, single-start certificates, the candidate set, and the
+single connected sequence per arm.
+
+**The episode cache is reused only if its flights would be the same.** It
+records a fingerprint of everything that shapes a flight (the PPO checkpoint,
+the code that flies an episode, the rollout constants, the platform) and where
+it was built. A run whose fingerprint differs flies the episodes again
+(`experiments/lunar_lander_adaptive/provenance.py`, `cache.py`).
 
 ---
 

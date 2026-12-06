@@ -38,11 +38,16 @@ The results describe this test bed. Section 13 lists what it can and cannot show
 - **MetaMo's budget changed 2 of 50 picks (same seed), and these were the consequential ones.** On
   seeds 5032 and 5046 the fixed arm admitted nothing, flew the fallback, `noop`, and crashed. The
   adaptive ε admitted a skill that landed. On held-out starts this did not repeat.
-- **Ranking matters.** Picking the best admitted skill instead of a random admitted one saves 35 to
-  45 units of fuel per episode, in both modes (p = 2×10⁻⁹ and 3×10⁻⁴).
-- **The loop beats random selection and doing nothing.** Same seed / held out, it lands:
+- **Ranking matters (exploratory).** Picking the best admitted skill instead of a random admitted
+  one saves 35 to 45 units of fuel per episode, in both modes (p = 2×10⁻⁹ and 3×10⁻⁴).
+- **The loop beats random selection and doing nothing (exploratory).** Same seed / held out, it
+  lands:
   - 72 / 60 percentage points more often than a random candidate;
   - 96 / 86 points more often than `noop`.
+- **Why "exploratory".** MetaMo carries every outcome into the next step, so each MetaMo arm's 50
+  steps are one connected sequence. The p-values treat them as 50 independent trials, so they
+  overstate the evidence (section 6). The differences above are large and consistent across seeds,
+  but this run alone does not establish them.
 - **The loop does not beat PPO alone,** and certification does not beat no certification: no
   measurable difference in either mode.
 - **Certificates partly hold on unseen starts.**
@@ -54,8 +59,9 @@ The results describe this test bed. Section 13 lists what it can and cannot show
 - **A live re-run without the episode cache gives identical steps** in all 18 arm–mode runs.
 
 **Taken together:**
-- **What works:** the loop works end to end, under settings frozen in advance, and certified
-  ranking clearly beats random selection and doing nothing.
+- **What works:** the loop works end to end, under settings frozen in advance. In this run,
+  certified ranking does much better than random selection and doing nothing (exploratory, see
+  section 6).
 - **What this test bed doesn't show:** adaptive MetaMo settings neither help nor hurt measurably.
   The candidates rarely give MetaMo's weights a real choice to make. When the gates abstain, the
   fallback crashes. And on starts the gates have not seen, the loop lands about as often as the PPO
@@ -139,6 +145,23 @@ The rules were fixed before any result was read:
 - **No correction for multiple comparisons.** There are 7 secondary comparisons × 2 metrics × 2
   modes. They are labelled secondary, and nothing is claimed from them alone.
 
+**One qualification, added after the run: the steps are connected.**
+- **What connects them.** In the arms whose governor is MetaMo (adaptive, both ablations, random
+  certified, no certification), each step's weights and budgets depend on the outcomes of the steps
+  before it. An arm's 50 steps are therefore one connected sequence, not 50 independent trials.
+  Seed 5046 held out shows it: ε had fallen to 0.155 after earlier failures, and the adaptive arm
+  abstained. The fixed arm and the policy arms carry nothing between steps.
+- **What it means for the statistics.** The bootstrap resamples steps, and the sign test counts
+  them, as if they were independent. With connected steps, both can overstate the evidence. Every
+  comparison in this report involves a MetaMo arm, so **every interval, p-value and verdict below is
+  exploratory**: it describes this run, not a result across independent repetitions.
+- **What it does not change.** The verdicts are computed exactly as before, and no number changes.
+  A null result stays null, since over-confident statistics can only make a difference look more
+  certain. So the primary result, no measurable difference, is unaffected. The "higher" and "lower"
+  verdicts are the ones to read as exploratory.
+- **What would establish them.** Several independent sequences on new seeds, with MetaMo reset at
+  the start of each and the comparison made across sequences (section 14).
+
 ## 7. Results: same-seed replay
 
 | Arm | Landed | Crashed | Timeout | Mean flown ΔFuel | Abstained | Admitted / scored | CDS / PDS-only |
@@ -163,9 +186,9 @@ The rules were fixed before any result was read:
 The 205 CDS admissions are the same in every arm. The 13 extra PDS-only admissions in the
 adaptive-budget arms come from ε rising above 0.1.
 
-**Paired comparisons** (a − b, per seed):
+**Paired comparisons** (a − b, per seed; exploratory, see section 6):
 
-| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | Flown ΔFuel: mean diff [95 % CI], p | Verdict (landed / fuel) |
+| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | Flown ΔFuel: mean diff [95 % CI], p | Verdict, exploratory (landed / fuel) |
 |---|---|---|---|---|---|
 | adaptive − fixed | **primary** | 6/50 | +0.040 [0.000, +0.100], 0.5 | −10.6 [−27.9, +1.1], 0.69 | no measurable difference / no measurable difference |
 | adaptive weights, fixed budgets − fixed | secondary | 4/50 | 0.000, — | +0.7 [0.0, +1.7], 0.125 | no measurable difference / no measurable difference |
@@ -192,7 +215,9 @@ adaptive-budget arms come from ε rising above 0.1.
 | baseline policy (`noop`) | 0 | 50 | 0 | 0.0 | — | — | — |
 | PPO | 45 | 3 | 2 | −123.6 | — | — | — |
 
-| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | Flown ΔFuel: mean diff [95 % CI], p | Verdict (landed / fuel) |
+**Paired comparisons** (a − b, per seed; exploratory, see section 6):
+
+| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | Flown ΔFuel: mean diff [95 % CI], p | Verdict, exploratory (landed / fuel) |
 |---|---|---|---|---|---|
 | adaptive − fixed | **primary** | 5/50 | 0.000, — | −6.4 [−25.3, +5.6], 0.375 | no measurable difference / no measurable difference |
 | adaptive weights, fixed budgets − fixed | secondary | 4/50 | 0.000, — | +2.2 [+0.1, +6.0], 0.125 | no measurable difference / no measurable difference |
@@ -399,6 +424,10 @@ The convention was kept. The full table is in "Payoff and Safety" in
 - **50 seeds and a strict verdict rule.** A difference needs at least 6 differing seeds, all in the
   same direction, or more seeds with a clear majority. The primary comparison had 6 and 5 differing
   seeds, in mixed directions.
+- **Connected steps, one sequence per arm.** In every MetaMo arm, each step depends on the outcomes
+  before it, and each arm was run as one sequence. The statistics treat its steps as independent,
+  so every interval, p-value and verdict is exploratory (section 6). This run has no independent
+  repetitions to measure that uncertainty properly.
 
 ## 14. What the results show needs improving
 
@@ -439,7 +468,7 @@ evaluation, and what change would address it.
      objectives. Different goals would then favour different skills, and the dimension-generic
      bridge would face the case it was built for.
 
-The results also point to one more:
+The results also point to two more:
 
 5. **A baseline that lands.**
    - **Observed:** against a `noop` that crashes without burning fuel, every landing shows a large
@@ -448,6 +477,14 @@ The results also point to one more:
      uses any, which penalises the very behaviour the task asks for.
    - **What would address it:** measuring Δ against a baseline that completes the task, for example
      the PPO pilot. Then "improvement" means improving on a landing, not on a crash.
+6. **Independent sequences for the statistics.**
+   - **Observed:** each MetaMo arm ran as one sequence of 50 connected steps, and the comparisons
+     treat those steps as independent (section 6).
+   - **Why it limits:** the intervals and p-values can overstate the evidence. So no "higher" or
+     "lower" verdict in this run is established, however large the difference.
+   - **What would address it:** several independent sequences on new, unused seeds, with MetaMo
+     reset at the start of each and feedback kept within it. The sequence would then be the unit the
+     statistics count, with settings frozen before the run as here.
 
 ## 15. Reproduction
 
@@ -463,7 +500,12 @@ python experiments/lunar_lander_adaptive/analyse.py runs/lunar_lander_adaptive/f
 ```
 
 - **The run:** flies 3,750 episodes once into an episode cache, then runs every arm in both modes
-  from it. It took 495 s.
+  from it. It takes about 8 minutes.
+- **Reusing the cache.** A later run reuses the saved cache only if its candidates, its seeds and
+  its flight fingerprint all match. The fingerprint covers the PPO checkpoint, the code that flies
+  an episode, the rollout constants, and the platform and package versions
+  (`experiments/lunar_lander_adaptive/provenance.py`). Otherwise the episodes are flown again.
+  `run_info.json` records which happened and why, and where the cache that was used was built.
 - **Checking the cache against live flights.**
   - `tests/test_lunar_lander_adaptive_evaluation.py` checks, on development seeds, that a cached run
     equals a live one.

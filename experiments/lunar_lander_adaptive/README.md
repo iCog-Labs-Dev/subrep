@@ -29,6 +29,11 @@ signal SubRep certifies and selects with is overridden.
 - **It flies everything once:** every candidate on each evaluation seed, and every policy on each evaluation and execution seed. It uses the rollout code's own `evaluate_candidates` and `execute_candidate`, so a cached run equals the live run.
 - **Every arm and mode after that is a lookup.**
 - **The gates only see evaluation seeds:** the cache's `evaluate()` refuses any other seed, so an outcome flown on a held-out start never reaches the gates or the selection.
+- **A saved cache is reused only if its flights would be the same.**
+  - The cache records a flight fingerprint (`provenance.py`): the PPO checkpoint's hash; the hashes of the code that flies an episode (the candidates, the pilot, the rollout, the improvement calculation, the action parsing, the environment wrapper, and the demo's `build_candidates` and `LiveEpisodes`); the rollout constants; and the Python, OS and package versions.
+  - A later run reuses the cache only when its candidates, seeds and fingerprint all match. Otherwise it flies the episodes again and replaces the cache.
+  - Older caches without a fingerprint can still be read, for example to analyse the run that made them, but are never reused.
+  - The cache also records where it was built: the commit and the working tree.
 
 **The settings file is the only input.**
 - The script refuses to run unless the file is committed and unchanged. `--allow-unfrozen` lifts that for development runs, and the output says `"frozen": false`.
@@ -46,10 +51,13 @@ python experiments/lunar_lander_adaptive/run_evaluation.py \
 ```
 
 Outputs go to `runs/lunar_lander_adaptive/<settings name>/` (untracked):
-- `episodes.json`: the cache;
+- `episodes.json`: the cache, with its fingerprint and where it was built;
 - `<mode>/<arm>.json`: the config, every step and the summary;
 - `<mode>/<arm>.txt`: the loop's rows;
-- `run_info.json`: the settings, their SHA-256, the commit, the git status and whether they were frozen.
+- `run_info.json`:
+  - the settings, their SHA-256, the commit, the git status, and whether they were frozen;
+  - the platform and package versions;
+  - the cache: whether it was reused or flown again, and why, and where the cache that was used was built. A reused cache keeps its own build record, so its flights are never credited to a later commit.
 
 **The analysis** (`analyse.py`) reads a run directory, writes `summary.json`, and prints the same as Markdown:
 
@@ -59,8 +67,9 @@ python experiments/lunar_lander_adaptive/analyse.py runs/lunar_lander_adaptive/d
 ```
 
 **The setup:** the settings as a table, the candidates, the seed ranges, the episodes in the cache,
-the runtime, both commits, the git status, and the platform: the Python, OS and package versions
-`run_evaluation.py` records, since flight results differ slightly by platform.
+the runtime, both commits, the git status, the platform (the Python, OS and package versions
+`run_evaluation.py` records, since flight results differ slightly by platform), and how the run got
+its episodes: reused or flown for it, and where the cache was built.
 
 **Per mode and arm,** it reports:
 - **outcomes:**
@@ -104,6 +113,11 @@ the runtime, both commits, the git status, and the platform: the Python, OS and 
 - a difference counts only if its interval excludes 0 **and** the sign test is below 0.05. The bootstrap alone over-claims when only a few seeds differ: four seeds out of fifty that differ in the same direction usually give an interval that excludes 0, at a sign-test p of 0.125;
 - "no measurable difference" is a valid result;
 - with no seed where the arms flew different skills, the comparison is uninformative.
+
+**Added after the run: connected steps.**
+- **Which arms:** the arms whose governor is MetaMo (`FEEDBACK_ARMS` in `arms.py`). In them, each step's weights and budgets depend on the outcomes before it, so an arm's steps form one connected sequence. The fixed arm and the policy arms carry nothing between steps.
+- **What it means:** the interval and the sign test treat steps as independent, so every comparison involving a MetaMo arm is marked exploratory (`connected_steps` and `exploratory` in `summary.json`, and "Verdict, exploratory" in `summary.md`).
+- **What it doesn't change:** the verdicts are computed as before. A null result stays null, but a "higher" or "lower" is not established by this run alone.
 
 **Before the first run, the cache flies** 15 episodes per evaluation seed, plus 30 per evaluation and
 execution seed: about 300 episodes for the development settings. After that, a run takes seconds.

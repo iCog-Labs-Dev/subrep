@@ -13,6 +13,13 @@ reads, `evaluate(seed)` and `execute(skill_id, seed)`, like `LiveEpisodes`.
 execution seed can be looked up as a flown result but never reaches the gates
 or the selection.
 
+A cache records what its flights depended on (`provenance.flight_fingerprint`)
+and where it was built (`built_under`: the commit and the working tree). A run
+may reuse a cache only when `mismatches()` is empty: the same candidates and
+seeds, and the same fingerprint. Older caches, which carry no fingerprint, can
+still be read, for example to analyse the run that made them, but are never
+reused.
+
     cache = EpisodeCache.build("tradeoff", evaluation_seeds, execution_seeds)
     cache.save(path)
     cache = EpisodeCache.load(path)
@@ -23,7 +30,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -33,9 +40,17 @@ sys.path.insert(0, str(REPO))
 import demo.run_lunar_lander_metamo as lunar_demo  # noqa: E402
 from env.lunar_lander_rollout import NOOP_BASELINE  # noqa: E402
 from env.lunar_lander_wrapper import SubRepEnv  # noqa: E402
+from experiments.lunar_lander_adaptive.provenance import (  # noqa: E402
+    fingerprint_differences,
+    flight_fingerprint,
+    git_state,
+)
 from utils.mdn_contracts import CandidateSkillRecord  # noqa: E402
 
-FORMAT = 1
+# Format 2 adds the flight fingerprint and the build provenance. Format 1
+# caches are still readable, but never reused.
+FORMAT = 2
+READABLE_FORMATS = (1, 2)
 
 
 def _plain(value: Any) -> Any:
@@ -62,12 +77,32 @@ class EpisodeCache:
     """Evaluations per evaluation seed and executions per (skill, seed), flown once."""
 
     def __init__(self, data: Dict[str, Any]) -> None:
-        if data.get("format") != FORMAT:
+        if data.get("format") not in READABLE_FORMATS:
             raise ValueError(f"unsupported cache format {data.get('format')!r}")
         self.data = data
+        self.format: int = data["format"]
         self.kind: str = data["kind"]
         self.evaluation_seeds = frozenset(int(s) for s in data["evaluation_seeds"])
         self.execution_seeds = frozenset(int(s) for s in data["execution_seeds"])
+        self.fingerprint: Optional[Dict[str, Any]] = data.get("fingerprint")
+        self.built_under: Optional[Dict[str, Any]] = data.get("built_under")
+
+    def mismatches(
+        self, kind: str, evaluation_seeds: Iterable[int], execution_seeds: Iterable[int]
+    ) -> List[str]:
+        """Why this cache cannot stand in for flying these episodes now; empty when it can."""
+        reasons: List[str] = []
+        if self.format != FORMAT:
+            reasons.append(f"cache format {self.format} records no flight fingerprint")
+        if self.kind != kind:
+            reasons.append(f"candidate set {self.kind!r}, not {kind!r}")
+        if self.evaluation_seeds != {int(s) for s in evaluation_seeds}:
+            reasons.append("different evaluation seeds")
+        if self.execution_seeds != {int(s) for s in execution_seeds}:
+            reasons.append("different execution seeds")
+        if self.format == FORMAT:
+            reasons += fingerprint_differences(self.fingerprint, flight_fingerprint())
+        return reasons
 
     # --- building and storing -------------------------------------------------
 
@@ -87,6 +122,9 @@ class EpisodeCache:
         execution = sorted({int(s) for s in execution_seeds})
         if not evaluation:
             raise ValueError("at least one evaluation seed is needed")
+        # Taken before flying, so they describe the code and the tree the flights come from.
+        fingerprint = flight_fingerprint()
+        built_under = git_state()
         env = SubRepEnv(seed=evaluation[0])
         try:
             candidates = lunar_demo.build_candidates(env, kind)
@@ -116,6 +154,8 @@ class EpisodeCache:
             "format": FORMAT,
             "kind": kind,
             "candidate_ids": [c.skill_id for c in candidates],
+            "fingerprint": fingerprint,
+            "built_under": built_under,
             "evaluation_seeds": evaluation,
             "execution_seeds": execution,
             "evaluations": evaluations,

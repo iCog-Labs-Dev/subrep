@@ -44,6 +44,11 @@ METAMO_ARMS = (
 )
 POLICY_ARMS = ("random_candidate", "baseline_policy", "ppo")
 ARMS = METAMO_ARMS + POLICY_ARMS
+# The arms whose governor is MetaMo: each step's signal depends on the outcomes
+# of the steps before it, so the arm's steps form one connected sequence. The
+# fixed arm holds its signal whatever happens, and the policy arms have no
+# governor, so their steps depend only on their own seeds.
+FEEDBACK_ARMS = tuple(arm for arm in METAMO_ARMS if arm != "fixed")
 
 
 class OverriddenSignal:

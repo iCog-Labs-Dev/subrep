@@ -19,11 +19,13 @@ Every episode comes from one cache (cache.py), flown once. Each arm starts from
 a fresh governor, pipeline and controller, seeded the same way, so the arms are
 paired by seed. Writes, under --out (default runs/lunar_lander_adaptive/<settings name>/):
 
-  episodes.json            the episode cache, reused when its seeds match
+  episodes.json            the episode cache, reused only when its candidates, seeds and
+                           flight fingerprint match (cache.py); otherwise flown again
   <mode>/<arm>.json        config, every step, summary
   <mode>/<arm>.txt         the loop's printed rows
   run_info.json            settings, their hash, the commit, the git status, frozen or not,
-                           and the platform and package versions
+                           the platform and package versions, and the cache: reused or
+                           rebuilt (and why), and where the cache used was built
 """
 
 from __future__ import annotations
@@ -33,14 +35,12 @@ import contextlib
 import hashlib
 import io
 import json
-import platform
 import subprocess
 import sys
 import time
 from collections import Counter
-from importlib import metadata
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -67,6 +67,7 @@ from experiments.lunar_lander_adaptive.arms import (  # noqa: E402
     policy_chooser,
 )
 from experiments.lunar_lander_adaptive.cache import EpisodeCache  # noqa: E402
+from experiments.lunar_lander_adaptive.provenance import PACKAGES, platform_info  # noqa: E402,F401
 
 MODES = ("same_seed", "held_out")
 # Reserved for the final evaluation and its held-out execution: refused unless frozen.
@@ -77,15 +78,6 @@ REQUIRED = (
     "arms", "primary_comparison", "random_arm_seed", "ppo_skill", "safety_weight_bands",
     "evaluation_seeds", "held_out_execution_offset",
 )
-# Recorded with every run: flight results differ slightly by platform. Each
-# entry lists the distribution names the package is published under.
-PACKAGES = {
-    "numpy": ("numpy",),
-    "torch": ("torch",),
-    "gymnasium": ("gymnasium",),
-    "mo-gymnasium": ("mo-gymnasium", "mo_gymnasium"),
-    "box2d": ("box2d", "box2d-py", "Box2D"),
-}
 
 
 class SettingsError(ValueError):
@@ -113,20 +105,6 @@ def freeze_state(path: Path) -> Dict[str, Any]:
         "commit": _git("rev-parse", "HEAD").stdout.strip(),
         "git_status": _git("status", "--porcelain").stdout.splitlines(),
     }
-
-
-def platform_info() -> Dict[str, str]:
-    """The interpreter, the operating system and the package versions the episodes were flown with."""
-    info = {"python": platform.python_version(), "os": platform.platform()}
-    for name, distributions in PACKAGES.items():
-        info[name] = "unknown"
-        for distribution in distributions:
-            try:
-                info[name] = metadata.version(distribution)
-                break
-            except metadata.PackageNotFoundError:
-                continue
-    return info
 
 
 def load_settings(path: Path) -> Dict[str, Any]:
@@ -250,19 +228,33 @@ def run_policy_arm(arm: str, settings: Dict[str, Any], cache: EpisodeCache, offs
     return {"steps": steps, "summary": summary, "printed": "", "argv": None}
 
 
-def episode_cache(settings: Dict[str, Any], path: Path) -> EpisodeCache:
-    """The cache for these seeds: loaded when it matches, otherwise flown and saved."""
+def episode_cache(settings: Dict[str, Any], path: Path) -> Tuple[EpisodeCache, Dict[str, Any]]:
+    """The cache for this run, and how it was obtained.
+
+    A saved cache is reused only when its candidates, seeds and flight
+    fingerprint all match (`EpisodeCache.mismatches`). Otherwise the episodes
+    are flown again and the cache is replaced, and the reasons are recorded.
+    Either way the record keeps where the cache that was used was built, so a
+    reused cache is not credited to this run's commit or platform.
+    """
     seeds = evaluation_seeds(settings)
     offset = settings["held_out_execution_offset"]
     execution = [s + offset for s in seeds]
+    reasons: List[str] = ["no saved cache"]
     if path.is_file():
-        cache = EpisodeCache.load(path)
-        if (cache.kind == settings["candidates"] and cache.evaluation_seeds == set(seeds)
-                and cache.execution_seeds == set(execution)):
-            return cache
+        try:
+            saved = EpisodeCache.load(path)
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+            reasons = [f"unreadable cache: {error}"]
+        else:
+            reasons = saved.mismatches(settings["candidates"], seeds, execution)
+            if not reasons:
+                return saved, {"reused": True, "rebuilt_because": [], "built_under": saved.built_under,
+                               "fingerprint": saved.fingerprint}
     cache = EpisodeCache.build(settings["candidates"], seeds, execution)
     cache.save(path)
-    return cache
+    return cache, {"reused": False, "rebuilt_because": reasons, "built_under": cache.built_under,
+                   "fingerprint": cache.fingerprint}
 
 
 def run(settings_path: Path, *, allow_unfrozen: bool = False, out: Optional[Path] = None,
@@ -285,7 +277,7 @@ def run(settings_path: Path, *, allow_unfrozen: bool = False, out: Optional[Path
     out = Path(out) if out is not None else REPO / "runs" / "lunar_lander_adaptive" / Path(settings_path).stem
     out.mkdir(parents=True, exist_ok=True)
     start = time.time()
-    cache = episode_cache(settings, out / "episodes.json")
+    cache, cache_info = episode_cache(settings, out / "episodes.json")
     for mode in modes:
         mode_offset = 0 if mode == "same_seed" else offset
         (out / mode).mkdir(exist_ok=True)
@@ -298,7 +290,8 @@ def run(settings_path: Path, *, allow_unfrozen: bool = False, out: Optional[Path
             (out / mode / f"{arm}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
             (out / mode / f"{arm}.txt").write_text(result["printed"], encoding="utf-8")
     info = {**state, "settings_content": settings, "metamo_commit": lunar_demo.metamo_commit(),
-            "platform": platform_info(), "arms": arms, "modes": list(modes), "evaluation_seeds": seeds,
+            "platform": platform_info(), "cache": cache_info,
+            "arms": arms, "modes": list(modes), "evaluation_seeds": seeds,
             "execution_seeds": [s + offset for s in seeds], "runtime_seconds": round(time.time() - start, 1)}
     (out / "run_info.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     return info

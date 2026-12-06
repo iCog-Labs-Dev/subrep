@@ -771,9 +771,15 @@ candidate, `noop` and the PPO pilot.
 
 **What it found:**
 - **Adaptive against fixed settings: no measurable difference** in either mode.
-- **Certified ranking saves 35–45 units of fuel against random selection among the admitted.**
+- **Certified ranking saves 35–45 units of fuel against random selection among the admitted**
+  (exploratory, see below).
 - **The loop lands about as often as the PPO pilot alone.**
 - **About 65 % of admissions still hold on a start the gates did not see.**
+
+**The comparisons are exploratory.** MetaMo carries every outcome into the next step, so each
+MetaMo arm's steps form one connected sequence, while the statistics treat them as independent.
+The "no measurable difference" result stands; the differences found are not established by this
+run alone.
 
 `docs/lunar_lander_adaptive_evaluation.md` has the full results, what limits them, and the
 commands that reproduce them.
@@ -1040,7 +1046,7 @@ read as five units of payoff in MetaMo's appraisal.
 | `test_run_metamo_pipeline.py` | real (smoke) | real (smoke) | the demo: per-episode pipeline, a run across an episode reset |
 | `test_bridge_e2e.py` | **real** | **real** | the full loop |
 | `test_run_lunar_lander_metamo.py` | real and fixed | real | the LunarLander demo: options, JSON, given appraisal scales, held-out execution, default output |
-| `test_lunar_lander_adaptive_evaluation.py` | real, fixed and overridden | real | the held-out evaluation: episode cache equals live flights, held-out starts never reach the gates, the freeze check, every arm, the statistics and every summary metric |
+| `test_lunar_lander_adaptive_evaluation.py` | real, fixed and overridden | real | the held-out evaluation: episode cache equals live flights, a cache is reused only when its flight fingerprint matches, held-out starts never reach the gates, the freeze check, every arm, the statistics (and which comparisons are exploratory) and every summary metric |
 
 The bridge-level files above each substitute a fake for at least one half of the system, so
 coupling bugs between the halves are invisible to them. `test_bridge_e2e.py`
@@ -1066,7 +1072,7 @@ result of "13 skipped" means the submodule is not resolving — check §3.
 
 Recorded from a full run of the suite and the demo, seed 42.
 
-**Suite:** `SUBREP_REQUIRE_METAMO=1 pytest tests/ -q` → **1400 passed, 2 xfailed, 0 skipped**
+**Suite:** `SUBREP_REQUIRE_METAMO=1 pytest tests/ -q` → **1405 passed, 2 xfailed, 0 skipped**
 (MetaMo `4171b1d`). `test_bridge_e2e.py` alone: 11 passed.
 
 **Budgets tighten together, never diverge.** Over a threatening run (the e2e
@@ -1176,7 +1182,10 @@ gains is not addressed here.
    - the `noop` fallback crashes on every flight, so an abstention is a crash;
    - the `noop` baseline burns no fuel, so PDS can reject a skill that lands;
    - a certificate comes from one start, and about 65 % of admissions hold on
-     another.
+     another;
+   - each MetaMo arm ran as one sequence of connected steps, so its
+     comparisons are exploratory; independent sequences on new seeds would be
+     needed to establish a difference.
 
 ---
 

@@ -21,10 +21,11 @@ import pytest
 
 import demo.run_lunar_lander_metamo as lunar_demo
 import experiments.lunar_lander_adaptive.analyse as analysis
+import experiments.lunar_lander_adaptive.provenance as provenance
 import experiments.lunar_lander_adaptive.run_evaluation as evaluation
 from bridge._loader import is_available
 from bridge.governor import FakeGovernor
-from experiments.lunar_lander_adaptive.arms import ARMS, METAMO_ARMS, RandomCertifiedController
+from experiments.lunar_lander_adaptive.arms import ARMS, FEEDBACK_ARMS, METAMO_ARMS, RandomCertifiedController
 from experiments.lunar_lander_adaptive.cache import EpisodeCache, cached_seeds
 from utils.mdn_contracts import CandidateSkillRecord
 
@@ -347,6 +348,139 @@ def test_the_evaluation_uses_the_frozen_torch_seed(tmp_path, monkeypatch):
     evaluation.run(write_settings(tmp_path, torch_seed=1), allow_unfrozen=True, out=tmp_path / "out",
                    arms=["adaptive"], modes=["same_seed"])
     assert seeded and set(seeded) == {1}  # not the first evaluation seed, 5
+
+
+# ---------------------------------------------------------------------------
+# Reusing an episode cache
+# ---------------------------------------------------------------------------
+
+def saved_cache(out: Path, cache: EpisodeCache, change=None) -> Path:
+    """The fixture's cache, optionally altered, saved where a run in `out` looks for it."""
+    data = json.loads(json.dumps(cache.data))
+    if change is not None:
+        change(data)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "episodes.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def quick_run(tmp_path: Path, out: Path) -> Dict[str, Any]:
+    """The primary comparison's two arms in one mode: enough to decide on the cache and to analyse."""
+    return evaluation.run(write_settings(tmp_path), allow_unfrozen=True, out=out,
+                          arms=["adaptive", "fixed"], modes=["same_seed"])
+
+
+def test_a_cache_with_a_different_fingerprint_is_rebuilt(tmp_path, cache):
+    """A cache flown with another pilot checkpoint is not reused: its flights would differ."""
+    out = tmp_path / "out"
+
+    def other_checkpoint(data):
+        data["fingerprint"]["pilot_checkpoint"]["sha256"] = "0" * 64
+
+    path = saved_cache(out, cache, other_checkpoint)
+    info = quick_run(tmp_path, out)
+    assert info["cache"]["reused"] is False
+    assert info["cache"]["rebuilt_because"] == ["pilot_checkpoint.sha256 changed"]
+    rebuilt = EpisodeCache.load(path)
+    assert rebuilt.fingerprint == provenance.flight_fingerprint()
+    assert info["cache"]["fingerprint"] == rebuilt.fingerprint
+
+
+def test_a_matching_cache_is_reused_and_keeps_its_provenance(tmp_path, cache):
+    """A reused cache is credited to where it was built, not to the run that reuses it."""
+    out = tmp_path / "out"
+    elsewhere = {"commit": "f" * 40, "git_status": ["?? built elsewhere"]}
+
+    def built_elsewhere(data):
+        data["built_under"] = elsewhere
+
+    path = saved_cache(out, cache, built_elsewhere)
+    before = path.read_bytes()
+    info = quick_run(tmp_path, out)
+    assert info["cache"]["reused"] is True
+    assert info["cache"]["rebuilt_because"] == []
+    assert info["cache"]["built_under"] == elsewhere
+    assert info["commit"] != elsewhere["commit"]
+    assert path.read_bytes() == before  # reused as it was, not rewritten
+    summary = analysis.analyse(out)
+    assert summary["setup"]["cache"]["built_under"] == elsewhere
+    assert "the cache was built under commit `ffffffffff`" in analysis.markdown(summary)
+
+
+def test_an_old_cache_without_a_fingerprint_is_rebuilt(tmp_path, cache):
+    """A format-1 cache records no fingerprint: still readable, never reused."""
+    out = tmp_path / "out"
+
+    def old_format(data):
+        data["format"] = 1
+        del data["fingerprint"], data["built_under"]
+
+    path = saved_cache(out, cache, old_format)
+    old = EpisodeCache.load(path)
+    assert old.evaluate(SEEDS[0])[1]  # readable, so the run that made it can still be analysed
+    assert old.mismatches("ci", SEEDS, [s + OFFSET for s in SEEDS]) == [
+        "cache format 1 records no flight fingerprint"]
+    info = quick_run(tmp_path, out)
+    assert info["cache"]["reused"] is False
+    assert info["cache"]["rebuilt_because"] == ["cache format 1 records no flight fingerprint"]
+    assert EpisodeCache.load(path).format == 2
+
+
+def test_the_fingerprint_follows_the_checkpoint_and_the_flight_code(tmp_path, monkeypatch):
+    base = provenance.flight_fingerprint()
+    assert base == provenance.flight_fingerprint()  # stable between calls
+    assert set(base["sources"]) == set(provenance.FLIGHT_SOURCES)
+
+    # Another checkpoint, and a missing one: recorded, never a crash.
+    checkpoint = tmp_path / "pilot.pt"
+    checkpoint.write_bytes(b"one")
+    monkeypatch.setattr(provenance, "PILOT_CHECKPOINT", str(checkpoint))
+    first = provenance.flight_fingerprint()["pilot_checkpoint"]["sha256"]
+    checkpoint.write_bytes(b"two")
+    assert provenance.flight_fingerprint()["pilot_checkpoint"]["sha256"] != first
+    monkeypatch.setattr(provenance, "PILOT_CHECKPOINT", str(tmp_path / "missing.pt"))
+    assert provenance.flight_fingerprint()["pilot_checkpoint"]["sha256"] == provenance.ABSENT
+
+    # A change to any flight source changes the fingerprint.
+    source = tmp_path / "rollout.py"
+    source.write_text("GAMMA = 1.0\n", encoding="utf-8")
+    monkeypatch.setattr(provenance, "FLIGHT_SOURCES", (str(source),))
+    before = provenance.flight_fingerprint()
+    source.write_text("GAMMA = 0.99\n", encoding="utf-8")
+    after = provenance.flight_fingerprint()
+    assert provenance.fingerprint_differences(before, after) == [f"sources.{source} changed"]
+
+    # The demo's docstring is not part of any flight.
+    monkeypatch.setattr(lunar_demo, "__doc__", "an edited docstring")
+    assert provenance.flight_fingerprint() == after
+
+    # Without git, the provenance says so instead of failing.
+    def no_git(*args, **kwargs):
+        raise OSError("git not installed")
+
+    monkeypatch.setattr(provenance.subprocess, "run", no_git)
+    assert provenance.git_state() == {"commit": provenance.UNKNOWN, "git_status": provenance.UNKNOWN}
+
+
+def test_comparisons_with_metamo_feedback_are_marked_exploratory(evaluated):
+    """MetaMo carries each outcome into the next step, so those arms' steps are not independent."""
+    assert set(FEEDBACK_ARMS) == set(METAMO_ARMS) - {"fixed"}
+    assert analysis.connected_steps("adaptive", "fixed")
+    assert analysis.connected_steps("ppo", "random_certified")
+    assert not analysis.connected_steps("fixed", "ppo")  # neither feeds outcomes back
+
+    summary = analysis.analyse(evaluated)
+    assert summary["statistics_note"] == {"added_after_the_run": True, "text": analysis.STATISTICS_NOTE}
+    for data in summary["modes"].values():
+        for c in data["comparisons"]:
+            assert c["connected_steps"] == c["exploratory"] == analysis.connected_steps(c["a"], c["b"])
+        assert all(c["exploratory"] for c in data["comparisons"])  # every one involves a MetaMo arm
+        assert "verdict" in data["comparisons"][0]["landed"]  # still computed, now qualified
+    text = analysis.markdown(summary)
+    assert "**Statistics (added after the run):**" in text
+    assert "Verdict, exploratory (landed / fuel)" in text
+    assert "- **Primary (adaptive − fixed) (exploratory):**" in text
 
 
 # ---------------------------------------------------------------------------

@@ -43,6 +43,12 @@ Rules, fixed before any result is read:
   - with 0 seeds where the arms flew different skills, a comparison is
     uninformative: the arms made the same decisions;
   - secondary comparisons are labelled secondary; nothing is claimed from them alone.
+
+Added after the run (STATISTICS_NOTE): in the arms whose governor is MetaMo,
+each step depends on the outcomes before it, so an arm's steps are one
+connected sequence. The intervals and sign tests treat steps as independent,
+so every comparison involving such an arm is marked exploratory
+(`connected_steps`, `exploratory`). The verdicts are computed exactly as before.
 """
 
 from __future__ import annotations
@@ -64,7 +70,7 @@ import demo.run_lunar_lander_metamo as lunar_demo  # noqa: E402
 from bridge.budget import BudgetCoefficients, alpha_bounds  # noqa: E402
 from env.lunar_lander_metamo import lunar_lander_epsilon_scale  # noqa: E402
 from env.lunar_lander_rollout import NOOP_BASELINE  # noqa: E402
-from experiments.lunar_lander_adaptive.arms import METAMO_ARMS  # noqa: E402
+from experiments.lunar_lander_adaptive.arms import FEEDBACK_ARMS, METAMO_ARMS  # noqa: E402
 from experiments.lunar_lander_adaptive.cache import EpisodeCache  # noqa: E402
 from library.skill_selector import score_skill_entry  # noqa: E402
 
@@ -76,6 +82,19 @@ RESULTS = ("landed", "crashed", "timeout", "stopped", "ended")
 COEFFICIENTS = BudgetCoefficients()
 RULES = ("Only landed and flown fuel carry a verdict: a difference needs a 95 % interval that "
          "excludes 0 and a sign test below 0.05. Every other number is descriptive.")
+# Added after the run. The verdicts above are computed as before; this says how far they reach.
+STATISTICS_NOTE = (
+    "In the arms whose governor is MetaMo (" + ", ".join(FEEDBACK_ARMS) + "), each step's weights "
+    "and budgets depend on the outcomes of the steps before it, so an arm's steps form one connected "
+    "sequence, not independent trials. The intervals and sign tests treat the steps as independent, "
+    "so every comparison involving one of these arms is exploratory: it describes this run, not a "
+    "test across independent repetitions. A null result stays null; a difference is not established "
+    "by its p-value alone.")
+
+
+def connected_steps(a: str, b: str) -> bool:
+    """Whether a comparison of arms a and b involves an arm whose steps form one connected sequence."""
+    return a in FEEDBACK_ARMS or b in FEEDBACK_ARMS
 # The arms whose pick is the best score among their admitted skills (no_certification: among all).
 ARGMAX_ARMS = ("adaptive", "fixed", "adaptive_weights_fixed_budgets", "fixed_weights_adaptive_budgets",
                "no_certification")
@@ -627,6 +646,10 @@ def setup(info: Dict[str, Any], cache: EpisodeCache) -> Dict[str, Any]:
                      "total": evaluation_flights + execution_flights},
         "runtime_seconds": info.get("runtime_seconds"),
         "platform": info.get("platform"),
+        # How the run got its episodes: reused or flown again, and where the cache was built.
+        # Runs recorded before the cache kept its provenance have only what the cache itself holds.
+        "cache": info.get("cache") or {"reused": None, "rebuilt_because": None,
+                                        "built_under": cache.built_under, "fingerprint": cache.fingerprint},
     }
 
 
@@ -638,8 +661,9 @@ def analyse(run_dir: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "frozen": info["frozen"], "settings_sha256": info["settings_sha256"], "commit": info["commit"],
         "metamo_commit": info["metamo_commit"], "evaluation_seeds": info["evaluation_seeds"],
-        "execution_seeds": info["execution_seeds"], "rules": RULES, "setup": setup(info, cache),
-        "modes": {},
+        "execution_seeds": info["execution_seeds"], "rules": RULES,
+        "statistics_note": {"added_after_the_run": True, "text": STATISTICS_NOTE},
+        "setup": setup(info, cache), "modes": {},
     }
     for mode in info["modes"]:
         records = {arm: json.loads((run_dir / mode / f"{arm}.json").read_text(encoding="utf-8"))
@@ -647,7 +671,9 @@ def analyse(run_dir: Path) -> Dict[str, Any]:
         out["modes"][mode] = {
             "arms": {arm: arm_metrics(arm, rec, mode, cache, settings) for arm, rec in records.items()},
             "comparisons": [
-                {"kind": kind, "a": a, "b": b, **compare(records[a]["steps"], records[b]["steps"])}
+                {"kind": kind, "a": a, "b": b, "connected_steps": connected_steps(a, b),
+                 "exploratory": connected_steps(a, b),
+                 **compare(records[a]["steps"], records[b]["steps"])}
                 for kind, a, b in comparisons(settings, info["arms"])
             ],
         }
@@ -686,6 +712,19 @@ def _setup_lines(s: Dict[str, Any]) -> List[str]:
     platform_text = ("not recorded" if not platform
                      else ", ".join(f"{k} {v}" for k, v in platform.items()))
     status = s.get("git_status") or []
+    cache = s.get("cache") or {}
+    built = cache.get("built_under")
+    if cache.get("reused") is True:
+        how = "reused a saved cache whose candidates, seeds and flight fingerprint matched"
+    elif cache.get("reused") is False:
+        how = "flown for this run (" + "; ".join(cache.get("rebuilt_because") or []) + ")"
+    else:
+        how = "not recorded"
+    tree = built.get("git_status") if built else None
+    tree_text = ("tree state unknown" if not isinstance(tree, list)
+                 else "clean tree" if not tree else "tree with local changes")
+    where = ("not recorded" if not built
+             else f"commit `{str(built.get('commit'))[:10]}`, {tree_text}")
     lines += [
         "",
         f"- candidates ({len(s['candidate_ids'])}): {', '.join(s['candidate_ids'])}",
@@ -694,6 +733,8 @@ def _setup_lines(s: Dict[str, Any]) -> List[str]:
         f"{s['episodes']['execution']} execution flights, {s['episodes']['total']} in all; "
         f"runtime {_n(s.get('runtime_seconds'), '.1f')} s",
         f"- platform: {platform_text}",
+        ("- episodes: how this run got its cache, and where the cache was built, were not recorded"
+         if how == where == "not recorded" else f"- episodes: {how}; the cache was built under {where}"),
         f"- git status at the run: {'clean' if not status else '; '.join(status)}",
         "",
     ]
@@ -702,8 +743,9 @@ def _setup_lines(s: Dict[str, Any]) -> List[str]:
 
 def _headline_lines(data: Dict[str, Any]) -> List[str]:
     primary = data["comparisons"][0]
+    qualifier = " (exploratory)" if primary.get("exploratory") else ""
     lines = ["### Headline", "",
-             f"- **Primary ({primary['a']} − {primary['b']}):** landed {primary['landed']['verdict']}; "
+             f"- **Primary ({primary['a']} − {primary['b']}){qualifier}:** landed {primary['landed']['verdict']}; "
              f"flown fuel {primary['flown_fuel']['verdict']}; "
              f"{primary['seeds_flying_different_skills']}/{primary['seeds']} seeds flew different skills."]
     for arm, m in data["arms"].items():
@@ -855,9 +897,17 @@ def _mode_lines(mode: str, data: Dict[str, Any]) -> List[str]:
     else:
         lines.append("Not recorded: the run had no MDN and no CVaR gate.")
 
-    lines += ["", "### Paired comparisons", "",
-              "| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | "
-              "Flown ΔFuel: mean diff [95 % CI], p | Verdict (landed / fuel) |", "|---|---|---|---|---|---|"]
+    exploratory = any(c.get("exploratory") for c in data["comparisons"])
+    lines += ["", "### Paired comparisons", ""]
+    if exploratory:
+        which = ("Every comparison below involves" if all(c.get("exploratory") for c in data["comparisons"])
+                 else "The comparisons marked exploratory involve")
+        lines += [f"{which} an arm whose steps form one connected sequence, so its interval and p-value "
+                  "are exploratory (see the statistics note at the top).", ""]
+    lines += ["| Comparison | Kind | Seeds flying different skills | Landed: mean diff [95 % CI], p | "
+              "Flown ΔFuel: mean diff [95 % CI], p | "
+              + ("Verdict, exploratory (landed / fuel)" if exploratory else "Verdict (landed / fuel)") + " |",
+              "|---|---|---|---|---|---|"]
     for c in data["comparisons"]:
         ld, fu = c["landed"], c["flown_fuel"]
         lines.append(
@@ -913,6 +963,7 @@ def markdown(summary: Dict[str, Any]) -> str:
         f"- evaluation seeds {seeds[0]}–{seeds[-1]} ({len(seeds)}); held-out starts "
         f"{execution[0]}–{execution[-1]}", "",
         f"**Rule:** {summary['rules']}", "",
+        f"**Statistics (added after the run):** {summary['statistics_note']['text']}", "",
     ]
     lines += _setup_lines(summary["setup"])
     for mode, data in summary["modes"].items():
