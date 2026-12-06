@@ -20,7 +20,10 @@ the required `SUBREP_BOT_TOKEN` environment variable.
 
 Endpoints:
 
-- `POST /observe` returns position, health, food, and inventory.
+- `POST /observe` returns position, health, food, armor, inventory, light
+  samples and `deaths`, the number of times the bot died since it joined; the
+  environment treats any death as health 0, because a respawned bot is at full
+  health again.
 - `POST /act` accepts `{"action":"wait"}`, `{"action":"move_hall"}`,
   or `{"action":"move_perimeter"}`.
 - `POST /stop` disconnects the bot and exits.

@@ -29,6 +29,7 @@ class FakeSidecar:
             "health": 20,
             "food": 14,
             "armor": 4,
+            "deaths": 0,
             "effects": [],
             "light_samples": [
                 {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}

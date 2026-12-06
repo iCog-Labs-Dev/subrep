@@ -232,6 +232,12 @@ let stopping = false;
 const requestTimes = [];
 const seenMessageIds = new Set();
 const raidBossBars = new Set();
+// Deaths since this bot joined. A respawned bot has full health again, so the
+// observation reports deaths and the environment treats any as health 0.
+let deaths = 0;
+bot.on("death", () => {
+  deaths += 1;
+});
 let pendingBookTrade = null;
 let fastTrading = false;
 
@@ -300,6 +306,7 @@ function observation() {
     health: bot.health,
     food: bot.food,
     armor: armorAttribute ? attributeTotal(armorAttribute) : 0,
+    deaths,
     effects,
     light_samples: lightSamples,
     raid_active: raidBossBars.size > 0,

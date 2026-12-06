@@ -142,6 +142,7 @@ def _bot_values(
         "position",
         "inventory",
         "armor",
+        "deaths",
         "effects",
         "light_samples",
         "fast_trading",
@@ -149,6 +150,13 @@ def _bot_values(
         if key not in data:
             raise ValueError("bot_observation is missing {}".format(key))
     health = float(_number(data["health"], "bot_observation.health"))
+    # A dead bot respawns with full health; any death since the reset ends the
+    # night as the simulator's player_health <= 0 does.
+    deaths = _number(data["deaths"], "bot_observation.deaths", True)
+    if deaths < 0:
+        raise ValueError("bot_observation.deaths must not be negative")
+    if deaths > 0:
+        health = 0.0
     food = float(_number(data["food"], "bot_observation.food"))
     position = _position(data["position"], "bot_observation.position")
     armor = float(_number(data["armor"], "bot_observation.armor"))

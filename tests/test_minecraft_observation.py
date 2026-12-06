@@ -37,6 +37,7 @@ def _bot(position=(40, 64, 0)):
         "food": 14,
         "position": list(position),
         "armor": 4,
+        "deaths": 0,
         "effects": [],
         "fast_trading": False,
         # Ten sample positions, three of them lit: the dusk lit share of 0.3.
@@ -95,6 +96,27 @@ def test_lit_fraction_is_the_share_of_samples_any_light_reaches():
         {"position": [60 + 2 * index, 64, 1], "light": level} for index, level in enumerate((1, 15, 0, 0))
     ]
     assert build_start_state(_digest(), bot, MISSION).lit_fraction == 0.5
+
+
+def test_a_death_since_the_reset_ends_the_night_even_after_respawn():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    bot = _bot()
+    bot["health"] = 20
+    bot["deaths"] = 1
+
+    state = tracker.update_from_observation(bot, 12500)
+
+    assert state.player_health == 0.0
+    assert state.night_over(MISSION)
+
+
+def test_deaths_must_be_a_non_negative_integer():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    for bad in (-1, 1.5, True, None):
+        bot = _bot()
+        bot["deaths"] = bad
+        with pytest.raises(ValueError):
+            tracker.update_from_observation(bot, 12500)
 
 
 def test_raid_waves_count_down_as_each_wave_is_cleared():
