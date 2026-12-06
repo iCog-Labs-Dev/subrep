@@ -722,7 +722,8 @@ def _setup_lines(s: Dict[str, Any]) -> List[str]:
         how = "not recorded"
     tree = built.get("git_status") if built else None
     tree_text = ("tree state unknown" if not isinstance(tree, list)
-                 else "clean tree" if not tree else "tree with local changes")
+                 else "clean tree" if not tree
+                 else f"{len(tree)} untracked or changed path{'' if len(tree) == 1 else 's'} in the tree")
     where = ("not recorded" if not built
              else f"commit `{str(built.get('commit'))[:10]}`, {tree_text}")
     lines += [

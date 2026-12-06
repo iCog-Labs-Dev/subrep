@@ -500,7 +500,12 @@ python experiments/lunar_lander_adaptive/analyse.py runs/lunar_lander_adaptive/f
 ```
 
 - **The run:** flies 3,750 episodes once into an episode cache, then runs every arm in both modes
-  from it. It takes about 8 minutes.
+  from it. It took about 8 minutes on the first run and about 35 on a re-run on the same machine;
+  most of the time is flying the episodes.
+- **The re-run with the fingerprinted cache.** After the cache began recording its flight
+  fingerprint, the final run was repeated from the unchanged `frozen_settings.json`. The old cache
+  carried no fingerprint, so its 3,750 episodes were flown again. Every flight, every step and
+  printed row of all 18 arm–mode runs, and every number in the summary came out identical.
 - **Reusing the cache.** A later run reuses the saved cache only if its candidates, its seeds and
   its flight fingerprint all match. The fingerprint covers the PPO checkpoint, the code that flies
   an episode, the rollout constants, and the platform and package versions
