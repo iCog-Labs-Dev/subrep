@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -127,6 +128,8 @@ BLOCK_PROBE_COMMANDS = frozenset(
     if position != _chest_position
     for block_id in BLOCK_PROBE_IDS
 )
+# Bot output lines kept for error messages.
+BOT_OUTPUT_LINES = 20
 TICK_STEP_COMMANDS = frozenset(
     "tick step {}".format(ticks) for ticks in range(1, 101)
 )
@@ -414,18 +417,38 @@ class ResetManager:
         )
         deadline = time.monotonic() + 60
         stdout = self._bot_process.stdout
+        recent = collections.deque(maxlen=BOT_OUTPUT_LINES)
         while time.monotonic() < deadline:
             remaining = max(0.0, deadline - time.monotonic())
             ready, _, _ = select.select([stdout], [], [], remaining)
             if not ready:
                 break
             line = stdout.readline()
+            if line:
+                recent.append(line.rstrip())
             if "Bot spawned at world spawn" in line:
+                # Keep reading, or a full pipe would block the bot's next write.
+                threading.Thread(
+                    target=self._drain_bot_output, args=(stdout, recent), daemon=True
+                ).start()
                 return
-            if self._bot_process.poll() is not None:
-                raise RuntimeError("bot exited before spawning")
+            code = self._bot_process.poll()
+            if code is not None:
+                self._bot_process = None
+                raise RuntimeError(
+                    "bot exited before spawning (exit code {}): {}".format(
+                        code, " | ".join(recent)
+                    )
+                )
         self._stop_bot()
-        raise TimeoutError("timed out waiting for bot spawn")
+        raise TimeoutError(
+            "timed out waiting for bot spawn: {}".format(" | ".join(recent))
+        )
+
+    @staticmethod
+    def _drain_bot_output(stdout, recent):
+        for line in stdout:
+            recent.append(line.rstrip())
 
     def _stop_bot(self):
         if self._bot_process is None:
