@@ -1,0 +1,29 @@
+{
+  "created_utc": "2026-12-06T13:20:43Z",
+  "files": {
+    "data/chunks.dat": "c78c9914889141818993b447a131b8fea300a6ec77cb890dd6103c966259f3d1",
+    "data/raids.dat": "58c222f3d14aea2c837056f67c56c0bec7e85cad38b8d1a233590359dc0f2a4d",
+    "data/random_sequences.dat": "0a2b9929125f80771f59e3842ae037c899c9999157ed801cd6a62d57104d8456",
+    "data/scoreboard.dat": "6e5c3e2bf2c4e6eb5f289ee2ced84fa155df6f208ed320cc117f84f1b51dee1e",
+    "datapacks/bukkit/pack.mcmeta": "63b1798b88df2f288f1b5ce1b93479060ba0200f1a03f83459fb2c8b1f78b703",
+    "entities/r.-1.0.mca": "bf27e728aa64d5cdd5f7ee68a3f68438727b238b90f1a5e8afc27fecd325909f",
+    "entities/r.0.-1.mca": "2ea906a4173043b0d70e946ffa31f317454b784e707158fcb9e3b197dc0ce66a",
+    "entities/r.0.0.mca": "d04ba15474e1f290a316143e58308e9dbacd82ba74f7461f5ff0afc26caa7966",
+    "level.dat": "f8ac123a79b49f8a5b26820869789fd0fba9d948d66db1b8e70e7a4ba757fa5f",
+    "level.dat_old": "f6993bdb587fb71582907ee450ba35f117e430dc966331e0c6c17f0767759326",
+    "paper-world.yml": "6e6ff923815f859ef5ef4d7f7467055b5ff4366a9d73c0b1d6bdb4764e5a46e6",
+    "poi/r.0.-1.mca": "476c22060a8f7c512865fbf4fb9a25891aebd589c9fde27366872ec18cbd4329",
+    "poi/r.0.0.mca": "3f7ae1501c712371ff073031d81b0e626727835ec027496b6995db5acc51daa4",
+    "region/r.-1.-1.mca": "a10567ffc6145f0f99017b47f8b63392066b0c2cbfc960029b43c62132657aaa",
+    "region/r.-1.0.mca": "1eac25ee231e74af90089486796335ece77e3a9c62b061b1bae966bf31679473",
+    "region/r.0.-1.mca": "0e1d30cfeec5e463eb9723c869661f3a34f897ae7e3d0914a4dacf4a6ef60bae",
+    "region/r.0.0.mca": "ca46d08d0441572ec7b6948ac7f918f4d848186445b7c5d6bf1ad48b20870c35",
+    "uid.dat": "078025ca85a546d667b68389b1b91ed7c9d78d9d5cf07d7ca7da0e36821057d6"
+  },
+  "sha256": "844eca14e29c0b5177ac0b07f2b43bd5e62dde817bd7571789a226314b0ca162",
+  "snapshot_name": "dusk_v2",
+  "source_files": [
+    "minecraft/world/dusk_v2_build_commands.txt",
+    "minecraft/world/areas.json"
+  ]
+}

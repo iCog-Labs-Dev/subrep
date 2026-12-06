@@ -58,12 +58,14 @@ function loadRouteWaypoints() {
   const waypoints = areas && areas.route && areas.route.waypoints;
   if (
     !Array.isArray(waypoints)
-    || waypoints.length === 0
+    || waypoints.length < 2
     || waypoints.some((position) => (
       !Array.isArray(position)
       || position.length !== 3
       || position.some((coordinate) => !Number.isInteger(coordinate))
     ))
+    // The road is straight along one z, so the bot walks it facing along x.
+    || waypoints.some((position) => position[2] !== waypoints[0][2])
   ) {
     console.error(`Invalid route.waypoints in ${AREAS_PATH}`);
     process.exit(1);
@@ -157,6 +159,22 @@ function loadRouteWaypoints() {
     console.error(`Invalid hall.player_start in ${AREAS_PATH}`);
     process.exit(1);
   }
+  const hallDoor = areas.hall.door;
+  const hallBounds = areas.hall.bounds;
+  const villageBounds = areas.village_bounds;
+  const isPosition = (value) => (
+    Array.isArray(value)
+    && value.length === 3
+    && value.every((coordinate) => Number.isInteger(coordinate))
+  );
+  if (!isPosition(hallDoor) || !hallBounds || !isPosition(hallBounds.min) || !isPosition(hallBounds.max)) {
+    console.error(`Invalid hall.door or hall.bounds in ${AREAS_PATH}`);
+    process.exit(1);
+  }
+  if (!villageBounds || !isPosition(villageBounds.min) || !isPosition(villageBounds.max)) {
+    console.error(`Invalid village_bounds in ${AREAS_PATH}`);
+    process.exit(1);
+  }
   return {
     waypoints,
     torchPositions,
@@ -167,6 +185,9 @@ function loadRouteWaypoints() {
     librarianPositions: protectedVillagers.slice(0, 2).map((villager) => villager.position),
     zombiePosition: zombieVillager.position,
     hallStart,
+    hallDoor,
+    hallBounds,
+    villageBounds,
   };
 }
 
@@ -174,6 +195,14 @@ const AREAS_DATA = loadRouteWaypoints();
 const ROUTE_WAYPOINTS = AREAS_DATA.waypoints;
 const TORCH_POSITIONS = AREAS_DATA.torchPositions;
 const GAP_POSITIONS = AREAS_DATA.gapPositions;
+// The wall gaps the road passes through, west to east.
+const ROUTE_GAPS = GAP_POSITIONS
+  .filter((position) => (
+    position[2] === ROUTE_WAYPOINTS[0][2]
+    && ROUTE_WAYPOINTS[0][0] <= position[0]
+    && position[0] <= ROUTE_WAYPOINTS[ROUTE_WAYPOINTS.length - 1][0]
+  ))
+  .sort((left, right) => left[0] - right[0]);
 const LIGHT_SAMPLE_POSITIONS = AREAS_DATA.lightSamplePositions;
 const GOLEM_SPOT = AREAS_DATA.golemSpot;
 const GOLEM_STAND_SPOT = [GOLEM_SPOT[0], GOLEM_SPOT[1], GOLEM_SPOT[2] - 1];
@@ -181,6 +210,9 @@ const DELIVERY_CHEST = AREAS_DATA.deliveryChest;
 const LIBRARIAN_POSITIONS = AREAS_DATA.librarianPositions;
 const ZOMBIE_POSITION = AREAS_DATA.zombiePosition;
 const HALL_START = AREAS_DATA.hallStart;
+const HALL_DOOR = AREAS_DATA.hallDoor;
+const HALL_BOUNDS = AREAS_DATA.hallBounds;
+const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
 const HOSTILE_TYPES = new Set([
   "zombie", "skeleton", "spider", "creeper", "enderman", "witch", "slime",
   "cave_spider", "drowned", "husk", "stray", "phantom", "blaze", "ghast",
@@ -260,14 +292,53 @@ function attributeTotal(attribute) {
   return total;
 }
 
-// prismarine-chunk 1.41.0 decodes light arrays as big-endian 64-bit longs, but
-// the protocol sends them as plain bytes, so each 16-block x row comes back with
-// its 8 bytes reversed. The true light of a block therefore sits at a mirrored x
-// within the same chunk; the mapping is its own inverse.
-function storedLightPosition(x, y, z) {
-  const localX = x & 15;
-  const storedX = 2 * (7 - (localX >> 1)) + (localX & 1);
-  return blockPosition(x - localX + storedX, y, z);
+// The server sends light changes only to players whose view ends at the
+// changed chunk, because a game client works out the rest itself; the light a
+// bot holds therefore goes stale once a torch is placed. The bot computes block
+// light as the game does instead: from each light source the level drops by the
+// opacity of every block it enters, and by at least 1, so opaque blocks stop it.
+// Emission is the block's default; blocks lit only in some states, such as a
+// lit furnace, are not in the village.
+const MAX_LIGHT = 15;
+
+function lightProperties(x, y, z) {
+  const stateId = bot.world.getBlockStateId(blockPosition(x, y, z));
+  const block = stateId === null || stateId === undefined ? null : bot.registry.blocksByStateId[stateId];
+  if (!block) {
+    throw new Error(`Block data is unavailable at (${x}, ${y}, ${z})`);
+  }
+  return { emit: block.emitLight || 0, opacity: block.filterLight || 0 };
+}
+
+// Block light at (x, y, z): a search outward from the block, by the light a
+// source would lose on the way, keeping the brightest source it reaches.
+function blockLightAt(x, y, z) {
+  const lost = new Map([[`${x},${y},${z}`, 0]]);
+  const buckets = Array.from({ length: MAX_LIGHT }, () => []);
+  buckets[0].push([x, y, z]);
+  let light = 0;
+  for (let loss = 0; loss < MAX_LIGHT; loss += 1) {
+    for (const [cx, cy, cz] of buckets[loss]) {
+      if (lost.get(`${cx},${cy},${cz}`) !== loss) {
+        continue;
+      }
+      const { emit, opacity } = lightProperties(cx, cy, cz);
+      light = Math.max(light, emit - loss);
+      // Light from farther blocks enters this one on its way here.
+      const next = loss + Math.max(1, opacity);
+      if (next >= MAX_LIGHT) {
+        continue;
+      }
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const key = `${cx + dx},${cy + dy},${cz + dz}`;
+        if (!lost.has(key) || lost.get(key) > next) {
+          lost.set(key, next);
+          buckets[next].push([cx + dx, cy + dy, cz + dz]);
+        }
+      }
+    }
+  }
+  return light;
 }
 
 function observation() {
@@ -291,15 +362,9 @@ function observation() {
       duration_ticks: effect.duration,
     };
   });
-  const lightSamples = LIGHT_SAMPLE_POSITIONS.map((samplePosition) => {
-    const block = bot.blockAt(storedLightPosition(...samplePosition));
-    if (!block || !Number.isInteger(block.light)) {
-      throw new Error(
-        `Light data is unavailable at (${samplePosition.join(", ")})`,
-      );
-    }
-    return { position: samplePosition, light: block.light };
-  });
+  const lightSamples = LIGHT_SAMPLE_POSITIONS.map((samplePosition) => (
+    { position: samplePosition, light: blockLightAt(...samplePosition) }
+  ));
   return {
     status: "ok",
     position: [Math.floor(position.x), Math.floor(position.y), Math.floor(position.z)],
@@ -492,29 +557,210 @@ function previousRouteWaypoint() {
   return HALL_START[0] < currentX ? HALL_START : undefined;
 }
 
+function insideHall() {
+  const position = bot.entity.position;
+  const x = Math.floor(position.x);
+  const z = Math.floor(position.z);
+  return (
+    HALL_BOUNDS.min[0] <= x && x <= HALL_BOUNDS.max[0]
+    && HALL_BOUNDS.min[2] <= z && z <= HALL_BOUNDS.max[2]
+  );
+}
+
+function isDoorOrGate(block) {
+  return Boolean(block && block.name && (block.name.endsWith("_door") || block.name.endsWith("_fence_gate")));
+}
+
+function isClosedGate(position) {
+  const block = bot.blockAt(blockPosition(...position));
+  return Boolean(
+    block && block.name && block.name.endsWith("_fence_gate")
+    && String(block.getProperties().open) !== "true",
+  );
+}
+
+async function setOpening(position, open) {
+  const block = bot.blockAt(blockPosition(...position));
+  if (!isDoorOrGate(block)) {
+    return { status: "error", reason: `no_door_or_gate_at_${position.join("_")}` };
+  }
+  if ((String(block.getProperties().open) === "true") !== open) {
+    await bot.activateBlock(block);
+  }
+  return { status: "ok" };
+}
+
+// Walk straight into the block at (x, z). Pathfinding treats doors and gates
+// as walls even when they are open, so the bot steps through them by itself.
+function walkStraightTo(x, y, z) {
+  return new Promise((resolve) => {
+    let timer = null;
+    const finish = (result) => {
+      clearTimeout(timer);
+      bot.removeListener("physicsTick", check);
+      bot.setControlState("forward", false);
+      bot.setControlState("jump", false);
+      resolve(result);
+    };
+    function check() {
+      const position = bot.entity.position;
+      if (Math.floor(position.x) === x && Math.floor(position.z) === z) {
+        finish(observation());
+      }
+    }
+    timer = setTimeout(() => finish({ status: "error", reason: "walk_through_timeout" }), 5000);
+    bot.lookAt(new Vec3(x + 0.5, bot.entity.position.y, z + 0.5), true).then(() => {
+      bot.on("physicsTick", check);
+      bot.setControlState("forward", true);
+      // The hall's carpet is a sixteenth of a block above the doorway, and the
+      // bot's physics does not step up such an edge, so it hops through.
+      bot.setControlState("jump", true);
+      check();
+    });
+  });
+}
+
+// Go through the door or gate at `position` along x (`direction` +1 is east)
+// and close it behind, as a player does, so no mob follows through.
+async function passOpening(position, direction) {
+  const [x, y, z] = position;
+  const before = await moveTo(x - direction, y, z);
+  if (before.status !== "ok") {
+    return before;
+  }
+  const opened = await setOpening(position, true);
+  if (opened.status !== "ok") {
+    return opened;
+  }
+  const after = await walkStraightTo(x + direction, y, z);
+  if (after.status !== "ok") {
+    return after;
+  }
+  return setOpening(position, false);
+}
+
+// The hall is the simulator's protected place: a closed shelter that the bot
+// enters and leaves through its door, closing it behind itself.
+async function leaveHall() {
+  return insideHall() ? passOpening(HALL_DOOR, 1) : { status: "ok" };
+}
+
+// Between the hall and the perimeter the only way is the road's west wall gap;
+// once a gate closes it, the bot opens and closes that gate on the way.
+async function crossWestRouteGap(direction) {
+  const gap = ROUTE_GAPS[0];
+  const onFarSide = direction > 0 ? bot.entity.position.x < gap[0] : bot.entity.position.x >= gap[0] + 1;
+  return onFarSide && isClosedGate(gap) ? passOpening(gap, direction) : { status: "ok" };
+}
+
+async function enterHall() {
+  if (!insideHall()) {
+    const crossed = await crossWestRouteGap(-1);
+    if (crossed.status !== "ok") {
+      return crossed;
+    }
+    const entered = await passOpening(HALL_DOOR, -1);
+    if (entered.status !== "ok") {
+      return entered;
+    }
+  }
+  return moveTo(...HALL_START);
+}
+
+async function movePerimeter() {
+  const left = await leaveHall();
+  if (left.status !== "ok") {
+    return left;
+  }
+  const crossed = await crossWestRouteGap(1);
+  if (crossed.status !== "ok") {
+    return crossed;
+  }
+  return moveTo(...GOLEM_STAND_SPOT);
+}
+
+// The nearest closed gate the road passes through ahead of the bot.
+function closedRouteGateAhead(direction) {
+  const x = bot.entity.position.x;
+  const ahead = ROUTE_GAPS.filter((gap) => (direction > 0 ? gap[0] > x : gap[0] + 1 < x) && isClosedGate(gap));
+  return direction > 0 ? ahead[0] : ahead[ahead.length - 1];
+}
+
 async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
   const waypoint = chooseWaypoint();
   if (!waypoint) {
     return observation();
   }
+  if (waypoint === HALL_START) {
+    return enterHall();
+  }
   const age = bot.time && bot.time.age;
   if (!Number.isSafeInteger(age)) {
     return { status: "error", reason: "server_tick_unavailable" };
   }
-  const position = bot.entity.position;
-  await bot.lookAt(new Vec3(waypoint[0], position.y, waypoint[2]), true);
+  // Leaving the hall and passing gates are part of the step's 100 ticks.
   const startAge = bot.time.age;
-  bot.setControlState("forward", true);
-  bot.setControlState("sprint", sprint);
-  try {
-    await waitForServerTicks(startAge, 100, 30000);
-    return observation();
-  } catch (error) {
-    return { status: "error", reason: `route_tick_wait_failed: ${error.message}` };
-  } finally {
-    bot.setControlState("forward", false);
-    bot.setControlState("sprint", false);
+  const direction = waypoint[0] + 0.5 >= bot.entity.position.x ? 1 : -1;
+  const left = await leaveHall();
+  if (left.status !== "ok") {
+    return left;
   }
+  for (;;) {
+    const gate = closedRouteGateAhead(direction);
+    // Aim at the waypoint block's centre so the bot passes through one-wide gaps.
+    await bot.lookAt(new Vec3(waypoint[0] + 0.5, bot.entity.position.y, waypoint[2] + 0.5), true);
+    bot.setControlState("forward", true);
+    bot.setControlState("sprint", sprint);
+    let outcome;
+    try {
+      outcome = await walkUntil(
+        startAge,
+        100,
+        () => Boolean(gate) && direction * (gate[0] + 0.5 - bot.entity.position.x) <= 1.5,
+        30000,
+      );
+    } catch (error) {
+      return { status: "error", reason: `route_tick_wait_failed: ${error.message}` };
+    } finally {
+      bot.setControlState("forward", false);
+      bot.setControlState("sprint", false);
+    }
+    if (outcome === "ticks") {
+      return observation();
+    }
+    const passed = await passOpening(gate, direction);
+    if (passed.status !== "ok") {
+      return passed;
+    }
+  }
+}
+
+// Resolve with "ticks" once `ticks` server ticks have passed since startAge,
+// or with "arrived" as soon as arrived() holds.
+function walkUntil(startAge, ticks, arrived, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`timed out waiting for ${ticks} server ticks`));
+    }, timeoutMs);
+    const check = () => {
+      if (Number.isSafeInteger(bot.time.age) && bot.time.age - startAge >= ticks) {
+        cleanup();
+        resolve("ticks");
+      } else if (arrived()) {
+        cleanup();
+        resolve("arrived");
+      }
+    };
+    function cleanup() {
+      clearTimeout(timer);
+      bot.removeListener("time", check);
+      bot.removeListener("physicsTick", check);
+    }
+    bot.on("time", check);
+    bot.on("physicsTick", check);
+    check();
+  });
 }
 
 function waitForServerTicks(startAge, ticks, timeoutMs) {
@@ -670,12 +916,16 @@ async function buildGate() {
     return { status: "error", reason: "missing_gate" };
   }
   const current = bot.entity.position;
+  const isRouteGap = (position) => ROUTE_GAPS.some((gap) => gap.every((value, index) => value === position[index]));
+  // The road gaps close last: once gated, every walk along the road has to
+  // open and close their gates.
   const candidates = GAP_POSITIONS
     .map((position) => ({
       position,
+      routeGap: isRouteGap(position),
       distance: current.distanceTo(blockPosition(position[0], position[1], position[2])),
     }))
-    .sort((left, right) => left.distance - right.distance);
+    .sort((left, right) => (left.routeGap - right.routeGap) || (left.distance - right.distance));
   for (const candidate of candidates) {
     const [x, y, z] = candidate.position;
     const target = bot.blockAt(blockPosition(x, y, z));
@@ -715,12 +965,13 @@ async function buildGolem() {
   if (inventoryCount("carved_pumpkin") < 1) {
     return { status: "error", reason: "missing_pumpkin" };
   }
-  if (
-    bot.entity.position.distanceTo(
-      blockPosition(...GOLEM_STAND_SPOT),
-    ) > 1.5
-  ) {
-    return { status: "error", reason: "must_move_to_perimeter" };
+  // The simulator builds a golem anywhere in the village, so from the hall the
+  // bot first walks to the golem spot.
+  if (bot.entity.position.distanceTo(blockPosition(...GOLEM_STAND_SPOT)) > 1.5) {
+    const moved = await movePerimeter();
+    if (moved.status !== "ok") {
+      return moved;
+    }
   }
   const base = bot.blockAt(blockPosition(x, y - 1, z));
   const center = bot.blockAt(blockPosition(x, y, z));
@@ -756,10 +1007,34 @@ async function buildGolem() {
     await bot.placeBlock(middleBlock, new Vec3(-1, 0, 0));
     await bot.placeBlock(middleBlock, new Vec3(1, 0, 0));
     await bot.equip(pumpkin, "hand");
-    await bot.placeBlock(middleBlock, new Vec3(0, 1, 0));
+    try {
+      await bot.placeBlock(middleBlock, new Vec3(0, 1, 0));
+    } catch (error) {
+      // The pumpkin turns the blocks into a golem at once, so the server never
+      // shows it in place and the placement reports a failure.
+      if (!(await golemAppears(GOLEM_SPOT, 1000))) {
+        throw error;
+      }
+    }
     return observation();
   } catch (error) {
     return { status: "error", reason: `golem_build_failed: ${error.message}` };
+  }
+}
+
+async function golemAppears(spot, timeoutMs) {
+  const target = blockPosition(...spot);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (Object.values(bot.entities).some((entity) => (
+      entity.name === "iron_golem" && entity.position.distanceTo(target) <= 3
+    ))) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
@@ -791,12 +1066,14 @@ async function openLibrarianTrade(predicate) {
   return null;
 }
 
+function isBookTrade(trade) {
+  return trade.outputs.some((item) => item.name === "book")
+    && trade.inputs.some((item) => item.name === "emerald");
+}
+
 async function buyBook() {
   if (fastTrading) {
-    const found = await openLibrarianTrade((trade) => (
-      trade.outputs.some((item) => item.name === "book")
-      && trade.inputs.some((item) => item.name === "emerald")
-    ));
+    const found = await openLibrarianTrade(isBookTrade);
     if (!found) {
       return { status: "error", reason: "no_book_trade" };
     }
@@ -818,10 +1095,7 @@ async function buyBook() {
     }
   }
   if (!pendingBookTrade) {
-    const found = await openLibrarianTrade((trade) => (
-      trade.outputs.some((item) => item.name === "book")
-      && trade.inputs.some((item) => item.name === "emerald")
-    ));
+    const found = await openLibrarianTrade(isBookTrade);
     if (!found) {
       return { status: "error", reason: "no_book_trade" };
     }
@@ -866,11 +1140,19 @@ async function cheapTrade() {
   try {
     await found.window.trade(found.tradeIndex, 1);
     found.window.close();
-    return observation();
   } catch (error) {
     found.window.close();
     return { status: "error", reason: `cheap_trade_failed: ${error.message}` };
   }
+  // The trade raises the player's reputation, which shows in the book price
+  // only when a librarian's offers are opened again.
+  const book = await openLibrarianTrade(isBookTrade);
+  if (!book) {
+    return { status: "error", reason: "no_book_trade_after_cheap_trade" };
+  }
+  const price = book.trade.realPrice;
+  book.window.close();
+  return Object.assign(observation(), { book_price: price });
 }
 
 function findZombieVillager() {
@@ -916,11 +1198,16 @@ async function cureVillager() {
   }
 }
 
+// The hostiles and raiders the state counts as village threats: those inside
+// village_bounds, as the digest counts them, however far from the bot.
 function nearestHostile() {
-  return bot.nearestEntity((entity) => (
-    (HOSTILE_TYPES.has(entity.name) || RAIDER_TYPES.has(entity.name))
-    && bot.entity.position.distanceTo(entity.position) <= 30
-  ));
+  return bot.nearestEntity((entity) => {
+    const [x, y, z] = [entity.position.x, entity.position.y, entity.position.z].map(Math.floor);
+    return (HOSTILE_TYPES.has(entity.name) || RAIDER_TYPES.has(entity.name))
+      && VILLAGE_BOUNDS.min[0] <= x && x <= VILLAGE_BOUNDS.max[0]
+      && VILLAGE_BOUNDS.min[1] <= y && y <= VILLAGE_BOUNDS.max[1]
+      && VILLAGE_BOUNDS.min[2] <= z && z <= VILLAGE_BOUNDS.max[2];
+  });
 }
 
 async function shoot() {
@@ -1060,9 +1347,9 @@ async function handle(request, response) {
       } else if (body.action === "wait") {
         sendJson(response, 200, envelope(observation(), body));
       } else if (body.action === "move_hall") {
-        sendJson(response, 200, envelope(await moveTo(...HALL_START), body));
+        sendJson(response, 200, envelope(await enterHall(), body));
       } else if (body.action === "move_perimeter") {
-        sendJson(response, 200, envelope(await moveTo(...GOLEM_STAND_SPOT), body));
+        sendJson(response, 200, envelope(await movePerimeter(), body));
       } else if (body.action === "walk_route") {
         sendJson(response, 200, envelope(await moveRoute(false), body));
       } else if (body.action === "sprint_route") {

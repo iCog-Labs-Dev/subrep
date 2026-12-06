@@ -238,7 +238,7 @@ def test_reset_returns_dusk_state_and_missing_items():
         assert state.books == 0
         assert state.reputation == 0.5
         assert state.task_status == "open"
-        assert info["snapshot_id"] == "dusk_v1"
+        assert info["snapshot_id"] == "dusk_v2"
         assert info["digest"]
         assert info["seed"] == 987654321
         assert info["missing_start_items"] == [
@@ -536,6 +536,25 @@ def test_delivery_is_scored_before_100_tick_wait_reaches_sunrise():
     finally:
         close_env(env)
 
+
+class PricedSidecar(FakeSidecar):
+    """Reports the librarian's book price after a cheap trade, as the bot does."""
+
+    def act(self, action, **kwargs):
+        response = super().act(action, **kwargs)
+        return dict(response, book_price=6) if action == "cheap_trade" else response
+
+
+def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
+    env, sidecar = make_env(sidecar=PricedSidecar(), run_id="cheap-trade")
+    try:
+        env.reset()
+        env.step("cheap_trade")
+        assert sidecar.actions == ["cheap_trade"]
+        assert env.state.book_price == 6
+        assert env.state.reputation == pytest.approx(0.5 + 1 / 3)
+    finally:
+        close_env(env)
 
 def test_link_failure_stops_sidecar():
     sidecar = RaisingSidecar()

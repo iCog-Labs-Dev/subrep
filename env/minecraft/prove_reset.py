@@ -10,7 +10,7 @@ from env.minecraft.reset_manager import ResetManager
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LOG_PATH = ROOT / "minecraft" / "logs" / "reset_proof_dusk_v1.jsonl"
+LOG_PATH = ROOT / "minecraft" / "logs" / "reset_proof_dusk_v2.jsonl"
 
 
 def main():

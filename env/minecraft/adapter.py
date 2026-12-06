@@ -33,7 +33,7 @@ class MinecraftVillageEnv:
         self.reset_manager = reset_manager or ResetManager()
         self.run_id = run_id or str(uuid.uuid4())
         self._msg_counter = 0
-        self.snapshot_id = snapshot_id or "dusk_v1"
+        self.snapshot_id = snapshot_id or "dusk_v2"
         self._step_logger = StepLogger(self.run_id)
         self.state = None
         self._tracker = None
@@ -94,7 +94,7 @@ class MinecraftVillageEnv:
         options = options or {}
         self.snapshot_id = options.get("snapshot_id", self.snapshot_id)
         if self.snapshot_id is None:
-            self.snapshot_id = "dusk_v1"
+            self.snapshot_id = "dusk_v2"
         self.seed = seed
         self._world_tick = self.mission.dusk_tick
         try:

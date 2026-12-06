@@ -82,6 +82,8 @@ def _validate(data):
         raise ValueError("malformed key: route.waypoints")
     for index, value in enumerate(waypoints):
         _position(value, "route.waypoints[{}]".format(index))
+    if len(waypoints) < 2 or len({value[2] for value in waypoints}) != 1:
+        raise ValueError("route.waypoints must be at least two points on one straight z line")
 
     for key in ("gap_positions", "closed_gate_positions"):
         perimeter = data["perimeter"]
@@ -128,11 +130,26 @@ def _inside(position, bounds):
     return all(low <= value <= high for value, low, high in zip(position, minimum, maximum))
 
 
+def on_route_path(position):
+    """Whether ``position`` is on the road between the first and last waypoint.
+
+    The road crosses the perimeter. In the simulator a player walking the
+    route is on the route, not at the perimeter, so the road counts as route.
+    """
+    x, _, z = _tuple_position(position)
+    waypoints = _DATA["route"]["waypoints"]
+    return z == waypoints[0][2] and waypoints[0][0] <= x <= waypoints[-1][0]
+
+
 def location_of(position):
     position = _tuple_position(position)
-    for name in ("hall", "perimeter", "settlement"):
+    for name in ("hall", "settlement"):
         if _inside(position, _DATA[name]["bounds"]):
             return name
+    if on_route_path(position):
+        return "route"
+    if _inside(position, _DATA["perimeter"]["bounds"]):
+        return "perimeter"
     return "route"
 
 

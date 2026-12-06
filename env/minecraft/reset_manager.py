@@ -149,8 +149,8 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SERVER_DIR = DEFAULT_ROOT / "minecraft" / "server"
-DEFAULT_SNAPSHOT_DIR = DEFAULT_SERVER_DIR / "snapshots" / "dusk_v1"
-DEFAULT_MANIFEST_PATH = DEFAULT_ROOT / "minecraft" / "world" / "dusk_v1_snapshot_manifest.json"
+DEFAULT_SNAPSHOT_DIR = DEFAULT_SERVER_DIR / "snapshots" / "dusk_v2"
+DEFAULT_MANIFEST_PATH = DEFAULT_ROOT / "minecraft" / "world" / "dusk_v2_snapshot_manifest.json"
 DEFAULT_BOT_DIR = DEFAULT_ROOT / "minecraft" / "bot"
 DEFAULT_BOT_ENTRY = DEFAULT_BOT_DIR / "index.js"
 TIME_READY_TIMEOUT = 120
@@ -190,7 +190,7 @@ def make_manifest(snapshot_dir, manifest_path):
     manifest = {
         "snapshot_name": snapshot_dir.name,
         "source_files": [
-            "minecraft/world/dusk_v1_build_commands.txt",
+            "minecraft/world/dusk_v2_build_commands.txt",
             "minecraft/world/areas.json",
         ],
         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -503,8 +503,8 @@ class ResetManager:
         if (
             snapshot_id == self.snapshot_dir.name
             or (
-                snapshot_id == "dusk_v1"
-                and self.snapshot_dir.name != "dusk_v1"
+                snapshot_id == "dusk_v2"
+                and self.snapshot_dir.name != "dusk_v2"
             )
         ):
             return self.snapshot_dir, self.manifest_path

@@ -262,7 +262,7 @@ def _update_observed_state(
     protected_uuids = areas.protected_villager_uuids()
     state.world_tick = _number(world_tick, "world_tick", True)
     state.location = areas.location_of(position)
-    state.route_progress = _route_progress(position)
+    state.route_progress = _route_progress(position, state.location)
     state.player_health = health
     state.player_food = food
     state.armor = armor
@@ -303,7 +303,10 @@ def _update_observed_state(
         setattr(state, field, value)
 
 
-def _route_progress(position: Tuple[int, int, int]) -> float:
+def _route_progress(position: Tuple[int, int, int], location: str) -> float:
+    """Share of the route covered; 0 at the hall and the perimeter, as in the simulator."""
+    if location not in ("route", "settlement"):
+        return 0.0
     waypoints = areas.route_waypoints()
     first_x = waypoints[0][0]
     last_x = waypoints[-1][0]
@@ -324,7 +327,9 @@ def reputation_from_price(
     (``VillageEnv.book_price``): price = base x hero factor - cure discount x
     cured - slope x (reputation - 0.5). Prices are whole emeralds, so the
     result moves in steps of 1/slope, and it is clamped to [0, 1] as in the
-    simulator.
+    simulator. The bot reads the price only on ``buy_book`` and
+    ``cheap_trade``, so after a cure the reputation is stale until the next
+    trade.
     """
     if isinstance(price, bool) or not isinstance(price, int) or price < 1:
         raise ValueError("book price must be a positive whole number of emeralds, got {!r}".format(price))
@@ -383,7 +388,7 @@ class StateTracker:
             )
             self._state.world_tick = _number(world_tick, "world_tick", True)
             self._state.location = areas.location_of(position)
-            self._state.route_progress = _route_progress(position)
+            self._state.route_progress = _route_progress(position, self._state.location)
             self._state.player_health = health
             self._state.player_food = food
             self._state.armor = armor

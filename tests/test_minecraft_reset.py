@@ -55,9 +55,9 @@ def test_dynamic_block_probe_commands_are_exact_allowlisted_strings(tmp_path: Pa
         tmp_path / "server", tmp_path / "snapshot", tmp_path / "manifest.json"
     )
     manager._process = FakeProcess()
-    manager.send_command("execute if block 60 64 -8 minecraft:oak_fence_gate")
+    manager.send_command("execute if block 52 64 -12 minecraft:oak_fence_gate")
     with pytest.raises(ValueError, match="not allowlisted"):
-        manager.send_command("execute if block 60 64 -8 minecraft:diamond_block")
+        manager.send_command("execute if block 52 64 -12 minecraft:diamond_block")
 
 
 def test_query_game_tick_reads_server_clock(tmp_path: Path, monkeypatch) -> None:

@@ -275,7 +275,13 @@ def observe(manager):
             continue
         block_observations[position] = _probe_block(manager, position)
     manager.send_command("data get block {} {} {}".format(*CHEST_POSITION))
-    line = _read_until(manager, lambda value: "has the following block data:" in value, 30)
+    line = _read_until(
+        manager,
+        lambda value: "has the following block data:" in value or "is not a block entity" in value,
+        30,
+    )
+    if "is not a block entity" in line:
+        raise ValueError("the delivery chest is missing at {}".format(CHEST_POSITION))
     block_observations[CHEST_POSITION] = _block_from_line(
         line, CHEST_POSITION, chest=True
     )

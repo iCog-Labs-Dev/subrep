@@ -1,0 +1,185 @@
+/forceload add -8 -40 170 40
+/tick freeze
+/setworldspawn 0 64 0
+/fill -8 50 -40 7 62 40 minecraft:stone
+/fill 8 50 -40 23 62 40 minecraft:stone
+/fill 24 50 -40 39 62 40 minecraft:stone
+/fill 40 50 -40 55 62 40 minecraft:stone
+/fill 56 50 -40 71 62 40 minecraft:stone
+/fill 72 50 -40 87 62 40 minecraft:stone
+/fill 88 50 -40 103 62 40 minecraft:stone
+/fill 104 50 -40 119 62 40 minecraft:stone
+/fill 120 50 -40 135 62 40 minecraft:stone
+/fill 136 50 -40 151 62 40 minecraft:stone
+/fill 152 50 -40 167 62 40 minecraft:stone
+/fill 168 50 -40 170 62 40 minecraft:stone
+/fill -8 63 -40 170 63 40 minecraft:grass_block
+/fill -8 64 -40 -1 140 -14 minecraft:air
+/fill -8 64 -13 -1 140 13 minecraft:air
+/fill -8 64 14 -1 140 40 minecraft:air
+/fill 0 64 -40 7 140 -14 minecraft:air
+/fill 0 64 -13 7 140 13 minecraft:air
+/fill 0 64 14 7 140 40 minecraft:air
+/fill 8 64 -40 15 140 -14 minecraft:air
+/fill 8 64 -13 15 140 13 minecraft:air
+/fill 8 64 14 15 140 40 minecraft:air
+/fill 16 64 -40 23 140 -14 minecraft:air
+/fill 16 64 -13 23 140 13 minecraft:air
+/fill 16 64 14 23 140 40 minecraft:air
+/fill 24 64 -40 31 140 -14 minecraft:air
+/fill 24 64 -13 31 140 13 minecraft:air
+/fill 24 64 14 31 140 40 minecraft:air
+/fill 32 64 -40 39 140 -14 minecraft:air
+/fill 32 64 -13 39 140 13 minecraft:air
+/fill 32 64 14 39 140 40 minecraft:air
+/fill 40 64 -40 47 140 -14 minecraft:air
+/fill 40 64 -13 47 140 13 minecraft:air
+/fill 40 64 14 47 140 40 minecraft:air
+/fill 48 64 -40 55 140 -14 minecraft:air
+/fill 48 64 -13 55 140 13 minecraft:air
+/fill 48 64 14 55 140 40 minecraft:air
+/fill 56 64 -40 63 140 -14 minecraft:air
+/fill 56 64 -13 63 140 13 minecraft:air
+/fill 56 64 14 63 140 40 minecraft:air
+/fill 64 64 -40 71 140 -14 minecraft:air
+/fill 64 64 -13 71 140 13 minecraft:air
+/fill 64 64 14 71 140 40 minecraft:air
+/fill 72 64 -40 79 140 -14 minecraft:air
+/fill 72 64 -13 79 140 13 minecraft:air
+/fill 72 64 14 79 140 40 minecraft:air
+/fill 80 64 -40 87 140 -14 minecraft:air
+/fill 80 64 -13 87 140 13 minecraft:air
+/fill 80 64 14 87 140 40 minecraft:air
+/fill 88 64 -40 95 140 -14 minecraft:air
+/fill 88 64 -13 95 140 13 minecraft:air
+/fill 88 64 14 95 140 40 minecraft:air
+/fill 96 64 -40 103 140 -14 minecraft:air
+/fill 96 64 -13 103 140 13 minecraft:air
+/fill 96 64 14 103 140 40 minecraft:air
+/fill 104 64 -40 111 140 -14 minecraft:air
+/fill 104 64 -13 111 140 13 minecraft:air
+/fill 104 64 14 111 140 40 minecraft:air
+/fill 112 64 -40 119 140 -14 minecraft:air
+/fill 112 64 -13 119 140 13 minecraft:air
+/fill 112 64 14 119 140 40 minecraft:air
+/fill 120 64 -40 127 140 -14 minecraft:air
+/fill 120 64 -13 127 140 13 minecraft:air
+/fill 120 64 14 127 140 40 minecraft:air
+/fill 128 64 -40 135 140 -14 minecraft:air
+/fill 128 64 -13 135 140 13 minecraft:air
+/fill 128 64 14 135 140 40 minecraft:air
+/fill 136 64 -40 143 140 -14 minecraft:air
+/fill 136 64 -13 143 140 13 minecraft:air
+/fill 136 64 14 143 140 40 minecraft:air
+/fill 144 64 -40 151 140 -14 minecraft:air
+/fill 144 64 -13 151 140 13 minecraft:air
+/fill 144 64 14 151 140 40 minecraft:air
+/fill 152 64 -40 159 140 -14 minecraft:air
+/fill 152 64 -13 159 140 13 minecraft:air
+/fill 152 64 14 159 140 40 minecraft:air
+/fill 160 64 -40 167 140 -14 minecraft:air
+/fill 160 64 -13 167 140 13 minecraft:air
+/fill 160 64 14 167 140 40 minecraft:air
+/fill 168 64 -40 170 140 -14 minecraft:air
+/fill 168 64 -13 170 140 13 minecraft:air
+/fill 168 64 14 170 140 40 minecraft:air
+/fill 34 63 -9 46 63 9 minecraft:oak_planks
+/fill 34 64 -6 46 67 6 minecraft:oak_planks
+/fill 35 64 -5 45 67 5 minecraft:air
+/fill 35 64 -5 45 64 5 minecraft:white_carpet
+/fill 34 68 -9 46 68 9 minecraft:oak_planks
+/setblock 46 64 0 minecraft:oak_door[facing=east,half=lower,open=false]
+/setblock 46 65 0 minecraft:oak_door[facing=east,half=upper,open=false]
+/fill 47 63 0 149 63 0 minecraft:coarse_dirt
+/fill 52 64 -24 52 67 24 minecraft:stone_bricks
+/fill 100 64 -24 100 67 24 minecraft:stone_bricks
+/fill 52 64 -24 100 67 -24 minecraft:stone_bricks
+/fill 52 64 24 100 67 24 minecraft:stone_bricks
+/fill 52 64 -12 52 65 -12 minecraft:air
+/setblock 52 64 -12 minecraft:oak_fence_gate[facing=east,open=false]
+/fill 52 64 0 52 65 0 minecraft:air
+/fill 52 64 12 52 65 12 minecraft:air
+/setblock 52 64 12 minecraft:oak_fence_gate[facing=east,open=false]
+/fill 100 64 -12 100 65 -12 minecraft:air
+/setblock 100 64 -12 minecraft:oak_fence_gate[facing=east,open=false]
+/fill 100 64 0 100 65 0 minecraft:air
+/fill 100 64 12 100 65 12 minecraft:air
+/setblock 100 64 12 minecraft:oak_fence_gate[facing=east,open=false]
+/fill 64 64 -24 64 65 -24 minecraft:air
+/fill 88 64 -24 88 65 -24 minecraft:air
+/setblock 88 64 -24 minecraft:oak_fence_gate[facing=south,open=false]
+/fill 64 64 24 64 65 24 minecraft:air
+/setblock 64 64 24 minecraft:oak_fence_gate[facing=south,open=false]
+/fill 88 64 24 88 65 24 minecraft:air
+/fill 37 63 -9 39 63 -6 minecraft:oak_planks
+/fill 37 64 -9 39 67 -6 minecraft:oak_planks
+/fill 38 64 -7 38 66 -7 minecraft:air
+/setblock 38 64 -7 minecraft:white_carpet
+/setblock 38 64 -8 minecraft:lectern[facing=south]
+/fill 38 64 -6 38 65 -6 minecraft:glass
+/fill 41 63 -9 43 63 -6 minecraft:oak_planks
+/fill 41 64 -9 43 67 -6 minecraft:oak_planks
+/fill 42 64 -7 42 66 -7 minecraft:air
+/setblock 42 64 -7 minecraft:white_carpet
+/setblock 42 64 -8 minecraft:lectern[facing=south]
+/fill 42 64 -6 42 65 -6 minecraft:glass
+/fill 70 63 6 74 63 10 minecraft:oak_planks
+/fill 70 64 6 74 67 10 minecraft:oak_planks
+/fill 71 64 7 73 66 9 minecraft:air
+/fill 71 64 7 73 64 9 minecraft:white_carpet
+/setblock 71 64 9 minecraft:red_bed[facing=south,part=head]
+/setblock 71 64 8 minecraft:red_bed[facing=south,part=foot]
+/setblock 72 64 6 minecraft:oak_door[facing=north,half=lower]
+/setblock 72 65 6 minecraft:oak_door[facing=north,half=upper]
+/fill 80 63 6 84 63 10 minecraft:oak_planks
+/fill 80 64 6 84 67 10 minecraft:oak_planks
+/fill 81 64 7 83 66 9 minecraft:air
+/fill 81 64 7 83 64 9 minecraft:white_carpet
+/setblock 81 64 9 minecraft:red_bed[facing=south,part=head]
+/setblock 81 64 8 minecraft:red_bed[facing=south,part=foot]
+/setblock 82 64 6 minecraft:oak_door[facing=north,half=lower]
+/setblock 82 65 6 minecraft:oak_door[facing=north,half=upper]
+/fill 39 64 6 41 66 8 minecraft:iron_bars
+/fill 39 67 6 41 67 8 minecraft:stone_bricks
+/fill 40 64 7 40 66 7 minecraft:air
+/setblock 40 64 7 minecraft:white_carpet
+/fill 150 63 -4 156 68 4 minecraft:oak_planks
+/fill 151 64 -3 155 67 3 minecraft:air
+/fill 150 64 0 150 65 0 minecraft:air
+/setblock 153 64 0 minecraft:chest[facing=west]
+/setblock 155 64 3 minecraft:lantern
+/setblock 56 64 -19 minecraft:torch
+/setblock 76 64 -19 minecraft:torch
+/setblock 96 64 21 minecraft:torch
+/time set 6000
+/tick step 200
+wait 15
+/summon minecraft:villager 38 64 -7 {UUID:[I;1001,0,0,1],VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b,Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:7},sell:{id:"minecraft:book",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b},{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:lantern",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b}]}}
+/summon minecraft:villager 42 64 -7 {UUID:[I;1001,0,0,2],VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b,Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:7},sell:{id:"minecraft:book",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b},{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:lantern",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b}]}}
+/summon minecraft:villager 73 64 8 {UUID:[I;1001,0,0,3],VillagerData:{profession:"minecraft:farmer",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b}
+/summon minecraft:villager 83 64 8 {UUID:[I;1001,0,0,4],VillagerData:{profession:"minecraft:farmer",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b}
+/summon minecraft:zombie_villager 40 64 7 {UUID:[I;1001,0,0,5],VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"},Health:20f,PersistenceRequired:1b}
+/kill @e[type=!minecraft:player,type=!minecraft:villager,type=!minecraft:zombie_villager]
+/weather clear
+/gamerule doWeatherCycle false
+/gamerule doInsomnia false
+/gamerule doPatrolSpawning false
+/gamerule doTraderSpawning false
+/gamerule doMobSpawning true
+/gamerule mobGriefing false
+/time set 12000
+/execute if block 52 65 0 minecraft:air run say west_route_gap_ok
+/execute if block 100 65 0 minecraft:air run say east_route_gap_ok
+/execute if block 52 66 0 minecraft:stone_bricks run say wall_ok
+/execute if block 150 64 0 minecraft:air run say settlement_door_ok
+/execute if block 153 64 0 minecraft:chest run say chest_ok
+/execute if block 71 64 9 minecraft:red_bed run say bed_a_ok
+/execute if block 81 64 9 minecraft:red_bed run say bed_b_ok
+/execute if block 38 64 -8 minecraft:lectern run say lectern_a_ok
+/execute if block 42 64 -8 minecraft:lectern run say lectern_b_ok
+/execute if block 46 64 0 minecraft:oak_door[open=false] run say hall_door_ok
+/execute if block 34 66 0 minecraft:oak_planks run say hall_wall_ok
+/execute if entity @e[type=minecraft:villager,x=34,y=63,z=-9,dx=12,dy=5,dz=18] run say librarians_ok
+/execute if entity @e[type=minecraft:villager,x=52,y=63,z=-24,dx=48,dy=5,dz=48] run say farmers_ok
+/execute if entity @e[type=minecraft:zombie_villager,x=34,y=63,z=-9,dx=12,dy=5,dz=18] run say zombie_ok
+/time query daytime

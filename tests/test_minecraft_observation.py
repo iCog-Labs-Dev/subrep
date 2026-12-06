@@ -79,7 +79,11 @@ def test_tracker_updates_live_fields_and_route_progress():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     state = tracker.update_from_observation(_bot((68, 64, 1)), 12100)
     assert state.location == "perimeter"
-    assert state.route_progress == pytest.approx(24 / 106)
+    assert state.route_progress == 0.0
+    # The road crosses the perimeter; on it the player is walking the route.
+    state = tracker.update_from_observation(_bot((68, 64, 0)), 12100)
+    assert state.location == "route"
+    assert state.route_progress == pytest.approx(20 / 102)
     changed = _bot((68, 64, 1))
     changed["health"] = 17
     changed["food"] = 9

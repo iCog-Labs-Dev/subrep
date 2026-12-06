@@ -11,28 +11,31 @@ from env.minecraft.server_profile import give_commands
 from env.minecraft.sidecar_client import SidecarClient
 
 
+# Every action once, in an order where the simulator allows each: the hall
+# actions first, then the perimeter, then the route out, delivery and back.
 SWEEP_ACTIONS = (
     "wait",
-    "move_perimeter",
     "buy_book",
     "buy_book",
     "set_trade_hotkeys",
     "cheap_trade",
     "cure_villager",
-    "cure_villager",
     "craft_torches",
+    "eat",
+    "build_golem",
     "place_torch",
     "build_gate",
-    "build_golem",
-    "build_golem",
     "shoot",
-    "eat",
+    "move_hall",
+    "move_perimeter",
     "move_hall",
     "walk_route",
     "sprint_route",
     "sprint_route",
     "sprint_route",
+    "sprint_route",
     "deliver",
+    "return_route",
 )
 
 

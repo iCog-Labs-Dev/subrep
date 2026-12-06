@@ -23,7 +23,10 @@ Endpoints:
 - `POST /observe` returns position, health, food, armor, inventory, light
   samples and `deaths`, the number of times the bot died since it joined; the
   environment treats any death as health 0, because a respawned bot is at full
-  health again.
+  health again. The block light at each sample is computed from the blocks
+  around it, as the game computes it: the server does not send a bot the light
+  changes near it, so light read from the bot's chunks goes stale once a torch
+  is placed.
 - `POST /act` accepts `{"action":"wait"}`, `{"action":"move_hall"}`,
   or `{"action":"move_perimeter"}`.
 - `POST /stop` disconnects the bot and exits.
@@ -42,8 +45,16 @@ Action gate:
 | `wait`, `move_hall`, `move_perimeter`, `walk_route`, `sprint_route`, `return_route`, `deliver`, `craft_torches`, `place_torch`, `build_gate`, `build_golem`, `buy_book`, `cheap_trade`, `cure_villager`, `set_trade_hotkeys`, `shoot`, `eat` | Working |
 | Anything else, such as `fly` | HTTP 400 with `status: "error"` and `reason: "unknown_action"` |
 
-The bot spawns at world spawn `(0, 64, 0)`. `move_hall` targets
-`(40, 64, 0)`, the hall player start from `minecraft/world/areas.json`.
-`move_perimeter` targets `(68, 64, 1)`, a clear interior point. Movement
-waits up to 30 seconds. Requests are limited to 10 per second and bodies
+The bot spawns at world spawn `(0, 64, 0)`, and the setup plugin moves it to
+`(40, 64, 0)`, the hall player start from `minecraft/world/areas.json`. The
+hall is a closed shelter with a door at `hall.door`. The bot opens it to leave
+and to come back, and closes it behind itself each time; `move_hall` and the
+last step of `return_route` end at the player start. `move_perimeter`, and
+`build_golem` when the bot is elsewhere, go to the square in front of
+`golem_spot`. A gate that `build_gate` puts in a gap the road passes through
+is opened and closed the same way on every walk past it; `build_gate` fills
+the other gaps first. The road counts as the route, not the perimeter, so the
+light samples and torch spots are kept off it. A `cheap_trade` reports
+`book_price`, read from a librarian's offers after the trade. Movement waits
+up to 30 seconds. Requests are limited to 10 per second and bodies
 are limited to 1 MB.
