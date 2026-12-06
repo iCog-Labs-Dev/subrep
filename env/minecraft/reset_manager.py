@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 
-from env.minecraft.server_profile import PROFILE_ENV, give_commands, load_profile, profile_path, sync_online_mode
+from env.minecraft.server_profile import PROFILE_ENV, load_profile, profile_path, sync_online_mode
 
 
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -266,7 +266,7 @@ class ResetManager:
     ):
         self.profile_path = profile_path(server_profile)
         self.profile = load_profile(self.profile_path)
-        self.allowed_commands = ALLOWED_CONSOLE_COMMANDS | frozenset(give_commands(self.profile))
+        self.allowed_commands = ALLOWED_CONSOLE_COMMANDS
         self.server_dir = Path(server_dir).resolve()
         self.snapshot_dir = Path(snapshot_dir).resolve()
         self.manifest_path = Path(manifest_path).resolve()

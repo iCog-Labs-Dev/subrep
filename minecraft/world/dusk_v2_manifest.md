@@ -18,8 +18,8 @@ it back from the world:
 - `lit_fraction=0.3`: three of the ten light sample positions have block
   light above 0.
 - No golem, hostiles or raiders; an empty delivery chest.
-- The start kit comes from the setup plugin and the reset's `/give`
-  commands, not from the world.
+- The whole start kit comes from the setup plugin, not from the world; a
+  reset fails if the bot lacks any of it.
 
 ## Coordinates
 

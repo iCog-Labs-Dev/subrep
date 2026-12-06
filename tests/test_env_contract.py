@@ -90,9 +90,14 @@ def _minecraft_observation():
             {"id": "minecraft:charcoal", "count": 2},
             {"id": "minecraft:coal", "count": 4},
             {"id": "minecraft:iron_block", "count": 4},
-            {"id": "minecraft:pumpkin", "count": 1},
+            {"id": "minecraft:carved_pumpkin", "count": 1},
             {"id": "minecraft:cooked_mutton", "count": 3},
             {"id": "minecraft:golden_apple", "count": 1},
+            {"id": "minecraft:splash_potion", "count": 1},
+            {"id": "minecraft:bow", "count": 1},
+            {"id": "minecraft:arrow", "count": 8},
+            {"id": "minecraft:stick", "count": 16},
+            {"id": "minecraft:oak_fence_gate", "count": 4},
         ],
     }
 

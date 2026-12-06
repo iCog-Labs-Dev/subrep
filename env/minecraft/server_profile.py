@@ -28,14 +28,6 @@ DEFAULT_PROFILE_PATH = Path(__file__).resolve().parents[2] / "minecraft" / "serv
 BOT_AUTH_MODES = ("offline", "microsoft")
 # Minecraft player names; the pattern also keeps the name safe inside console commands.
 PLAYER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_]{3,16}")
-START_KIT_ITEMS = (
-    'minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-    "minecraft:bow 1",
-    "minecraft:arrow 8",
-    "minecraft:stick 16",
-    "minecraft:oak_fence_gate 4",
-    "minecraft:carved_pumpkin 1",
-)
 
 
 @dataclass(frozen=True)
@@ -86,11 +78,6 @@ def load_profile(path: str | Path | None = None) -> ServerProfile:
             f"unknown {sorted(set(data) - expected)}"
         )
     return ServerProfile(**data)
-
-
-def give_commands(profile: ServerProfile) -> tuple[str, ...]:
-    """Console commands that hand the bot the start kit the plugin does not give."""
-    return tuple(f"/give {profile.bot_username} {item}" for item in START_KIT_ITEMS)
 
 
 def sync_online_mode(server_properties: str | Path, profile: ServerProfile) -> bool:

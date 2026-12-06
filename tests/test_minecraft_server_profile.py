@@ -11,9 +11,7 @@ import pytest
 from env.minecraft.server_profile import (
     DEFAULT_PROFILE_PATH,
     PROFILE_ENV,
-    START_KIT_ITEMS,
     ServerProfile,
-    give_commands,
     load_profile,
     profile_path,
     sync_online_mode,
@@ -38,7 +36,6 @@ def test_a_paid_profile_with_a_microsoft_login_loads(tmp_path):
     profile = load_profile(_write(tmp_path, profile_id="paid", host="mc.example.org", online_mode=True,
                                   bot_auth="microsoft", bot_username="SubRepAgent"))
     assert profile.online_mode and profile.bot_auth == "microsoft"
-    assert give_commands(profile)[0].startswith("/give SubRepAgent ")
 
 
 @pytest.mark.parametrize("changes", [
@@ -67,11 +64,6 @@ def test_the_environment_variable_picks_the_profile(tmp_path, monkeypatch):
     path = _write(tmp_path, profile_id="from_env")
     monkeypatch.setenv(PROFILE_ENV, str(path))
     assert profile_path() == path.resolve() and load_profile().profile_id == "from_env"
-
-
-def test_give_commands_hand_the_start_kit_to_the_profiles_bot():
-    commands = give_commands(ServerProfile(**FREE))
-    assert commands == tuple(f"/give subrep_bot {item}" for item in START_KIT_ITEMS)
 
 
 @pytest.mark.parametrize("ending", ["\n", "\r\n"])

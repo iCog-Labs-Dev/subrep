@@ -17,7 +17,9 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.PotionMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionType;
 
 public final class StartStatePlugin extends JavaPlugin implements Listener {
     private static final String PROFILE_ENV = "SUBREP_SERVER_PROFILE";
@@ -85,9 +87,19 @@ public final class StartStatePlugin extends JavaPlugin implements Listener {
         give(player, Material.CHARCOAL, 2);
         give(player, Material.COAL, 4);
         give(player, Material.IRON_BLOCK, 4);
-        give(player, Material.PUMPKIN, 1);
+        give(player, Material.CARVED_PUMPKIN, 1);
         give(player, Material.COOKED_MUTTON, 3);
         give(player, Material.GOLDEN_APPLE, 1);
+        // A splash potion of weakness and the golden apple are one cure kit.
+        ItemStack weakness = new ItemStack(Material.SPLASH_POTION);
+        PotionMeta potion = (PotionMeta) weakness.getItemMeta();
+        potion.setBasePotionType(PotionType.WEAKNESS);
+        weakness.setItemMeta(potion);
+        player.getInventory().addItem(weakness);
+        give(player, Material.BOW, 1);
+        give(player, Material.ARROW, 8);
+        give(player, Material.STICK, 16);
+        give(player, Material.OAK_FENCE_GATE, 4);
         getLogger().info("Applied deterministic start state to " + botName);
     }
 

@@ -15,6 +15,9 @@ from env.minecraft.sidecar_client import SidecarClient
 from env.minecraft.step_log import StepLogger
 from env.minecraft.telemetry import validate_action_result, validate_observation
 
+# Start kit items the setup plugin gives that a reset must find on the bot.
+START_KIT_ITEMS = ("splash_potion", "bow", "arrow", "stick", "oak_fence_gate", "carved_pumpkin")
+
 
 class MinecraftVillageEnv:
     def __init__(
@@ -103,6 +106,10 @@ class MinecraftVillageEnv:
             if not status.get("spawned") or status.get("token_expires_at") is None:
                 raise RuntimeError("Minecraft bot is not spawned or token is expired")
             bot_observation = self._observe()
+            held = {entry["id"].split(":", 1)[-1] for entry in bot_observation["inventory"] if entry["count"] > 0}
+            missing = [item for item in START_KIT_ITEMS if item not in held]
+            if missing:
+                raise RuntimeError("the bot is missing start kit items: {}".format(", ".join(missing)))
             raw_observation = digest.observe(self.reset_manager)
             digest_payload = digest._digest_payload(
                 raw_observation, bot_observation
@@ -136,23 +143,12 @@ class MinecraftVillageEnv:
         self._step = 0
         self._terminated = False
         self._reset_done = True
-        inventory = {}
-        for entry in bot_observation["inventory"]:
-            item = entry["id"].split(":", 1)[-1]
-            inventory[item] = inventory.get(item, 0) + entry["count"]
-        missing = [
-            item for item in (
-                "splash_potion", "bow", "arrow", "stick",
-                "oak_fence_gate", "carved_pumpkin",
-            ) if inventory.get(item, 0) == 0
-        ]
         return self.state.copy(), {
             "snapshot_id": self.snapshot_id,
             "run_id": self.run_id,
             "digest": world_digest,
             "seed": world_seed,
             "requested_seed": seed,
-            "missing_start_items": missing,
         }
 
     def _validate(self, action):

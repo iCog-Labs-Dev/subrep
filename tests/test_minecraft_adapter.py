@@ -43,9 +43,14 @@ class FakeSidecar:
                 {"id": "minecraft:charcoal", "count": 2},
                 {"id": "minecraft:coal", "count": 4},
                 {"id": "minecraft:iron_block", "count": 4},
-                {"id": "minecraft:pumpkin", "count": 1},
+                {"id": "minecraft:carved_pumpkin", "count": 1},
                 {"id": "minecraft:cooked_mutton", "count": 3},
                 {"id": "minecraft:golden_apple", "count": 1},
+                {"id": "minecraft:splash_potion", "count": 1},
+                {"id": "minecraft:bow", "count": 1},
+                {"id": "minecraft:arrow", "count": 8},
+                {"id": "minecraft:stick", "count": 16},
+                {"id": "minecraft:oak_fence_gate", "count": 4},
             ],
         }
 
@@ -228,7 +233,7 @@ def close_env(env):
     env._digest_patch.stop()
 
 
-def test_reset_returns_dusk_state_and_missing_items():
+def test_reset_returns_dusk_state():
     env, _ = make_env(run_id="reset-state")
     try:
         state, info = env.reset()
@@ -241,10 +246,22 @@ def test_reset_returns_dusk_state_and_missing_items():
         assert info["snapshot_id"] == "dusk_v2"
         assert info["digest"]
         assert info["seed"] == 987654321
-        assert info["missing_start_items"] == [
-            "splash_potion", "bow", "arrow", "stick",
-            "oak_fence_gate", "carved_pumpkin",
-        ]
+        assert state.cure_kits == 1
+        assert state.pumpkins == 1
+    finally:
+        close_env(env)
+
+
+def test_reset_fails_when_the_start_kit_is_incomplete():
+    sidecar = FakeSidecar()
+    sidecar.observation["inventory"] = [
+        entry for entry in sidecar.observation["inventory"] if entry["id"] != "minecraft:bow"
+    ]
+    env, _ = make_env(sidecar=sidecar, run_id="no-bow")
+    try:
+        with pytest.raises(RuntimeError, match="missing start kit items: bow"):
+            env.reset()
+        assert sidecar.emergency_stopped
     finally:
         close_env(env)
 

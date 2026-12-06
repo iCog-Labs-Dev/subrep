@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 from env.minecraft.adapter import MinecraftVillageEnv
-from env.minecraft.server_profile import give_commands
 from env.minecraft.sidecar_client import SidecarClient
 
 
@@ -52,10 +51,7 @@ def _sweep():
     run_id = None
     try:
         _, info = env.reset()
-        for command in give_commands(env.reset_manager.profile):
-            env.reset_manager.send_command(command)
         run_id = info["run_id"]
-        print("run 1 missing_start_items:", info["missing_start_items"])
         print("run 1:", run_id)
         for action in SWEEP_ACTIONS:
             started = time.monotonic()
