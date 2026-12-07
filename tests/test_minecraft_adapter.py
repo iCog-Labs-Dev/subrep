@@ -252,6 +252,17 @@ def test_reset_returns_dusk_state():
         close_env(env)
 
 
+def test_reset_leaves_the_clock_frozen():
+    env, _ = make_env(run_id="reset-frozen")
+    try:
+        state, _ = env.reset()
+        assert env.reset_manager.frozen is True
+        assert "tick unfreeze" not in env.reset_manager.commands
+        assert state.world_tick == env.reset_manager.tick
+    finally:
+        close_env(env)
+
+
 def test_reset_fails_when_the_start_kit_is_incomplete():
     sidecar = FakeSidecar()
     sidecar.observation["inventory"] = [
@@ -363,7 +374,7 @@ def test_step_freezes_the_clock_while_observing():
         assert info["tick_after"] == 12100
         assert info["action_ticks"] == 100
         assert env.reset_manager.commands.count("tick freeze") >= 3
-        assert env.reset_manager.commands.count("tick unfreeze") >= 2
+        assert env.reset_manager.commands.count("tick unfreeze") == 1
         assert "tick step 100" in env.reset_manager.commands
         assert env.reset_manager.frozen is True
     finally:

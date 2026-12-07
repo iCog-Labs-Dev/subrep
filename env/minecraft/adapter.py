@@ -123,7 +123,8 @@ class MinecraftVillageEnv:
             )
             world_seed = self.reset_manager.query_world_seed()
             world_digest = digest.digest_for(raw_observation, bot_observation)
-            self.reset_manager.send_command("tick unfreeze")
+            # The clock stays frozen until the first action, so the first
+            # decision acts on the very state it was certified on.
             self._world_tick = self.reset_manager.query_game_tick()
             start.world_tick = self._world_tick
         except (RuntimeError, ValueError, TypeError, TimeoutError) as error:
