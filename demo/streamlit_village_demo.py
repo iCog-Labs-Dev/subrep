@@ -7,6 +7,9 @@ Run from the repository root after producing the artifacts:
     python -m demo.run_village_night
     streamlit run demo/streamlit_village_demo.py
 
+Real-server nights come from ``python -m demo.run_village_real_nights`` (and
+its ``--gaps-only`` mode), run in WSL with the Minecraft server set up.
+
 The page only reads saved artifacts; it never certifies or runs a night itself.
 """
 
@@ -24,12 +27,16 @@ if str(ROOT) not in sys.path:
 from utils.village_demo_data import (  # noqa: E402
     DEFAULT_DATA_DIR,
     DEFAULT_MDN_MANIFEST,
+    DEFAULT_REAL_REPORT_DIR,
     DEFAULT_REPORT_DIR,
     certification_matrix,
+    gap_action_rows,
+    gap_change_rows,
     load_village_artifacts,
     motive_trajectory,
     night_timeline,
     policy_comparison,
+    real_night_rows,
 )
 from village_sim.motives import MOTIVE_NAMES  # noqa: E402
 from village_sim.options import CANDIDATE_OPTIONS  # noqa: E402
@@ -46,7 +53,8 @@ def main() -> None:
     with st.sidebar:
         st.title("SubRep · Minecraft")
         st.write("**Artifacts**")
-        st.code("\n".join(str(p) for p in (DEFAULT_DATA_DIR, DEFAULT_REPORT_DIR, DEFAULT_MDN_MANIFEST)))
+        st.code("\n".join(str(p) for p in (DEFAULT_DATA_DIR, DEFAULT_REPORT_DIR, DEFAULT_REAL_REPORT_DIR,
+                                           DEFAULT_MDN_MANIFEST)))
         st.write("**Regenerate**")
         st.code(COMMANDS, language="bash")
         if st.button("Reload artifacts"):
@@ -64,6 +72,7 @@ def main() -> None:
     _scenario()
     _certification(artifacts)
     _nights(artifacts)
+    _real_nights(artifacts)
     _mdn(artifacts)
     _provenance(artifacts)
 
@@ -117,8 +126,35 @@ def _nights(artifacts: dict) -> None:
         st.line_chart(motive_trajectory(night), x="tick", y=list(MOTIVE_NAMES))
 
 
+def _real_nights(artifacts: dict) -> None:
+    st.header("4. Nights on the real Minecraft server")
+    report = artifacts["real_night_report"]
+    if report is None:
+        st.info("No real-server nights yet. Run `python -m demo.run_village_real_nights` in WSL.")
+        return
+    st.caption(f"Each night starts from the {report['snapshot_id']} snapshot. At every decision the options "
+               f"are certified with {report['model_seeds']} paired simulator rollouts from the observed real "
+               "state, then the bot runs the chosen option on the server. Weights come from the MDN.")
+    st.dataframe(real_night_rows(report), hide_index=True, width="stretch")
+    if artifacts["real_nights"]:
+        name = st.selectbox("Real night", sorted(artifacts["real_nights"]))
+        night = artifacts["real_nights"][name]
+        st.dataframe(night_timeline(night), hide_index=True, width="stretch")
+        st.line_chart(motive_trajectory(night), x="tick", y=list(MOTIVE_NAMES))
+    gaps = artifacts["real_gap_report"]
+    if gaps is None:
+        st.info("No gap report yet. Run `python -m demo.run_village_real_nights --gaps-only`.")
+        return
+    st.subheader("Where the real server and the simulator differ")
+    st.caption(f"Every real step replayed in the simulator from the same state, {gaps['sim_seeds']} seeds each. "
+               "Measured only: no simulator parameter was changed.")
+    st.dataframe(gap_action_rows(gaps), hide_index=True, width="stretch")
+    st.dataframe(gap_change_rows(gaps), hide_index=True, width="stretch")
+    st.dataframe([{"option": k, **v} for k, v in gaps["options"].items()], hide_index=True, width="stretch")
+
+
 def _mdn(artifacts: dict) -> None:
-    st.header("4. Weight model")
+    st.header("5. Weight model")
     mdn = artifacts["mdn"]
     if mdn is None:
         st.info("No trained MDN. Run `python -m demo.train_village_mdn`; nights then use the scenario schedule.")
@@ -132,7 +168,7 @@ def _mdn(artifacts: dict) -> None:
 
 
 def _provenance(artifacts: dict) -> None:
-    st.header("5. Reproducible artifacts")
+    st.header("6. Reproducible artifacts")
     manifest = artifacts["manifest"]
     if manifest is None:
         st.info("No certification manifest yet.")
