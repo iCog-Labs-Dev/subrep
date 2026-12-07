@@ -113,6 +113,17 @@ _closed_gate_positions = {
     tuple(position) for position in _areas["perimeter"]["closed_gate_positions"]
 }
 _chest_position = tuple(_areas["settlement"]["delivery_chest"])
+_village_min = _areas["village_bounds"]["min"]
+_village_size = [
+    high - low for low, high in zip(_village_min, _areas["village_bounds"]["max"])
+]
+# The box only skips entities the digest drops anyway; players are read on
+# their own because the bot walks outside the village to the settlement.
+VILLAGE_ENTITY_COMMAND = (
+    "execute as @e[type=!player,x={},y={},z={},dx={},dy={},dz={}] "
+    "run data get entity @s".format(*_village_min, *_village_size)
+)
+PLAYER_ENTITY_COMMAND = "execute as @a run data get entity @s"
 BLOCK_PROBE_POSITIONS = tuple(
     (
         position,
@@ -142,7 +153,8 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
         "time query daytime",
         "seed",
         "save-all",
-        "execute as @e run data get entity @s",
+        VILLAGE_ENTITY_COMMAND,
+        PLAYER_ENTITY_COMMAND,
         "data get block {} {} {}".format(*_chest_position),
     }
 ) | BLOCK_PROBE_COMMANDS | TICK_STEP_COMMANDS

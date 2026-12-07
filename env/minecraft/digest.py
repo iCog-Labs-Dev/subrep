@@ -6,7 +6,11 @@ import math
 from pathlib import Path
 import re
 
-from env.minecraft.reset_manager import BLOCK_PROBE_POSITIONS as RESET_BLOCK_PROBE_POSITIONS
+from env.minecraft.reset_manager import (
+    BLOCK_PROBE_POSITIONS as RESET_BLOCK_PROBE_POSITIONS,
+    PLAYER_ENTITY_COMMAND,
+    VILLAGE_ENTITY_COMMAND,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -118,6 +122,11 @@ ITEM_PATTERN = re.compile(
 )
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ENTITY_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[a-z0-9_]+)"')
+# The console answers commands in order, so this query's reply marks the end
+# of the entity output and the read need not wait for a quiet period.
+ENTITY_READ_END_COMMAND = "time query daytime"
+ENTITY_READ_END_MARKER = "The time is "
+ENTITY_READ_TIMEOUT = 30
 
 
 def _areas():
@@ -150,8 +159,23 @@ def _read_until(manager, predicate, timeout):
     return ANSI_PATTERN.sub("", line)
 
 
-def _collect_batch(manager, silence_seconds):
-    return manager.collect_output(silence_seconds)
+def _read_entity_output(manager):
+    for command in (
+        VILLAGE_ENTITY_COMMAND,
+        PLAYER_ENTITY_COMMAND,
+        ENTITY_READ_END_COMMAND,
+    ):
+        manager.send_command(command)
+    lines = []
+
+    def collect_until_marker(line):
+        if ENTITY_READ_END_MARKER in line:
+            return True
+        lines.append(line)
+        return False
+
+    _read_until(manager, collect_until_marker, ENTITY_READ_TIMEOUT)
+    return lines
 
 
 def _entity_from_line(line):
@@ -262,8 +286,7 @@ def _probe_block(manager, position):
 
 
 def observe(manager):
-    manager.send_command("execute as @e run data get entity @s")
-    entity_records = _entity_lines(_collect_batch(manager, 3.0))
+    entity_records = _entity_lines(_read_entity_output(manager))
     if not entity_records:
         raise ValueError("entity observation returned no entities")
     entities = [_entity_from_line(line) for line in entity_records]

@@ -15,6 +15,11 @@ from env.minecraft.digest import (
     digest_for,
     observe,
 )
+from env.minecraft.reset_manager import (
+    ALLOWED_CONSOLE_COMMANDS,
+    PLAYER_ENTITY_COMMAND,
+    VILLAGE_ENTITY_COMMAND,
+)
 
 
 LIBRARIAN = (
@@ -148,19 +153,97 @@ def test_digest_counts_hostiles_and_raiders_in_village_bounds() -> None:
     assert payload["raid_active"] is True
 
 
-def test_observe_reports_a_missing_delivery_chest(monkeypatch) -> None:
-    class FakeManager:
-        def send_command(self, command):
-            pass
+PLAYER = (
+    '[12:00:00 INFO]: subrep_bot has the following entity data: '
+    '{UUID: [I; 17, 18, 19, 20], Pos: [96.5d, 64.0d, 0.5d], Health: 20.0f, '
+    'foodLevel: 20}'
+)
+TIME_MARKER = "[12:00:00 INFO]: The time is 12000"
+EMPTY_CHEST = (
+    "[12:00:00 INFO]: 155, 64, 0 has the following block data: "
+    '{id: "minecraft:chest", Items: []}'
+)
 
-    monkeypatch.setattr("env.minecraft.digest._collect_batch", lambda manager, silence: [LIBRARIAN])
+
+class _ConsoleManager:
+    """Answers each read with its scripted lines, as the server console does."""
+
+    def __init__(self, replies):
+        self.commands = []
+        self.replies = list(replies)
+
+    def send_command(self, command):
+        self.commands.append(command)
+
+    def _read_until(self, predicate, timeout):
+        for line in self.replies.pop(0):
+            if predicate(line):
+                return line
+        raise TimeoutError("no matching line")
+
+    def query_game_tick(self):
+        return 12000
+
+
+def _skip_block_probes(monkeypatch) -> None:
     monkeypatch.setattr(
         "env.minecraft.digest._probe_block",
         lambda manager, position: {"id": "minecraft:air", "items": []},
     )
-    monkeypatch.setattr(
-        "env.minecraft.digest._read_until",
-        lambda manager, predicate, timeout: "[12:00:00 INFO]: The target block is not a block entity",
+
+
+def test_observe_reads_village_entities_and_players_until_the_end_marker(
+    monkeypatch,
+) -> None:
+    _skip_block_probes(monkeypatch)
+    manager = _ConsoleManager(
+        [[LIBRARIAN, PLAYER, TIME_MARKER, FARMER], [EMPTY_CHEST]]
+    )
+
+    observation = observe(manager)
+
+    assert manager.commands[:3] == [
+        VILLAGE_ENTITY_COMMAND,
+        PLAYER_ENTITY_COMMAND,
+        "time query daytime",
+    ]
+    assert observation["entities"] == [
+        _entity_from_line(LIBRARIAN),
+        _entity_from_line(PLAYER),
+    ]
+
+
+def test_observe_fails_when_the_end_marker_never_arrives(monkeypatch) -> None:
+    _skip_block_probes(monkeypatch)
+    manager = _ConsoleManager([[LIBRARIAN, PLAYER]])
+
+    with pytest.raises(TimeoutError, match="observation output"):
+        observe(manager)
+
+
+def test_village_entity_command_covers_the_village_bounds() -> None:
+    with AREAS_PATH.open(encoding="utf-8") as file:
+        bounds = json.load(file)["village_bounds"]
+    low, high = bounds["min"], bounds["max"]
+
+    assert VILLAGE_ENTITY_COMMAND == (
+        "execute as @e[type=!player,x={},y={},z={},dx={},dy={},dz={}] "
+        "run data get entity @s".format(
+            *low, high[0] - low[0], high[1] - low[1], high[2] - low[2]
+        )
+    )
+    assert VILLAGE_ENTITY_COMMAND in ALLOWED_CONSOLE_COMMANDS
+    assert PLAYER_ENTITY_COMMAND in ALLOWED_CONSOLE_COMMANDS
+    assert "execute as @e run data get entity @s" not in ALLOWED_CONSOLE_COMMANDS
+
+
+def test_observe_reports_a_missing_delivery_chest(monkeypatch) -> None:
+    _skip_block_probes(monkeypatch)
+    manager = _ConsoleManager(
+        [
+            [LIBRARIAN, TIME_MARKER],
+            ["[12:00:00 INFO]: The target block is not a block entity"],
+        ]
     )
     with pytest.raises(ValueError, match="delivery chest is missing"):
-        observe(FakeManager())
+        observe(manager)
