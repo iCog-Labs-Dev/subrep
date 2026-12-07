@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
+import numpy as np
 import pytest
 
 import demo.run_village_real_nights as real_nights
@@ -134,6 +136,83 @@ def test_an_unusable_mdn_checkpoint_stops_before_any_night(tmp_path):
                                     mdn_checkpoint=tmp_path / "missing.pth",
                                     make_world=lambda snapshot_id: worlds.append(snapshot_id), verbose=False)
     assert worlds == []
+
+
+def _logged_state(state) -> dict:
+    logged = asdict(state)
+    logged["facts"] = sorted(logged["facts"])
+    logged["player_effects"] = []
+    return logged
+
+
+def _write_real_night(report_dir, logs_dir, steps):
+    """One recorded real night: its run record, its decisions and its step log."""
+    report_dir.mkdir()
+    logs_dir.mkdir()
+    (report_dir / "run_real_0.json").write_text(json.dumps({"seed": 0, "run_id": "run-0"}), encoding="utf-8")
+    decision = {"chosen": "trade_burst_v1", "steps": 6,
+                "assessments": [{"option_id": "trade_burst_v1", "mean_option_steps": 4.0}]}
+    night = {"decisions": [decision, {"chosen": "protected_wait", "steps": 5, "assessments": []}]}
+    (report_dir / "night_real_0.json").write_text(json.dumps(night), encoding="utf-8")
+    lines = []
+    for action, accepted, before, after in steps:
+        lines.append(json.dumps({"action": action, "accepted": accepted, "action_ticks": 140,
+                                 "state_before": _logged_state(before), "state_after": _logged_state(after)}))
+    (logs_dir / "run-0.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _real_steps():
+    start = dusk_state()
+    bought = start.copy()
+    bought.emeralds -= start.book_price
+    bought.books += 1
+    return [
+        ("buy_book", True, start, bought),
+        ("cure_villager", False, start, start),
+        ("wait", True, start, start),
+    ]
+
+
+def test_the_gap_report_compares_real_steps_and_option_runs_with_the_simulator(tmp_path):
+    _write_real_night(tmp_path / "out", tmp_path / "logs", _real_steps())
+
+    out = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=3, verbose=False)
+    report = out["report"]
+
+    assert set(report["actions"]) == {"buy_book", "cure_villager", "wait"}
+    cure = report["actions"]["cure_villager"]
+    assert (cure["real_refused"], cure["sim_refused"], cure["mean_change"]) == (1, 0, {})
+    buy = report["actions"]["buy_book"]
+    assert (buy["real_refused"], buy["sim_refused"]) == (0, 0)
+    assert buy["steps"] == 1 and buy["mean_real_ticks"] == 140.0
+    assert 0.0 <= buy["location_agreement"] <= 1.0
+    assert set(buy["mean_change"]) == set(real_nights.GAP_FIELDS)
+    assert buy["mean_change"]["books"]["real"] == 1.0
+    assert all(np.isfinite([c["real"], c["simulated"]]).all() for c in buy["mean_change"].values())
+    assert report["options"] == {"trade_burst_v1": {"runs": 1, "mean_real_steps": 6.0, "mean_predicted_steps": 4.0}}
+    assert "buy_book" in out["report_md"].read_text(encoding="utf-8")
+
+    again = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=3, verbose=False)
+    assert again["report"] == report
+
+
+def test_the_gap_report_counts_a_simulator_refusal_and_surfaces_other_errors(tmp_path):
+    start = dusk_state()
+    _write_real_night(tmp_path / "out", tmp_path / "logs", [("deliver", True, start, start)])
+    report = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=2, verbose=False)["report"]
+    assert (report["actions"]["deliver"]["real_refused"], report["actions"]["deliver"]["sim_refused"]) == (0, 1)
+
+    _write_real_night(tmp_path / "out2", tmp_path / "logs2", [("fly", True, start, start)])
+    with pytest.raises(ValueError, match="Unknown village action"):
+        real_nights.measure_gaps(tmp_path / "out2", tmp_path / "logs2", sim_seeds=2, verbose=False)
+
+
+def test_the_gap_report_needs_real_nights_and_their_step_logs(tmp_path):
+    with pytest.raises(ValueError, match="no real nights"):
+        real_nights.measure_gaps(tmp_path, tmp_path, verbose=False)
+    _write_real_night(tmp_path / "out", tmp_path / "logs", [])
+    with pytest.raises(ValueError, match="empty"):
+        real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", verbose=False)
 
 
 @pytest.mark.parametrize("kwargs", [{"nights": 0}, {"first_seed": -1}])

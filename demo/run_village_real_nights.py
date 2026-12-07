@@ -11,10 +11,17 @@ A night's files are written as soon as it ends, and nights already in the
 report directory are skipped, so an interrupted run resumes where it stopped.
 A failed night raises and leaves no files.
 
+With --gaps-only it runs nothing on the server. It replays every logged real
+step in the simulator, from the same observed state, and reports where the
+two differ: per action (ticks, state changes, refusals) and per option
+(steps taken against the steps the rollouts predicted). No simulator
+parameter is changed.
+
 Usage (in WSL, with the server and bot set up; see minecraft/bot/README.md):
     python -m demo.run_village_real_nights [--nights N] [--first-seed S] [--model-seeds K]
                                            [--mdn-checkpoint PATH] [--snapshot-id ID]
                                            [--report-dir PATH]
+    python -m demo.run_village_real_nights --gaps-only [--gap-sim-seeds K] [--logs-dir PATH]
 """
 
 from __future__ import annotations
@@ -23,7 +30,8 @@ import argparse
 import json
 import random
 import time
-from collections import Counter
+from collections import Counter, defaultdict
+from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
@@ -36,13 +44,25 @@ from demo.run_village_night import (
     _ungated_choice,
     _write_night_artifacts,
 )
+from village_sim.env import VillageEnv
 from village_sim.night import NightResult, NightRunner
 from village_sim.options import PROTECTED_WAIT
+from village_sim.state import VillageState
 from village_sim.weights import load_weight_model
 
 DEFAULT_REPORT_DIR = Path("demo/artifacts/village_real")
+DEFAULT_LOGS_DIR = Path("minecraft/logs")
 DEFAULT_SNAPSHOT_ID = "dusk_v2"
 DEFAULT_NIGHTS = 5
+# Simulator replays per real step, as many as the paired rollouts per option.
+GAP_SIM_SEEDS = 30
+# State fields whose change per step is compared between the server and the simulator.
+GAP_FIELDS = (
+    "book_price", "reputation", "emeralds", "books", "cure_progress", "cured_villagers",
+    "zombie_villagers", "golem_progress", "golems", "lit_fraction", "wall_fraction",
+    "route_progress", "player_health", "player_food", "hostiles", "raiders",
+)
+_STATE_FIELDS = frozenset(f.name for f in fields(VillageState))
 
 
 class _ResetRecorder:
@@ -191,6 +211,140 @@ def run_real_nights(
     return {"report": report, "report_json": report_json, "report_md": report_md, "report_dir": report_dir}
 
 
+def _state_from_log(logged: dict) -> VillageState:
+    # Step logs also carry observation-only fields, such as player effects.
+    return VillageState(**{name: value for name, value in logged.items() if name in _STATE_FIELDS})
+
+
+def _simulated_changes(model: VillageEnv, state: VillageState, action: str, seeds: range) -> list[dict] | None:
+    """The simulator's change per field for ``action`` from ``state``, or None if it refuses."""
+    changes = []
+    for seed in seeds:
+        model.reset(seed=seed, options={"state": state})
+        try:
+            after = model.step(action)[0]
+        except ValueError as error:
+            # Only a precondition refusal is a gap; any other error is a bug and must surface.
+            if not str(error).startswith(f"Cannot {action}:"):
+                raise
+            return None
+        row = {name: float(getattr(after, name)) - float(getattr(state, name)) for name in GAP_FIELDS}
+        row["location"] = after.location
+        changes.append(row)
+    return changes
+
+
+def _read_step_log(path: Path) -> list[dict]:
+    if not path.exists():
+        raise ValueError(f"the step log of a real night is missing: {path}")
+    steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not steps:
+        raise ValueError(f"the step log of a real night is empty: {path}")
+    return steps
+
+
+def measure_gaps(
+    report_dir: Path | None = None,
+    logs_dir: Path | None = None,
+    *,
+    sim_seeds: int = GAP_SIM_SEEDS,
+    verbose: bool = True,
+) -> dict:
+    """Compare every logged real step, and every real option run, with the simulator."""
+    if sim_seeds < 1:
+        raise ValueError(f"sim_seeds must be at least 1, got {sim_seeds}")
+    report_dir = Path(report_dir or DEFAULT_REPORT_DIR)
+    logs_dir = Path(logs_dir or DEFAULT_LOGS_DIR)
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(report_dir.glob("run_real_*.json"))]
+    if not records:
+        raise ValueError(f"no real nights in {report_dir}; run them first")
+    model = VillageEnv()
+    ticks_per_step = model.mission.ticks_per_step
+    per_action: dict = defaultdict(lambda: {"steps": 0, "real_refused": 0, "sim_refused": 0, "real_ticks": [],
+                                            "location_agrees": [], "real": defaultdict(list),
+                                            "simulated": defaultdict(list)})
+    for record in records:
+        for step in _read_step_log(logs_dir / f"{record['run_id']}.jsonl"):
+            cell = per_action[step["action"]]
+            cell["steps"] += 1
+            before = _state_from_log(step["state_before"])
+            after = _state_from_log(step["state_after"])
+            # Each side's refusals are counted over the same steps; changes are compared
+            # only where both sides took the action.
+            simulated = _simulated_changes(model, before, step["action"], range(sim_seeds))
+            cell["real_refused"] += not step["accepted"]
+            cell["sim_refused"] += simulated is None
+            if simulated is None or not step["accepted"]:
+                continue
+            cell["real_ticks"].append(step["action_ticks"])
+            cell["location_agrees"].append(np.mean([row["location"] == after.location for row in simulated]))
+            for name in GAP_FIELDS:
+                cell["real"][name].append(float(getattr(after, name)) - float(getattr(before, name)))
+                cell["simulated"][name].append(float(np.mean([row[name] for row in simulated])))
+
+    actions = {}
+    for action, cell in sorted(per_action.items()):
+        compared = len(cell["real_ticks"])
+        actions[action] = {
+            "steps": cell["steps"],
+            "real_refused": cell["real_refused"],
+            "sim_refused": cell["sim_refused"],
+            "mean_real_ticks": float(np.mean(cell["real_ticks"])) if compared else None,
+            "location_agreement": float(np.mean(cell["location_agrees"])) if compared else None,
+            "mean_change": {
+                name: {"real": float(np.mean(cell["real"][name])), "simulated": float(np.mean(cell["simulated"][name]))}
+                for name in GAP_FIELDS if compared
+            },
+        }
+
+    option_steps: dict = defaultdict(lambda: {"real": [], "predicted": []})
+    for record in records:
+        night = json.loads((report_dir / f"night_real_{record['seed']}.json").read_text(encoding="utf-8"))
+        for decision in night["decisions"]:
+            predicted = {a["option_id"]: a["mean_option_steps"] for a in decision["assessments"]}
+            if decision["chosen"] in predicted:
+                option_steps[decision["chosen"]]["real"].append(decision["steps"])
+                option_steps[decision["chosen"]]["predicted"].append(predicted[decision["chosen"]])
+    options = {
+        option: {"runs": len(v["real"]), "mean_real_steps": float(np.mean(v["real"])),
+                 "mean_predicted_steps": float(np.mean(v["predicted"]))}
+        for option, v in sorted(option_steps.items())
+    }
+
+    report = {"nights": [r["seed"] for r in records], "sim_seeds": sim_seeds,
+              "ticks_per_step": ticks_per_step, "actions": actions, "options": options}
+    markdown = [
+        "# Real server against simulator", "",
+        f"Every logged step of {len(records)} real nights replayed in the simulator from the same "
+        f"observed state, {sim_seeds} seeds each. A simulator step is {ticks_per_step} ticks. "
+        "No simulator parameter was changed.", "",
+        "## Per action", "",
+        "| Action | Steps | Refused (real) | Refused (sim) | Real ticks | Same location |",
+        "|---|---|---|---|---|---|",
+    ]
+    for action, a in actions.items():
+        ticks = "" if a["mean_real_ticks"] is None else f"{a['mean_real_ticks']:.0f}"
+        location = "" if a["location_agreement"] is None else f"{a['location_agreement']:.0%}"
+        markdown.append(f"| {action} | {a['steps']} | {a['real_refused']} | {a['sim_refused']} | {ticks} | {location} |")
+    markdown += ["", "## State changes per step that differ", "",
+                 "| Action | Field | Real | Simulated |", "|---|---|---|---|"]
+    for action, a in actions.items():
+        for name, change in a["mean_change"].items():
+            if not np.isclose(change["real"], change["simulated"]):
+                markdown.append(f"| {action} | {name} | {change['real']:+.3f} | {change['simulated']:+.3f} |")
+    markdown += ["", "## Steps per option run", "",
+                 "| Option | Runs | Real steps | Predicted steps |", "|---|---|---|---|"]
+    for option, o in options.items():
+        markdown.append(f"| {option} | {o['runs']} | {o['mean_real_steps']:.1f} | {o['mean_predicted_steps']:.1f} |")
+    report_json = report_dir / "real_gap_report.json"
+    report_md = report_dir / "real_gap_report.md"
+    report_json.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    report_md.write_text("\n".join(markdown) + "\n", encoding="utf-8")
+    if verbose:
+        print(f"gap report: {report_md}")
+    return {"report": report, "report_json": report_json, "report_md": report_md}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--nights", type=int, default=DEFAULT_NIGHTS)
@@ -199,7 +353,14 @@ if __name__ == "__main__":
     parser.add_argument("--mdn-checkpoint", type=Path, default=DEFAULT_MDN_CHECKPOINT)
     parser.add_argument("--snapshot-id", default=DEFAULT_SNAPSHOT_ID)
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORT_DIR)
+    parser.add_argument("--gaps-only", action="store_true",
+                        help="compare the logged real nights with the simulator; run nothing on the server")
+    parser.add_argument("--gap-sim-seeds", type=int, default=GAP_SIM_SEEDS)
+    parser.add_argument("--logs-dir", type=Path, default=DEFAULT_LOGS_DIR)
     args = parser.parse_args()
-    run_real_nights(nights=args.nights, report_dir=args.report_dir, first_seed=args.first_seed,
-                    model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint,
-                    snapshot_id=args.snapshot_id)
+    if args.gaps_only:
+        measure_gaps(args.report_dir, args.logs_dir, sim_seeds=args.gap_sim_seeds)
+    else:
+        run_real_nights(nights=args.nights, report_dir=args.report_dir, first_seed=args.first_seed,
+                        model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint,
+                        snapshot_id=args.snapshot_id)
