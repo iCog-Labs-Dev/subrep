@@ -63,3 +63,29 @@ light samples and torch spots are kept off it. A `cheap_trade` reports
 `book_price`, read from a librarian's offers after the trade. Movement waits
 up to 30 seconds. Requests are limited to 10 per second and bodies
 are limited to 1 MB.
+
+## Real village nights
+
+Run these from the repository root in a POSIX shell (WSL on Windows), with
+Java 21 and Node 22 on `PATH` and the `dusk_v2` snapshot in
+`minecraft/server/snapshots/`. The reset manager starts the server and the
+bot itself; only the token has to be set:
+
+```bash
+export SUBREP_BOT_TOKEN=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+# A night and its certification can outlast the default one-hour token.
+export SUBREP_BOT_TOKEN_EXPIRES_AT=$(( ($(date +%s) + 12 * 3600) * 1000 ))
+export PYTHONPATH=.
+python -m env.minecraft.prove_reset                   # resets give one digest
+python -m demo.run_village_real_nights --nights 5     # run and certify nights
+python -m demo.run_village_real_nights --gaps-only    # compare with the simulator
+```
+
+`env.minecraft.live_verify` also reads `SUBREP_SIDECAR_TOKEN`; give it the same
+value. Each night restores the snapshot (about 55 to 75 seconds), then takes
+about 9 seconds per step on the local server. A night's files are written to
+`demo/artifacts/village_real/` as soon as it ends and its step log to
+`minecraft/logs/<run_id>.jsonl`; both folders are ignored by git. An
+interrupted run starts again from the first unfinished night. Run nothing
+heavy next to it: on a loaded machine the bot can miss Mineflayer's fixed
+10-second wait for its chunks, and that reset fails.
