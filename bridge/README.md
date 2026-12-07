@@ -28,10 +28,10 @@ like accidental inconsistency and is not — do not "simplify" it away.
 
 `RuntimeCertificationPipeline.certify_candidate_skills` accepts
 `cvar_confidence` as a call parameter but has **no `epsilon` parameter**
-(`utils/mdn_runtime_pipeline.py:205-213`). It resolves the PDS budget per
+(`utils/mdn_runtime_pipeline.py:279-287`). It resolves the PDS budget per
 candidate instead, via `_candidate_epsilon` → `_effective_epsilon`, which reads
 `candidate.epsilon` and falls back to the static `config.pds_epsilon` when that
-is `None` (`utils/mdn_runtime_pipeline.py:301-309`).
+is `None` (`utils/mdn_runtime_pipeline.py:423-431`).
 
 So:
 
@@ -311,7 +311,7 @@ modulator, which cannot be intended.
 1. **`confidence = α_t` numerically — no remapping.** The conventions already
    agree: the specification states α = 0.1 and ε₀ = 0.10, and
    SubRep defaults to `cvar_confidence = 0.1` / `pds_epsilon = 0.1`
-   (`utils/mdn_runtime_pipeline.py:97-99`). A `1 − α_t` remap would send
+   (`utils/mdn_runtime_pipeline.py:125-127`). A `1 − α_t` remap would send
    0.1 → 0.9 — the mean of the worst 90%, essentially the plain expectation —
    silently disabling the gate.
 2. **Flip the b-signs** so α tightens with securing.
@@ -415,6 +415,17 @@ units of payoff. `appraisal_scales` therefore floors both scales at
 reads as one unit. The governor takes its scales once, at construction, so they
 come from the start-state candidates.
 
+**Given scales for runs that must be comparable.** The LunarLander demo also
+computes its scales from the first step's candidates, so a run that starts at
+another seed would appraise outcomes differently. `--appraisal-scales
+PAYOFF,MOTIVE` (`demo/run_lunar_lander_metamo.py`) gives them explicitly instead.
+The held-out evaluation fixes them at the values every development run used,
+seed 1's: payoff 114.286, motive 232.156. On the evaluation seeds the scales
+then depend on no evaluation data. Over seeds 1–20 the payoff scale ranges
+64.3–114.3 (seed 1 is the largest) and the motive scale 182.6–334.1 (seed 1 is
+at the median). Under `--risk task` the risk MetaMo receives reads neither
+scale; only conduciveness and novelty do.
+
 ---
 
 ## MetaMo weights and the MDN region
@@ -452,7 +463,7 @@ would anyway.
 ## Known limitation: OR semantics + an untrained MDN
 
 The demo runs `gate_type="PDS"`, `use_cvar=True`, `require_cds_or_cvar=True`,
-which returns `result or cvar_result` (`utils/mdn_runtime_pipeline.py:402-404`).
+which returns `result or cvar_result` (`utils/mdn_runtime_pipeline.py:590-592`).
 There is no AND mode.
 
 With an **untrained** MDN the Dirichlet concentration is arbitrary and the CVaR
@@ -470,6 +481,52 @@ PDS, CVaR, OR and AND apart whenever an MDN is given or CVaR is in use
 
 Every assertion in `test_bridge_e2e.py` that concerns ε or abstention runs with
 `use_cvar=False` for this reason.
+
+---
+
+## Adaptive against fixed settings: the held-out evaluation
+
+`experiments/lunar_lander_adaptive/` compares the loop with MetaMo's adaptive
+signal against the same loop with MetaMo's starting signal held fixed, two
+ablations and five baselines, on LunarLander seeds committed before they were
+flown. The results are in `docs/lunar_lander_adaptive_evaluation.md`.
+
+**Built on the bridge without changing it.**
+- **The ablations:** a wrapper around the governor overrides only the weights,
+  or only ε and α, in the signal SubRep certifies and selects with. MetaMo is
+  still stepped with every flown outcome.
+- **Random-certified selection:** overrides `MetaMoController.select()`.
+- **No certification:** overrides `certify()`. It keeps the real verdicts aside
+  and returns every record as admitted, which also bypasses the task-failure
+  guard.
+
+None of these is needed by the bridge itself, so they live in
+`experiments/lunar_lander_adaptive/arms.py`.
+
+**Held-out execution.** With `--execute-seed-offset N`, the demo certifies on
+seed s and flies the selected skill from s + N. The certificate then becomes a
+prediction about a start the gates never saw. The default, N = 0, flies the
+certified seed, so the gate has seen the exact outcome it admits.
+
+**What it found.**
+- **Adaptive against fixed settings: no measurable difference** in either mode.
+- **MetaMo's weights changed 4 of 50 picks.** On these candidates, most switch
+  points lie above the Safety weights MetaMo visits after landings.
+- **Its budget changed 2:** it admitted a landing where the fixed budget
+  abstained, and the `noop` fallback crashes.
+- **Certified ranking does much better than random selection,** in this run.
+- **About 65 % of admissions still hold on an unseen start.**
+
+Each MetaMo arm ran as one sequence of connected steps, so these comparisons
+are exploratory. The evaluation report lists what limits these results: the
+fallback, the baseline, single-start certificates, the candidate set, and the
+single connected sequence per arm.
+
+**The episode cache is reused only if its flights would be the same.** It
+records a fingerprint of everything that shapes a flight (the PPO checkpoint,
+the code that flies an episode, the rollout constants, the platform) and where
+it was built. A run whose fingerprint differs flies the episodes again
+(`experiments/lunar_lander_adaptive/provenance.py`, `cache.py`).
 
 ---
 

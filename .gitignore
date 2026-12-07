@@ -5,6 +5,8 @@
 __pycache__/
 *.pyc
 doc/
+# Experiment and demo run outputs (each experiments/*/README.md says how to regenerate them)
+runs/
 # Generated dataset (run DataCollector locally to regenerate)
 data/raw/
 data/mdn_candidate_sets/
