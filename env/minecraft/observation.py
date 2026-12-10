@@ -344,9 +344,9 @@ def reputation_from_price(
     (``VillageEnv.book_price``): price = base x hero factor - cure discount x
     cured - slope x (reputation - 0.5). Prices are whole emeralds, so the
     result moves in steps of 1/slope, and it is clamped to [0, 1] as in the
-    simulator. The bot reads the price only on ``buy_book`` and
-    ``cheap_trade``, so after a cure the reputation is stale until the next
-    trade.
+    simulator. The bot reads the price on ``buy_book``, ``cheap_trade`` and
+    the first hall ``wait`` after a cure. At the 1-emerald floor the price is
+    only a lower bound, so the caller keeps the higher of the two there.
     """
     if isinstance(price, bool) or not isinstance(price, int) or price < 1:
         raise ValueError("book price must be a positive whole number of emeralds, got {!r}".format(price))
@@ -482,17 +482,24 @@ class StateTracker:
             raise ValueError("action must be a string and accepted must be boolean")
         if not accepted:
             return
-        if action in ("buy_book", "cheap_trade"):
+        # The bot also reports a price on the first wait in the hall after the
+        # cure, since the cured villager's cheaper offers show only when read.
+        reports_price = action == "wait" and isinstance(result, dict) and "price" in result
+        if action in ("buy_book", "cheap_trade") or reports_price:
             if result is not None:
                 result_data = _mapping(result, "result")
                 if "price" in result_data:
                     self._state.book_price = _number(
                         result_data["price"], "result.price", True
                     )
-                    self._state.reputation = reputation_from_price(
+                    inferred = reputation_from_price(
                         self._state.book_price,
                         self._state.hero_of_the_village,
                         self._state.cured_villagers,
                         self._mission,
                         self._params,
                     )
+                    # A cured villager's price sits at the 1-emerald floor
+                    # whatever the reputation, so there it is only a bound.
+                    floored = self._state.book_price == 1
+                    self._state.reputation = max(self._state.reputation, inferred) if floored else inferred

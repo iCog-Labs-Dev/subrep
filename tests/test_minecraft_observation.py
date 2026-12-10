@@ -363,6 +363,23 @@ def test_price_result_is_action_specific():
     assert tracker.state.reputation == 1.0
 
 
+def test_the_cured_floor_price_keeps_the_reputation():
+    start = build_start_state(_digest(), _bot(), MISSION)
+    start.cured_villagers = 1
+    tracker = StateTracker(start, MISSION)
+    tracker.apply_action("wait", True, result={"price": 1})
+    assert tracker.state.book_price == 1
+    assert tracker.state.reputation == 0.5
+
+
+def test_a_wait_that_reports_the_cured_price_updates_it():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    tracker.apply_action("wait", True, result={"status": "ok"})
+    assert tracker.state.book_price == 7
+    tracker.apply_action("wait", True, result={"price": 1})
+    assert tracker.state.book_price == 1
+
+
 def test_malformed_bot_observation_raises():
     state = build_start_state(_digest(), _bot(), MISSION)
     tracker = StateTracker(state, MISSION)

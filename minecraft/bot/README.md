@@ -65,7 +65,9 @@ hall, whose walls would stop the arrow. The road counts as the route, not the pe
 light samples and torch spots are kept off it. `buy_book` and `cheap_trade`
 take the cheapest offer among the two librarians and, once cured, the former
 zombie villager, whose cure discount applies to its own offers only. A
-`cheap_trade` reports `book_price`, read from the offers after the trade. Movement waits
+`cheap_trade` reports `book_price`, read from the offers after the trade. The first
+`wait` in the hall after the cure reads the offers once and reports `book_price` too,
+and a trade whose slot update times out still counts if its item arrived. Movement waits
 up to 30 seconds. Requests are limited to 10 per second and bodies
 are limited to 1 MB.
 

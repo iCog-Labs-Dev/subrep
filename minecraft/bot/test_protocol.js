@@ -44,6 +44,9 @@ async function main() {
     .sort((left, right) => left[0] - right[0])[0];
   const [standX, standY, standZ] = [areas.golem_spot[0], areas.golem_spot[1], areas.golem_spot[2] - 1];
   const [sample0, sample1] = areas.light_sample_positions.map((position) => position.join(", "));
+  // Written by the test to make the next trade's slot update time out, after
+  // the book arrived ("arrived") or with nothing traded ("lost").
+  const slotTimeoutPath = path.join(mockDir, "slot-timeout");
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -128,6 +131,10 @@ async function main() {
           realPrice: 1,
         }],
         async trade(index) {
+          const slot = require("fs").existsSync(${JSON.stringify(slotTimeoutPath)})
+            ? require("fs").readFileSync(${JSON.stringify(slotTimeoutPath)}, "utf8") : "";
+          const timeout = new Error("Event updateSlot:2 did not fire within timeout of 20000ms");
+          if (slot === "lost") throw timeout;
           const emerald = items.find((item) => item.name === "emerald");
           if (index === 1) {
             emerald.count -= 1;
@@ -138,8 +145,9 @@ async function main() {
           const book = items.find((item) => item.name === "book");
           if (book) book.count += 1;
           else items.push({ name: "book", count: 1 });
+          if (slot === "arrived") throw timeout;
         },
-        close() {},
+        close() { console.log("mock window closed"); },
       };
       return window;
     };
@@ -458,6 +466,33 @@ async function main() {
     assert.strictEqual(cheap.statusCode, 200);
     assert.strictEqual(cheap.body.book_price, 4);
     assert.strictEqual(cheap.body.inventory.find((item) => item.id === "emerald").count, 9);
+    const closes = () => [...childOutput.matchAll(/mock window closed/g)].length;
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    // A slot update that times out after the book arrived still counts as a
+    // trade; each villager window is closed once (read, then trade).
+    fs.writeFileSync(slotTimeoutPath, "arrived");
+    let before = closes();
+    const slow = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-24",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(slow.body.book_bought, true);
+    assert.strictEqual(slow.body.inventory.find((item) => item.id === "book").count, 3);
+    assert.strictEqual(closes() - before, 2);
+    // One that times out with nothing traded is refused, again closing once.
+    fs.writeFileSync(slotTimeoutPath, "lost");
+    before = closes();
+    const lost = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-25",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.match(lost.body.reason, /^book_trade_failed: Event updateSlot:2/);
+    assert.strictEqual(closes() - before, 2);
+    fs.rmSync(slotTimeoutPath);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));

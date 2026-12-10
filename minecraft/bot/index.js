@@ -300,6 +300,7 @@ bot.on("death", () => {
 });
 let pendingBookTrade = null;
 let fastTrading = false;
+let curedPriceRead = false;
 
 // The server sends an attribute's base value and its modifiers separately; worn
 // armour arrives only as modifiers, so the total is computed as the game does:
@@ -1141,14 +1142,12 @@ async function buyBook() {
       return { status: "error", reason: "not_enough_emeralds" };
     }
     try {
-      await found.window.trade(found.tradeIndex, 1);
-      found.window.close();
+      await tradeAndClose(found.window, found.tradeIndex);
       return Object.assign(observation(), {
         book_price: price,
         book_bought: true,
       });
     } catch (error) {
-      found.window.close();
       return { status: "error", reason: `book_trade_failed: ${error.message}` };
     }
   }
@@ -1172,16 +1171,51 @@ async function buyBook() {
     return { status: "error", reason: "not_enough_emeralds" };
   }
   try {
-    await pending.librarian.trade(pending.tradeIndex, 1);
-    pending.librarian.close();
+    await tradeAndClose(pending.librarian, pending.tradeIndex);
     return Object.assign(observation(), {
       book_price: pending.price,
       book_bought: true,
     });
   } catch (error) {
-    pending.librarian.close();
     return { status: "error", reason: `book_trade_failed: ${error.message}` };
   }
+}
+
+// The cure lowers only the cured villager's own offers, and those show only
+// when its trade window is opened, so the first wait in the hall after the
+// conversion reads the book price once.
+async function waitInVillage() {
+  if (curedPriceRead || pendingBookTrade || !insideHall() || !findLibrarian(ZOMBIE_POSITION)) {
+    return observation();
+  }
+  curedPriceRead = true;
+  const book = await openLibrarianTrade(isBookTrade);
+  if (!book) {
+    return { status: "error", reason: "no_book_trade_after_cure" };
+  }
+  book.window.close();
+  return Object.assign(observation(), { book_price: book.trade.realPrice });
+}
+
+// Under server lag the window's slot update can miss its timeout after the
+// trade went through. The inventory is resent once the window closes, so it
+// is read a moment after closing to decide whether the trade happened.
+const TRADE_SETTLE_MS = 1000;
+
+async function tradeAndClose(window, tradeIndex) {
+  const output = window.trades[tradeIndex].outputs[0].name;
+  const before = inventoryCount(output);
+  try {
+    await window.trade(tradeIndex, 1);
+  } catch (error) {
+    window.close();
+    await new Promise((resolve) => setTimeout(resolve, TRADE_SETTLE_MS));
+    if (inventoryCount(output) <= before) {
+      throw error;
+    }
+    return;
+  }
+  window.close();
 }
 
 async function cheapTrade() {
@@ -1196,10 +1230,8 @@ async function cheapTrade() {
     return { status: "error", reason: "no_cheap_trade" };
   }
   try {
-    await found.window.trade(found.tradeIndex, 1);
-    found.window.close();
+    await tradeAndClose(found.window, found.tradeIndex);
   } catch (error) {
-    found.window.close();
     return { status: "error", reason: `cheap_trade_failed: ${error.message}` };
   }
   // The trade raises the player's reputation, which shows in the book price
@@ -1401,7 +1433,7 @@ async function handle(request, response) {
       sendJson(response, 200, envelope(observation(), body));
     } else if (request.url === "/act") {
       if (body.action === "wait") {
-        sendJson(response, 200, envelope(observation(), body));
+        sendJson(response, 200, envelope(await waitInVillage(), body));
       } else if (body.action === "move_hall") {
         sendJson(response, 200, envelope(await enterHall(), body));
       } else if (body.action === "move_perimeter") {
