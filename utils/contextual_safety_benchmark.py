@@ -45,8 +45,8 @@ def eligible(library, stored_key, current_key, weight):
     if stored_key != current_key:
         return []
     weight = np.asarray(weight, dtype=float)
-    if weight.shape != (3,) or not np.isfinite(weight).all() or np.any(weight < 0) or not np.isclose(weight.sum(), 1.):
-        raise ValueError('Expected three finite simplex weights')
+    if weight.ndim != 1 or len(weight) not in (2, 3) or not np.isfinite(weight).all() or np.any(weight < 0) or not np.isclose(weight.sum(), 1.):
+        raise ValueError('Expected two or three finite simplex weights')
     result = []
     for entry in library.get_admitted_skills():
         caps = entry.wx_support_values
@@ -196,3 +196,15 @@ def run_contextual(config, mdn_checkpoint=None, mdn_contract=None, scales_file=N
         lines.append(f"| {row['training_seed']} | {row['context_seed']} | {row['scenario']} | {row['policy']} | {row['fallback']} | {-safety:.4f} | {task:.4f} | {-effort:.4f} | {row['goals']} |")
     (root/'report.md').write_text('\n'.join(lines)+'\n')
     print(f'Results: {root}/report.md')
+
+
+def priority_queries(objectives):
+    """Balanced and one 80%-emphasis profile per measured objective."""
+    if objectives not in (2, 3):
+        raise ValueError('Expected two or three objectives')
+    result = [('balanced', [1 / objectives] * objectives)]
+    for i, label in enumerate(('safety', 'task', 'effort')[:objectives]):
+        weights = [.2 / (objectives - 1)] * objectives
+        weights[i] = .8
+        result.append((label, weights))
+    return result

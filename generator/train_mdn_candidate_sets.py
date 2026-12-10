@@ -56,8 +56,11 @@ def train_mdn_from_candidate_set_directory(
     huber_delta: float = 1.0,
     calibrate_auxiliary_q: bool = False,
     baseline_candidate_id: str | None = None,
+    auxiliary_epochs: int = 50,
 ) -> dict[str, object]:
     """Load candidate-set files and train one shared MDN through policy + auxiliary phases."""
+    if auxiliary_epochs < 1:
+        raise ValueError('auxiliary_epochs must be positive')
     outcomes = candidate_set_directory_to_prepared_candidate_outcomes(
         data_dir,
         pattern=pattern,
@@ -123,6 +126,7 @@ def train_mdn_from_candidate_set_directory(
             random_seed=seed,
             use_ips=use_ips,
             use_doubly_robust=use_doubly_robust,
+            max_epochs=auxiliary_epochs,
             q_loss=q_loss,
             huber_delta=huber_delta,
         ),
@@ -326,6 +330,7 @@ def _restore_model_state(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train MDN from candidate-set data files.")
+    parser.add_argument("--auxiliary-epochs", type=int, default=50)
     parser.add_argument("--data-dir", type=str, default="data/mdn_candidate_sets")
     parser.add_argument("--pattern", type=str, default="*.npz")
     parser.add_argument("--baseline-candidate-id", default=None, help="Use this candidate from each context as its measured baseline")
@@ -347,6 +352,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     result = train_mdn_from_candidate_set_directory(
+        auxiliary_epochs=args.auxiliary_epochs,
         data_dir=args.data_dir,
         pattern=args.pattern,
         baseline_candidate_id=args.baseline_candidate_id,
