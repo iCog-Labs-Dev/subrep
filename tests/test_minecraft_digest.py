@@ -99,6 +99,15 @@ def test_real_entity_lines_are_categorized() -> None:
     assert observation["entities"][3]["health"] is None
 
 
+def test_a_zombie_villager_with_a_librarians_offers_is_still_the_zombie() -> None:
+    observation = _observation()
+    librarian_zombie = ZOMBIE.replace('"minecraft:farmer"}}', '"minecraft:librarian"}, Offers: {Recipes: []}}')
+    observation["entities"][2] = _entity_from_line(librarian_zombie)
+    payload = _digest_payload(observation)
+    assert payload["zombie"]["present"] and payload["zombie"]["profession"] == "minecraft:librarian"
+    assert "9,10,11,12" not in {villager["uuid"] for villager in payload["villagers"]}
+
+
 def test_the_zombie_villagers_cure_timer_is_read_and_required() -> None:
     observation = _observation()
     assert _digest_payload(observation)["zombie"]["conversion_time"] == -1

@@ -1086,8 +1086,13 @@ function findLibrarian(position) {
   ));
 }
 
+// The cheapest matching trade among the librarians and, once it is cured, the
+// former zombie villager, whose cure discount applies to its own offers only.
+// Only one trade window can be open, so each is read and closed, and the
+// cheapest villager's window is opened again.
 async function openLibrarianTrade(predicate) {
-  for (const position of LIBRARIAN_POSITIONS) {
+  let best = null;
+  for (const position of [...LIBRARIAN_POSITIONS, ZOMBIE_POSITION]) {
     const librarian = findLibrarian(position);
     if (!librarian) {
       continue;
@@ -1097,13 +1102,26 @@ async function openLibrarianTrade(predicate) {
       continue;
     }
     const window = await bot.openVillager(librarian);
-    const tradeIndex = window.trades.findIndex(predicate);
-    if (tradeIndex >= 0) {
-      return { window, trade: window.trades[tradeIndex], tradeIndex };
-    }
+    const trade = window.trades.find(predicate);
     window.close();
+    if (trade && (!best || trade.realPrice < best.price)) {
+      best = { librarian, position, price: trade.realPrice };
+    }
   }
-  return null;
+  if (!best) {
+    return null;
+  }
+  const movement = await moveNear(best.position[0], best.position[1], best.position[2], 3);
+  if (movement.status !== "ok") {
+    return null;
+  }
+  const window = await bot.openVillager(best.librarian);
+  const tradeIndex = window.trades.findIndex(predicate);
+  if (tradeIndex < 0) {
+    window.close();
+    return null;
+  }
+  return { window, trade: window.trades[tradeIndex], tradeIndex };
 }
 
 function isBookTrade(trade) {

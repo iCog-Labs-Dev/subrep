@@ -12,7 +12,7 @@ it back from the world:
 
 - Mission `village_defense_trade_v1`; dusk is tick `12000`, sunrise `23000`.
 - Four protected villagers at 20 health, two of them librarians.
-- One zombie villager.
+- One zombie villager, a librarian before it was zombified.
 - The player at the hall with health 20, food 14 and armor 4.
 - `wall_fraction=0.6`: six of the ten perimeter gaps hold closed gates.
 - `lit_fraction=0.3`: three of the ten light sample positions have block
@@ -68,7 +68,11 @@ geometry. `areas.json` is the source the code reads.
   solid roof, so it neither despawns (`PersistenceRequired`) nor burns at
   sunrise, and the bot can cure it from inside the hall. It has no name tag:
   the server labels a named entity by its name, and the digest recognises
-  the zombie villager by its type label.
+  the zombie villager by its type label. It keeps a librarian's profession,
+  experience and offers, so once cured it trades as the other librarians do.
+  The cure gives the curing player 125 gossip with it, which takes 6
+  emeralds off its 7-emerald book: this is the scenario's discount chain.
+  The conversion ends 3600 to 6000 ticks after the cure, as in the game.
 - Trade: each librarian sells one book for 7 emeralds and, for the
   simulator's `cheap_trade`, one lantern for 1 emerald (an apprentice
   librarian's trade in the game). Both use the game's 0.05 price multiplier,

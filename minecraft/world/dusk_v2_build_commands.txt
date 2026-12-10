@@ -158,7 +158,7 @@ wait 15
 /summon minecraft:villager 42 64 -7 {UUID:[I;1001,0,0,2],VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b,Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:7},sell:{id:"minecraft:book",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b},{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:lantern",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b}]}}
 /summon minecraft:villager 73 64 8 {UUID:[I;1001,0,0,3],VillagerData:{profession:"minecraft:farmer",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b}
 /summon minecraft:villager 83 64 8 {UUID:[I;1001,0,0,4],VillagerData:{profession:"minecraft:farmer",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b}
-/summon minecraft:zombie_villager 40 64 7 {UUID:[I;1001,0,0,5],VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"},Health:20f,PersistenceRequired:1b}
+/summon minecraft:zombie_villager 40 64 7 {UUID:[I;1001,0,0,5],VillagerData:{profession:"minecraft:librarian",level:2,type:"minecraft:plains"},Xp:10,Health:20f,PersistenceRequired:1b,Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:7},sell:{id:"minecraft:book",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b},{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:lantern",count:1},maxUses:999999,priceMultiplier:0.05f,xp:0,rewardExp:0b}]}}
 /kill @e[type=!minecraft:player,type=!minecraft:villager,type=!minecraft:zombie_villager]
 /weather clear
 /gamerule doWeatherCycle false

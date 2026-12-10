@@ -333,10 +333,11 @@ def _digest_payload(observation, bot_observation=None):
             and VILLAGE_BOUNDS["min"][2] <= position[2] <= VILLAGE_BOUNDS["max"][2]
         ) and entity_type != "player":
             continue
-        is_villager = entity["has_villager_data"] and (
+        is_zombie_villager = entity_type == "zombie_villager"
+        # A zombie villager keeps the villager data and offers it had before.
+        is_villager = not is_zombie_villager and entity["has_villager_data"] and (
             entity["has_offers"] or entity["has_gossips"]
         )
-        is_zombie_villager = entity_type == "zombie_villager"
         if is_villager or is_zombie_villager:
             if entity["health"] is None or entity["profession"] is None:
                 raise ValueError(
