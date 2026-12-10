@@ -616,10 +616,10 @@ def test_refused_step_is_logged():
 
 @pytest.mark.real_server
 def test_adapter_real_server_smoke():
-    if not os.environ.get("SUBREP_REAL_SERVER") or not os.environ.get("SUBREP_SIDECAR_TOKEN"):
+    if not os.environ.get("SUBREP_REAL_SERVER") or not os.environ.get("SUBREP_BOT_TOKEN"):
         pytest.skip("real Minecraft server is not configured")
     env = MinecraftVillageEnv(
-        sidecar=SidecarClient(token=os.environ["SUBREP_SIDECAR_TOKEN"]),
+        sidecar=SidecarClient(token=os.environ["SUBREP_BOT_TOKEN"]),
     )
     try:
         env.reset()

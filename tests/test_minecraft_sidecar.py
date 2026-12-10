@@ -141,7 +141,7 @@ def _live_client() -> SidecarClient:
     if _LIVE_CLIENT is None:
         _LIVE_CLIENT = SidecarClient(
             os.getenv("SUBREP_SIDECAR_URL", "http://127.0.0.1:25566"),
-            os.environ["SUBREP_SIDECAR_TOKEN"],
+            os.environ["SUBREP_BOT_TOKEN"],
         )
     return _LIVE_CLIENT
 
@@ -149,7 +149,7 @@ def _live_client() -> SidecarClient:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_observe() -> None:
@@ -161,7 +161,7 @@ def test_live_observe() -> None:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_gated_actions_do_not_move() -> None:
@@ -178,7 +178,7 @@ def test_live_gated_actions_do_not_move() -> None:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_move_hall() -> None:
@@ -190,7 +190,7 @@ def test_live_move_hall() -> None:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_bad_token() -> None:
@@ -205,7 +205,7 @@ def test_live_bad_token() -> None:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_unknown_action() -> None:
@@ -218,7 +218,7 @@ def test_live_unknown_action() -> None:
 @pytest.mark.real_server
 @pytest.mark.skipif(
     os.getenv("SUBREP_REAL_SERVER") != "1"
-    or not os.getenv("SUBREP_SIDECAR_TOKEN"),
+    or not os.getenv("SUBREP_BOT_TOKEN"),
     reason="requires a live bot",
 )
 def test_live_undefined_path_is_not_ok() -> None:
@@ -226,7 +226,7 @@ def test_live_undefined_path_is_not_ok() -> None:
         os.getenv("SUBREP_SIDECAR_URL", "http://127.0.0.1:25566") + "/chat",
         data=b"{}",
         method="POST",
-        headers={"X-SubRep-Token": os.environ["SUBREP_SIDECAR_TOKEN"]},
+        headers={"X-SubRep-Token": os.environ["SUBREP_BOT_TOKEN"]},
     )
     with pytest.raises(error.HTTPError) as raised:
         request.urlopen(http_request, timeout=5)

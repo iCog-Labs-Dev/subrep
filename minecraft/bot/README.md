@@ -84,8 +84,7 @@ python -m demo.run_village_real_nights --nights 5     # run and certify nights
 python -m demo.run_village_real_nights --gaps-only    # compare with the simulator
 ```
 
-`env.minecraft.live_verify` also reads `SUBREP_SIDECAR_TOKEN`; give it the same
-value. Each night restores the snapshot (about 55 to 75 seconds), then takes
+`env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
 about 9 seconds per step on the local server. A night's files are written to
 `demo/artifacts/village_real/` as soon as it ends and its step log to
 `minecraft/logs/<run_id>.jsonl`; both folders are ignored by git. An
