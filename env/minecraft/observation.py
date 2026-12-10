@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, Mapping, Tuple
 
 from env.minecraft import areas
-from village_sim.mission import VillageMission
+from village_sim.mission import VillageMission, VillageModelParams
 from village_sim.state import (
     RAID_LOST,
     RAID_NONE,
@@ -38,8 +38,8 @@ ITEM_TO_FIELD = {
     "carved_pumpkin": "pumpkins",
     "enchanted_book": "books",
     "book": "books",
-    "cooked_chicken": "food_items",
-    "cooked_beef": "food_items",
+    # The mission's food item: 6 hunger each, as VillageMission.food_item_value.
+    "cooked_mutton": "food_items",
 }
 _COUNT_FIELDS = (
     "emeralds",
@@ -142,6 +142,7 @@ def _bot_values(
         "position",
         "inventory",
         "armor",
+        "deaths",
         "effects",
         "light_samples",
         "fast_trading",
@@ -149,6 +150,13 @@ def _bot_values(
         if key not in data:
             raise ValueError("bot_observation is missing {}".format(key))
     health = float(_number(data["health"], "bot_observation.health"))
+    # A dead bot respawns with full health; any death since the reset ends the
+    # night as the simulator's player_health <= 0 does.
+    deaths = _number(data["deaths"], "bot_observation.deaths", True)
+    if deaths < 0:
+        raise ValueError("bot_observation.deaths must not be negative")
+    if deaths > 0:
+        health = 0.0
     food = float(_number(data["food"], "bot_observation.food"))
     position = _position(data["position"], "bot_observation.position")
     armor = float(_number(data["armor"], "bot_observation.armor"))
@@ -192,7 +200,9 @@ def _bot_values(
         if light < 0 or light > 15:
             raise ValueError("light sample level must be between 0 and 15")
         light_levels.append(light)
-    lit_fraction = sum(light_levels) / float(15 * len(light_levels))
+    # The share of sample positions a light source reaches (block light above 0),
+    # the same quantity as the simulator's lit share of the perimeter.
+    lit_fraction = sum(level > 0 for level in light_levels) / float(len(light_levels))
     return (
         health,
         food,
@@ -252,7 +262,7 @@ def _update_observed_state(
     protected_uuids = areas.protected_villager_uuids()
     state.world_tick = _number(world_tick, "world_tick", True)
     state.location = areas.location_of(position)
-    state.route_progress = _route_progress(position)
+    state.route_progress = _route_progress(position, state.location)
     state.player_health = health
     state.player_food = food
     state.armor = armor
@@ -293,11 +303,39 @@ def _update_observed_state(
         setattr(state, field, value)
 
 
-def _route_progress(position: Tuple[int, int, int]) -> float:
+def _route_progress(position: Tuple[int, int, int], location: str) -> float:
+    """Share of the route covered; 0 at the hall and the perimeter, as in the simulator."""
+    if location not in ("route", "settlement"):
+        return 0.0
     waypoints = areas.route_waypoints()
     first_x = waypoints[0][0]
     last_x = waypoints[-1][0]
     return max(0.0, min(1.0, (position[0] - first_x) / float(last_x - first_x)))
+
+
+def reputation_from_price(
+    price: int,
+    hero_of_the_village: bool,
+    cured_villagers: int,
+    mission: VillageMission,
+    params: VillageModelParams,
+) -> float:
+    """Reputation read back from a librarian's book price.
+
+    The game keeps reputation as villager gossip that a bot cannot read, so it
+    is recovered by inverting the simulator's pricing rule
+    (``VillageEnv.book_price``): price = base x hero factor - cure discount x
+    cured - slope x (reputation - 0.5). Prices are whole emeralds, so the
+    result moves in steps of 1/slope, and it is clamped to [0, 1] as in the
+    simulator. The bot reads the price only on ``buy_book`` and
+    ``cheap_trade``, so after a cure the reputation is stale until the next
+    trade.
+    """
+    if isinstance(price, bool) or not isinstance(price, int) or price < 1:
+        raise ValueError("book price must be a positive whole number of emeralds, got {!r}".format(price))
+    base = mission.base_book_price * (params.hero_price_factor if hero_of_the_village else 1.0)
+    reputation = 0.5 + (base - params.cure_price_discount * cured_villagers - price) / params.reputation_price_slope
+    return min(1.0, max(0.0, reputation))
 
 
 def build_start_state(
@@ -319,6 +357,7 @@ class StateTracker:
         start_state: VillageState,
         mission: VillageMission,
         zombie_uuid: str | None = None,
+        params: VillageModelParams | None = None,
     ) -> None:
         if not isinstance(start_state, VillageState):
             raise ValueError("start_state must be a VillageState")
@@ -327,6 +366,8 @@ class StateTracker:
         self._state = start_state.copy()
         self._mission = mission
         self._zombie_uuid = zombie_uuid
+        self._params = params or VillageModelParams()
+        self._raid_waves = self._params.raid_waves
 
     @property
     def state(self) -> VillageState:
@@ -347,7 +388,7 @@ class StateTracker:
             )
             self._state.world_tick = _number(world_tick, "world_tick", True)
             self._state.location = areas.location_of(position)
-            self._state.route_progress = _route_progress(position)
+            self._state.route_progress = _route_progress(position, self._state.location)
             self._state.player_health = health
             self._state.player_food = food
             self._state.armor = armor
@@ -358,11 +399,12 @@ class StateTracker:
                 setattr(self._state, field, value)
         else:
             previous_raid_active = self._state.raid_active
+            previous_raiders = self._state.raiders
             _update_observed_state(
                 self._state, digest_payload, bot_observation, world_tick
             )
             self._track_cure(digest_payload)
-            self._track_raid(previous_raid_active)
+            self._track_raid(previous_raid_active, previous_raiders)
             self._invalidate_contract_if_empty()
         return self.state
 
@@ -381,11 +423,25 @@ class StateTracker:
             self._state.cured_villagers += 1
             self._zombie_uuid = None
 
-    def _track_raid(self, previous_raid_active: bool) -> None:
+    def _track_raid(self, previous_raid_active: bool, previous_raiders: int) -> None:
+        """Follow the raid's waves as the simulator counts them.
+
+        The boss bar does not show the wave, so waves are counted from the raiders:
+        a raid starts with every wave left, and each time the raiders in bounds
+        drop to zero while the raid goes on, one wave is cleared. Waves are apart
+        by a pause longer than one step, so a cleared wave is always observed.
+        """
         state = self._state
         if state.raid_active and not previous_raid_active:
             state.raid_outcome = RAID_NONE
-            state.raid_waves_left = 0
+            state.raid_waves_left = self._raid_waves
+        elif (
+            state.raid_active
+            and previous_raiders > 0
+            and state.raiders == 0
+            and state.raid_waves_left > 1
+        ):
+            state.raid_waves_left -= 1
         elif previous_raid_active and not state.raid_active:
             if state.villagers_alive == 0:
                 state.raid_outcome = RAID_LOST
@@ -410,4 +466,11 @@ class StateTracker:
                 if "price" in result_data:
                     self._state.book_price = _number(
                         result_data["price"], "result.price", True
+                    )
+                    self._state.reputation = reputation_from_price(
+                        self._state.book_price,
+                        self._state.hero_of_the_village,
+                        self._state.cured_villagers,
+                        self._mission,
+                        self._params,
                     )

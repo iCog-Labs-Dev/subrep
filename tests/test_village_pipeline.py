@@ -20,7 +20,14 @@ from schemas.minecraft_objective_schema import VILLAGE_SYNTHETIC_OBJECTIVE_SCHEM
 from village_sim.contexts import PARTITIONS, option_contexts, partition_of, sample_partition_state
 from village_sim.mission import VillageMission
 from village_sim.motives import MOTIVE_NAMES
-from village_sim.options import CANDIDATE_OPTIONS, OPTIONS, SAFE_SPRINT_PATH_FOLLOW, TORCH_CORRIDOR
+from village_sim.options import (
+    CANDIDATE_OPTIONS,
+    GATE_THEN_ARCHER,
+    GOLEM_THEN_TORCHES,
+    OPTIONS,
+    SAFE_SPRINT_PATH_FOLLOW,
+    TORCH_CORRIDOR,
+)
 from village_sim.rollouts import return_scale
 
 
@@ -80,6 +87,11 @@ def test_some_options_are_admitted_and_some_rejected(run):
     admitted = [r for r in run["records"] if r["admitted"]]
     assert 0 < len(admitted) < len(run["records"])
     assert {r["gate_type"] for r in admitted} == {"CDS", "PDS"}
+
+
+def test_the_composite_defences_are_evaluated_with_enough_evidence(run):
+    evaluated = {r["skill_id"].split("@")[0] for r in run["records"] if r["pairs"] >= MIN_PAIRS}
+    assert {GOLEM_THEN_TORCHES.option_id, GATE_THEN_ARCHER.option_id} <= evaluated
 
 
 def test_skill_ids_name_an_option_and_a_partition(run):

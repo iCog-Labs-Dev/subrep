@@ -54,6 +54,7 @@ minecraft/server/logs/
 minecraft/server/*.log
 minecraft/server/eula.txt
 minecraft/server/.console_history
+minecraft/server/.subrep-reset.lock
 minecraft/server/banned-ips.json
 minecraft/server/banned-players.json
 minecraft/server/bukkit.yml
@@ -61,12 +62,12 @@ minecraft/server/commands.yml
 minecraft/server/help.yml
 minecraft/server/ops.json
 minecraft/server/permissions.yml
-minecraft/server/spigot.yml
 minecraft/server/usercache.json
 minecraft/server/version_history.json
 minecraft/server/whitelist.json
 minecraft/server/cache/
-minecraft/server/config/
+minecraft/server/config/*
+!minecraft/server/config/paper-world-defaults.yml
 minecraft/server/crash-reports/
 minecraft/server/libraries/
 minecraft/server/plugins/

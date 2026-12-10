@@ -10,36 +10,31 @@ from env.minecraft.adapter import MinecraftVillageEnv
 from env.minecraft.sidecar_client import SidecarClient
 
 
-GIVE_COMMANDS = (
-    '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-    "/give subrep_bot minecraft:bow 1",
-    "/give subrep_bot minecraft:arrow 8",
-    "/give subrep_bot minecraft:stick 16",
-    "/give subrep_bot minecraft:oak_fence_gate 4",
-    "/give subrep_bot minecraft:carved_pumpkin 1",
-)
+# Every action once, in an order where the simulator allows each: the hall
+# actions first, then the perimeter, then the route out, delivery and back.
 SWEEP_ACTIONS = (
     "wait",
-    "move_perimeter",
     "buy_book",
     "buy_book",
     "set_trade_hotkeys",
     "cheap_trade",
     "cure_villager",
-    "cure_villager",
     "craft_torches",
+    "eat",
+    "build_golem",
     "place_torch",
     "build_gate",
-    "build_golem",
-    "build_golem",
     "shoot",
-    "eat",
+    "move_hall",
+    "move_perimeter",
     "move_hall",
     "walk_route",
     "sprint_route",
     "sprint_route",
     "sprint_route",
+    "sprint_route",
     "deliver",
+    "return_route",
 )
 
 
@@ -56,10 +51,7 @@ def _sweep():
     run_id = None
     try:
         _, info = env.reset()
-        for command in GIVE_COMMANDS:
-            env.reset_manager.send_command(command)
         run_id = info["run_id"]
-        print("run 1 missing_start_items:", info["missing_start_items"])
         print("run 1:", run_id)
         for action in SWEEP_ACTIONS:
             started = time.monotonic()

@@ -36,7 +36,7 @@ def artifacts(tmp_path_factory):
 def test_every_artifact_is_loaded_and_missing_ones_are_none(artifacts):
     assert artifacts["manifest"]["counts"]["evaluated"] == 4
     assert artifacts["admission_report"]["total_attempted"] == 4
-    assert set(artifacts["nights"]) == {"calm_dusk", "raid_at_dusk"}
+    assert set(artifacts["nights"]) == {"calm_dusk", "raid_at_dusk", "patrol_at_dusk"}
     assert artifacts["mdn"] is None
 
 
@@ -50,7 +50,7 @@ def test_the_certification_matrix_has_a_cell_per_option_and_situation(artifacts)
 
 def test_policy_comparison_covers_every_scenario_and_policy(artifacts):
     rows = policy_comparison(artifacts["night_report"])
-    assert len(rows) == 2 * 4
+    assert len(rows) == 3 * 4
     assert all(set(MOTIVE_NAMES) <= set(row) for row in rows)
 
 

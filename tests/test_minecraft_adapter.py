@@ -29,12 +29,11 @@ class FakeSidecar:
             "health": 20,
             "food": 14,
             "armor": 4,
+            "deaths": 0,
             "effects": [],
             "light_samples": [
-                {"position": [68, 64, 1], "light": 4},
-                {"position": [70, 64, 1], "light": 5},
-                {"position": [68, 64, 4], "light": 4},
-                {"position": [70, 64, 4], "light": 5},
+                {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}
+                for index in range(10)
             ],
             "raid_active": False,
             "fast_trading": False,
@@ -44,9 +43,14 @@ class FakeSidecar:
                 {"id": "minecraft:charcoal", "count": 2},
                 {"id": "minecraft:coal", "count": 4},
                 {"id": "minecraft:iron_block", "count": 4},
-                {"id": "minecraft:pumpkin", "count": 1},
-                {"id": "minecraft:cooked_beef", "count": 3},
+                {"id": "minecraft:carved_pumpkin", "count": 1},
+                {"id": "minecraft:cooked_mutton", "count": 3},
                 {"id": "minecraft:golden_apple", "count": 1},
+                {"id": "minecraft:splash_potion", "count": 1},
+                {"id": "minecraft:bow", "count": 1},
+                {"id": "minecraft:arrow", "count": 8},
+                {"id": "minecraft:stick", "count": 16},
+                {"id": "minecraft:oak_fence_gate", "count": 4},
             ],
         }
 
@@ -229,7 +233,7 @@ def close_env(env):
     env._digest_patch.stop()
 
 
-def test_reset_returns_dusk_state_and_missing_items():
+def test_reset_returns_dusk_state():
     env, _ = make_env(run_id="reset-state")
     try:
         state, info = env.reset()
@@ -239,13 +243,25 @@ def test_reset_returns_dusk_state_and_missing_items():
         assert state.books == 0
         assert state.reputation == 0.5
         assert state.task_status == "open"
-        assert info["snapshot_id"] == "dusk_v1"
+        assert info["snapshot_id"] == "dusk_v2"
         assert info["digest"]
         assert info["seed"] == 987654321
-        assert info["missing_start_items"] == [
-            "splash_potion", "bow", "arrow", "stick",
-            "oak_fence_gate", "carved_pumpkin",
-        ]
+        assert state.cure_kits == 1
+        assert state.pumpkins == 1
+    finally:
+        close_env(env)
+
+
+def test_reset_fails_when_the_start_kit_is_incomplete():
+    sidecar = FakeSidecar()
+    sidecar.observation["inventory"] = [
+        entry for entry in sidecar.observation["inventory"] if entry["id"] != "minecraft:bow"
+    ]
+    env, _ = make_env(sidecar=sidecar, run_id="no-bow")
+    try:
+        with pytest.raises(RuntimeError, match="missing start kit items: bow"):
+            env.reset()
+        assert sidecar.emergency_stopped
     finally:
         close_env(env)
 
@@ -537,6 +553,25 @@ def test_delivery_is_scored_before_100_tick_wait_reaches_sunrise():
     finally:
         close_env(env)
 
+
+class PricedSidecar(FakeSidecar):
+    """Reports the librarian's book price after a cheap trade, as the bot does."""
+
+    def act(self, action, **kwargs):
+        response = super().act(action, **kwargs)
+        return dict(response, book_price=6) if action == "cheap_trade" else response
+
+
+def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
+    env, sidecar = make_env(sidecar=PricedSidecar(), run_id="cheap-trade")
+    try:
+        env.reset()
+        env.step("cheap_trade")
+        assert sidecar.actions == ["cheap_trade"]
+        assert env.state.book_price == 6
+        assert env.state.reputation == pytest.approx(0.5 + 1 / 3)
+    finally:
+        close_env(env)
 
 def test_link_failure_stops_sidecar():
     sidecar = RaisingSidecar()

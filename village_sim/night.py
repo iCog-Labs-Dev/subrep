@@ -21,6 +21,11 @@ At each decision point the agent observes the world state x and:
    shows what the gates prevent);
 5. runs the chosen option in the world until it terminates.
 
+The world is the simulator by default, or the real server: the simulator
+always predicts (step 2) and the world only executes (step 5). A world that
+restores saved snapshots instead of accepting a state is reset with
+``reset_options``, such as ``{"snapshot_id": "dusk_v2"}``.
+
 Options are judged over the rest of the night (option, then the baseline until
 sunrise). The night always runs to sunrise, after delivery too, unless the
 player dies or the contract fails first.
@@ -390,10 +395,23 @@ class NightRunner:
         skill_id, score = select_best_candidate(records, view.weights)
         return skill_id.split("@")[0], score
 
-    def run(self, seed: int, start: VillageState | None = None) -> NightResult:
-        """Run one night in a world seeded with ``seed``."""
-        world = _EventLog(VillageEnv())
-        state, _ = world.reset(seed=seed, options={"state": start} if start is not None else None)
+    def run(
+        self,
+        seed: int,
+        start: VillageState | None = None,
+        world=None,
+        reset_options: dict | None = None,
+    ) -> NightResult:
+        """Run one night in a world seeded with ``seed``.
+
+        ``world`` executes the chosen options (a fresh simulator by default). It
+        starts from ``start`` when given, or from ``reset_options`` for a world
+        that restores snapshots; the two cannot be combined.
+        """
+        if start is not None and reset_options is not None:
+            raise ValueError("give either a start state or reset_options, not both")
+        world = _EventLog(world if world is not None else VillageEnv())
+        state, _ = world.reset(seed=seed, options={"state": start} if start is not None else reset_options)
         created = datetime.now(timezone.utc).isoformat(timespec="seconds")
         decisions: list[Decision] = []
         audit: list[Certificate] = []

@@ -154,7 +154,49 @@ def test_the_night_report_compares_policies_at_sunrise(tmp_path):
         assert report["scenarios"][scenario]["wait"]["delivered_rate"] == 0.0
         for name in ("night_{}.json", "night_{}_certificates.metta", "night_{}_evidence.jsonl"):
             assert (tmp_path / name.format(scenario)).stat().st_size > 0
-    assert "First SubRep night" in out["report_md"].read_text(encoding="utf-8")
+    for scenario in SCENARIOS:
+        cells = report["scenarios"][scenario]
+        assert cells["ungated"]["gate_changed_decisions"] == 0
+        for policy in POLICIES:
+            assert 0 <= cells[policy]["gate_changed_decisions"] <= cells[policy]["decisions"]
+        assert cells["subrep"]["decisions"] > 0 and cells["subrep_mdn"]["decisions"] > 0
+    markdown = out["report_md"].read_text(encoding="utf-8")
+    assert "First SubRep night" in markdown and "Ungated pick" in markdown and "Gate changed" in markdown
+
+
+def test_the_walkthrough_starts_at_dusk_with_a_patrol_and_no_raid():
+    from demo.run_village_night import PATROL_SIZE, SCENARIOS
+
+    start = SCENARIOS["patrol_at_dusk"]()
+    assert partition_of(start) == "dusk"
+    assert start.hostiles == PATROL_SIZE and not start.raid_active and not start.bad_omen
+    assert SCENARIOS["patrol_at_dusk"]() == start
+
+
+def _decision(assessments, chosen):
+    from village_sim.night import Assessment, Decision
+
+    return Decision(
+        index=0, world_tick=12000, partition="dusk", weight_source="scenario", weights=(1 / 6,) * 6,
+        support_values=None, chosen=chosen, score=None, steps=1, payoff=0.0, events=(),
+        phi_before=(0.0,) * 6, phi_after=(0.0,) * 6,
+        assessments=tuple(
+            Assessment(option_id=o, gate=g, mean_delta_r=0.0, mean_delta_n=(0.0,) * 6, lower_bound=0.0,
+                       mean_option_steps=1.0, score=score)
+            for o, g, score in assessments
+        ),
+    )
+
+
+def test_the_report_names_the_admitting_gate_and_the_ungated_pick():
+    from demo.run_village_night import _chosen_gate, _ungated_choice
+
+    decision = _decision([("risky_v1", None, 0.5), ("safe_v1", "PDS", 0.2)], chosen="safe_v1")
+    assert _ungated_choice(decision) == "risky_v1"
+    assert _chosen_gate(decision) == "PDS"
+    waiting = _decision([("risky_v1", None, -0.1)], chosen="protected_wait_v1")
+    assert _ungated_choice(waiting) == "protected_wait_v1"
+    assert _chosen_gate(waiting) == ""
 
 
 def test_training_the_village_mdn_saves_a_checkpoint_and_manifest(tmp_path):
@@ -320,3 +362,54 @@ def test_without_a_store_or_a_region_the_weights_are_left_as_they_are():
     assert stored.grow_region(dusk_state(), schedule) is schedule
     with pytest.raises(ValueError):
         NightRunner(weight_store=WeightSetStore(num_objectives=2))
+
+
+class _SnapshotWorld:
+    """A world that, like the real server, restores a saved snapshot and refuses a state."""
+
+    SNAPSHOTS = {"dusk_v2": dusk_state}
+
+    def __init__(self):
+        from village_sim.env import VillageEnv
+
+        self.env = VillageEnv()
+        self.resets = []
+
+    @property
+    def metadata(self):
+        return self.env.metadata
+
+    @property
+    def mission(self):
+        return self.env.mission
+
+    @property
+    def state(self):
+        return self.env.state
+
+    def reset(self, seed=None, options=None):
+        if not options or "state" in options:
+            raise ValueError("this world only restores snapshots")
+        self.resets.append(options["snapshot_id"])
+        return self.env.reset(seed=seed, options={"state": self.SNAPSHOTS[options["snapshot_id"]]()})
+
+    def step(self, action):
+        return self.env.step(action)
+
+    def close(self):
+        pass
+
+
+def test_a_night_runs_unchanged_in_a_world_that_restores_snapshots():
+    runner = NightRunner(model_seeds=3)
+    world = _SnapshotWorld()
+    real = runner.run(seed=2, world=world, reset_options={"snapshot_id": "dusk_v2"})
+    simulated = runner.run(seed=2, start=dusk_state())
+    assert world.resets == ["dusk_v2"]
+    assert [(d.chosen, d.steps, d.events) for d in real.decisions] ==         [(d.chosen, d.steps, d.events) for d in simulated.decisions]
+    assert real.final_state == simulated.final_state
+
+
+def test_a_night_refuses_a_start_state_together_with_reset_options():
+    with pytest.raises(ValueError, match="not both"):
+        NightRunner(model_seeds=3).run(seed=0, start=dusk_state(), reset_options={"snapshot_id": "dusk_v2"})

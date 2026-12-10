@@ -55,9 +55,9 @@ def test_dynamic_block_probe_commands_are_exact_allowlisted_strings(tmp_path: Pa
         tmp_path / "server", tmp_path / "snapshot", tmp_path / "manifest.json"
     )
     manager._process = FakeProcess()
-    manager.send_command("execute if block 60 64 -8 minecraft:oak_fence_gate")
+    manager.send_command("execute if block 52 64 -12 minecraft:oak_fence_gate")
     with pytest.raises(ValueError, match="not allowlisted"):
-        manager.send_command("execute if block 60 64 -8 minecraft:diamond_block")
+        manager.send_command("execute if block 52 64 -12 minecraft:diamond_block")
 
 
 def test_query_game_tick_reads_server_clock(tmp_path: Path, monkeypatch) -> None:
@@ -251,3 +251,45 @@ def test_reset_lock_rejects_concurrent_reset(tmp_path: Path) -> None:
     finally:
         fcntl.flock(held.fileno(), fcntl.LOCK_UN)
         held.close()
+
+
+def _fake_bot(monkeypatch, script: str) -> None:
+    """Make the bot launch run a small Python script instead of node."""
+    import subprocess
+    import sys
+
+    import env.minecraft.reset_manager as reset_manager_module
+
+    real_popen = subprocess.Popen
+
+    def popen(command, **kwargs):
+        return real_popen([sys.executable, "-c", script], **kwargs)
+
+    monkeypatch.setattr(reset_manager_module.subprocess, "Popen", popen)
+    monkeypatch.setenv("SUBREP_BOT_TOKEN", "test-token")
+
+
+def test_bot_exit_before_spawn_reports_its_output(tmp_path: Path, monkeypatch) -> None:
+    _fake_bot(monkeypatch, "print('Error: listen EADDRINUSE 127.0.0.1:25566'); raise SystemExit(3)")
+    manager = ResetManager(tmp_path / "server", tmp_path / "snapshot", tmp_path / "manifest.json")
+
+    with pytest.raises(RuntimeError, match="exit code 3.*EADDRINUSE"):
+        manager._start_bot()
+
+
+def test_bot_output_after_spawn_is_drained(tmp_path: Path, monkeypatch) -> None:
+    # More output than a pipe buffer holds: an undrained bot would block on write.
+    _fake_bot(
+        monkeypatch,
+        "import sys\n"
+        "print('Bot spawned at world spawn', flush=True)\n"
+        "for index in range(20000):\n"
+        "    print('line', index, 'x' * 40)\n"
+        "print('last line', flush=True)\n",
+    )
+    manager = ResetManager(tmp_path / "server", tmp_path / "snapshot", tmp_path / "manifest.json")
+    manager._start_bot()
+    try:
+        assert manager._bot_process.wait(timeout=30) == 0
+    finally:
+        manager._stop_bot()

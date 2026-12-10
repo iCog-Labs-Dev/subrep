@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+import pytest
+
 from env.minecraft import areas
 from env.minecraft.digest import (
     AREAS_PATH,
@@ -11,6 +13,7 @@ from env.minecraft.digest import (
     _probe_block,
     canonical_digest_payload,
     digest_for,
+    observe,
 )
 
 
@@ -133,7 +136,7 @@ def test_digest_counts_hostiles_and_raiders_in_village_bounds() -> None:
             _entity_from_line(
                 '[12:00:00 INFO]: Zombie has the following entity data: '
                 '{id: "minecraft:zombie", UUID: [I; 1, 0, 0, 3], '
-                'Pos: [59.0d, 64.0d, 0.0d], Health: 20.0f}'
+                'Pos: [33.0d, 64.0d, 0.0d], Health: 20.0f}'
             ),
         ]
     )
@@ -143,3 +146,21 @@ def test_digest_counts_hostiles_and_raiders_in_village_bounds() -> None:
     assert payload["hostile_count"] == 1
     assert payload["raider_count"] == 1
     assert payload["raid_active"] is True
+
+
+def test_observe_reports_a_missing_delivery_chest(monkeypatch) -> None:
+    class FakeManager:
+        def send_command(self, command):
+            pass
+
+    monkeypatch.setattr("env.minecraft.digest._collect_batch", lambda manager, silence: [LIBRARIAN])
+    monkeypatch.setattr(
+        "env.minecraft.digest._probe_block",
+        lambda manager, position: {"id": "minecraft:air", "items": []},
+    )
+    monkeypatch.setattr(
+        "env.minecraft.digest._read_until",
+        lambda manager, predicate, timeout: "[12:00:00 INFO]: The target block is not a block entity",
+    )
+    with pytest.raises(ValueError, match="delivery chest is missing"):
+        observe(FakeManager())

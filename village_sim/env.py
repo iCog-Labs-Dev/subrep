@@ -59,9 +59,13 @@ ACTIONS = (
     "set_trade_hotkeys",
     "shoot",
     "eat",
+    "return_route",
 )
 
 TORCHES_PER_FUEL = 4
+# Float slack so return_route reaches the hall after exactly route_steps steps.
+# The outbound walk does not use it, so walking out can take one step more.
+ROUTE_END_TOLERANCE = 1e-9
 IRON_BLOCKS_PER_GOLEM = 4
 
 
@@ -155,6 +159,10 @@ class VillageEnv:
                 "sprinting needs the player at the hall or on the route with food above 6",
             ),
             "deliver": (s.location == "settlement" and s.books > 0, "deliver needs books at the settlement"),
+            "return_route": (
+                s.location in ("route", "settlement"),
+                "return_route needs the player on the route or at the settlement",
+            ),
             "craft_torches": (s.charcoal + s.coal > 0, "craft_torches needs charcoal or coal"),
             "place_torch": (
                 s.location == "perimeter" and s.torches > 0,
@@ -199,6 +207,14 @@ class VillageEnv:
             progress = s.route_progress if s.location == "route" else 0.0
             s.route_progress = min(1.0, progress + 1.0 / steps)
             s.location = "settlement" if s.route_progress >= 1.0 else "route"
+        elif action == "return_route":
+            progress = 1.0 if s.location == "settlement" else s.route_progress
+            s.route_progress = max(0.0, progress - 1.0 / m.route_steps)
+            if s.route_progress <= ROUTE_END_TOLERANCE:
+                s.route_progress = 0.0
+                s.location = "hall"
+            else:
+                s.location = "route"
         elif action == "deliver":
             s.books_delivered += s.books
             s.books = 0

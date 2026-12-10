@@ -7,19 +7,36 @@ npm ci
 SUBREP_BOT_TOKEN=test-token-123 node index.js
 ```
 
-The bot connects to `127.0.0.1:25565` as `subrep_bot` using Minecraft
-`1.21.8`. Its authenticated JSON API listens only on
+The bot connects to the server named in the server profile
+(`minecraft/server/profile.json`, or the path in `SUBREP_SERVER_PROFILE`),
+with the profile's login mode and player name, using Minecraft `1.21.8`.
+The free profile is `127.0.0.1:25565`, offline login, player `subrep_bot`.
+A Microsoft login (the paid server) also needs `SUBREP_BOT_ACCOUNT`, the
+account to log in with, and `SUBREP_BOT_AUTH_CACHE`, a token cache directory
+outside the repository; the bot stops if the account's player name differs
+from the profile's. The first Microsoft login needs a person: run the bot
+once by hand in a terminal with the same environment, enter the device code
+it prints, and stop it after it spawns. The token is then cached in
+`SUBREP_BOT_AUTH_CACHE`. Started by the reset manager, which nobody watches,
+the bot exits with that instruction instead of waiting for a code. Its
+authenticated JSON API listens only on
 `127.0.0.1:25566`. Every request must include `X-SubRep-Token` matching
 the required `SUBREP_BOT_TOKEN` environment variable.
 
 Endpoints:
 
-- `POST /observe` returns position, health, food, and inventory.
+- `POST /observe` returns position, health, food, armor, inventory, light
+  samples and `deaths`, the number of times the bot died since it joined; the
+  environment treats any death as health 0, because a respawned bot is at full
+  health again. The block light at each sample is computed from the blocks
+  around it, as the game computes it: the server does not send a bot the light
+  changes near it, so light read from the bot's chunks goes stale once a torch
+  is placed.
 - `POST /act` accepts `{"action":"wait"}`, `{"action":"move_hall"}`,
   or `{"action":"move_perimeter"}`.
 - `POST /stop` disconnects the bot and exits.
-- `GET /health` and `GET /status` report spawn health, offline authentication,
-  and the current run-token expiry.
+- `GET /health` and `GET /status` report spawn health, the profile's login
+  mode and id, and the current run-token expiry.
 
 Requests may include `message_id`, `snapshot_id`, and `world_tick`. A
 `message_id` is accepted once per bot run; replayed IDs return HTTP 409.
@@ -30,12 +47,19 @@ Action gate:
 
 | Actions | Response |
 | --- | --- |
-| `wait`, `move_hall`, `move_perimeter` | Working |
-| `walk_route`, `sprint_route`, `deliver`, `craft_torches`, `place_torch`, `build_gate`, `build_golem`, `buy_book`, `cheap_trade`, `cure_villager`, `set_trade_hotkeys`, `shoot`, `eat` | HTTP 200 with `status: "not_implemented"` |
+| `wait`, `move_hall`, `move_perimeter`, `walk_route`, `sprint_route`, `return_route`, `deliver`, `craft_torches`, `place_torch`, `build_gate`, `build_golem`, `buy_book`, `cheap_trade`, `cure_villager`, `set_trade_hotkeys`, `shoot`, `eat` | Working |
 | Anything else, such as `fly` | HTTP 400 with `status: "error"` and `reason: "unknown_action"` |
 
-The bot spawns at world spawn `(0, 64, 0)`. `move_hall` targets
-`(40, 64, 0)`, the hall player start from `minecraft/world/areas.json`.
-`move_perimeter` targets `(68, 64, 1)`, a clear interior point. Movement
-waits up to 30 seconds. Requests are limited to 10 per second and bodies
+The bot spawns at world spawn `(0, 64, 0)`, and the setup plugin moves it to
+`(40, 64, 0)`, the hall player start from `minecraft/world/areas.json`. The
+hall is a closed shelter with a door at `hall.door`. The bot opens it to leave
+and to come back, and closes it behind itself each time; `move_hall` and the
+last step of `return_route` end at the player start. `move_perimeter`, and
+`build_golem` when the bot is elsewhere, go to the square in front of
+`golem_spot`. A gate that `build_gate` puts in a gap the road passes through
+is opened and closed the same way on every walk past it; `build_gate` fills
+the other gaps first. The road counts as the route, not the perimeter, so the
+light samples and torch spots are kept off it. A `cheap_trade` reports
+`book_price`, read from a librarian's offers after the trade. Movement waits
+up to 30 seconds. Requests are limited to 10 per second and bodies
 are limited to 1 MB.

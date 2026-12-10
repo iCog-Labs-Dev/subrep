@@ -25,4 +25,4 @@ def test_bot_protocol_has_limits_replay_and_health_surfaces() -> None:
     assert "seenMessageIds" in source
     assert '"/health"' in source
     assert '"/status"' in source
-    assert 'auth: "offline"' in source
+    assert "auth: PROFILE.bot_auth" in source

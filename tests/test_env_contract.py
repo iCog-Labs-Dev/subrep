@@ -76,12 +76,11 @@ def _minecraft_observation():
         "health": 20,
         "food": 14,
         "armor": 4,
+        "deaths": 0,
         "effects": [],
         "light_samples": [
-            {"position": [68, 64, 1], "light": 4},
-            {"position": [70, 64, 1], "light": 5},
-            {"position": [68, 64, 4], "light": 4},
-            {"position": [70, 64, 4], "light": 5},
+            {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}
+            for index in range(10)
         ],
         "raid_active": False,
         "fast_trading": False,
@@ -91,9 +90,14 @@ def _minecraft_observation():
             {"id": "minecraft:charcoal", "count": 2},
             {"id": "minecraft:coal", "count": 4},
             {"id": "minecraft:iron_block", "count": 4},
-            {"id": "minecraft:pumpkin", "count": 1},
-            {"id": "minecraft:cooked_beef", "count": 3},
+            {"id": "minecraft:carved_pumpkin", "count": 1},
+            {"id": "minecraft:cooked_mutton", "count": 3},
             {"id": "minecraft:golden_apple", "count": 1},
+            {"id": "minecraft:splash_potion", "count": 1},
+            {"id": "minecraft:bow", "count": 1},
+            {"id": "minecraft:arrow", "count": 8},
+            {"id": "minecraft:stick", "count": 16},
+            {"id": "minecraft:oak_fence_gate", "count": 4},
         ],
     }
 

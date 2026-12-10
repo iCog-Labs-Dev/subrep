@@ -85,6 +85,7 @@ def _validate_payload(payload: Dict[str, Any]) -> None:
         "health",
         "food",
         "armor",
+        "deaths",
         "effects",
         "light_samples",
         "raid_active",
@@ -99,6 +100,9 @@ def _validate_payload(payload: Dict[str, Any]) -> None:
     armor = payload["armor"]
     if isinstance(armor, bool) or not isinstance(armor, Number) or armor < 0:
         raise TelemetryError("armor must be a non-negative number")
+    deaths = payload["deaths"]
+    if isinstance(deaths, bool) or not isinstance(deaths, int) or deaths < 0:
+        raise TelemetryError("deaths must be a non-negative integer")
     _effects(payload["effects"])
     _light_samples(payload["light_samples"])
     if not isinstance(payload["raid_active"], bool):

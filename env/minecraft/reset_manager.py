@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -14,18 +15,14 @@ import sys
 import threading
 import time
 
+from env.minecraft.server_profile import PROFILE_ENV, load_profile, profile_path, sync_online_mode
+
 
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 ALLOWED_CONSOLE_COMMANDS = frozenset(
     {
-        '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-        "/give subrep_bot minecraft:bow 1",
-        "/give subrep_bot minecraft:arrow 8",
-        "/give subrep_bot minecraft:stick 16",
-        "/give subrep_bot minecraft:oak_fence_gate 4",
-        "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
         "tick unfreeze",
@@ -131,17 +128,13 @@ BLOCK_PROBE_COMMANDS = frozenset(
     if position != _chest_position
     for block_id in BLOCK_PROBE_IDS
 )
+# Bot output lines kept for error messages.
+BOT_OUTPUT_LINES = 20
 TICK_STEP_COMMANDS = frozenset(
     "tick step {}".format(ticks) for ticks in range(1, 101)
 )
 ALLOWED_CONSOLE_COMMANDS = frozenset(
     {
-        '/give subrep_bot minecraft:splash_potion[minecraft:potion_contents={potion:"minecraft:weakness"}] 1',
-        "/give subrep_bot minecraft:bow 1",
-        "/give subrep_bot minecraft:arrow 8",
-        "/give subrep_bot minecraft:stick 16",
-        "/give subrep_bot minecraft:oak_fence_gate 4",
-        "/give subrep_bot minecraft:carved_pumpkin 1",
         "stop",
         "tick freeze",
         "tick unfreeze",
@@ -156,8 +149,8 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SERVER_DIR = DEFAULT_ROOT / "minecraft" / "server"
-DEFAULT_SNAPSHOT_DIR = DEFAULT_SERVER_DIR / "snapshots" / "dusk_v1"
-DEFAULT_MANIFEST_PATH = DEFAULT_ROOT / "minecraft" / "world" / "dusk_v1_snapshot_manifest.json"
+DEFAULT_SNAPSHOT_DIR = DEFAULT_SERVER_DIR / "snapshots" / "dusk_v2"
+DEFAULT_MANIFEST_PATH = DEFAULT_ROOT / "minecraft" / "world" / "dusk_v2_snapshot_manifest.json"
 DEFAULT_BOT_DIR = DEFAULT_ROOT / "minecraft" / "bot"
 DEFAULT_BOT_ENTRY = DEFAULT_BOT_DIR / "index.js"
 TIME_READY_TIMEOUT = 120
@@ -197,7 +190,7 @@ def make_manifest(snapshot_dir, manifest_path):
     manifest = {
         "snapshot_name": snapshot_dir.name,
         "source_files": [
-            "minecraft/world/dusk_v1_build_commands.txt",
+            "minecraft/world/dusk_v2_build_commands.txt",
             "minecraft/world/areas.json",
         ],
         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -269,7 +262,11 @@ class ResetManager:
         manifest_path=DEFAULT_MANIFEST_PATH,
         bot_dir=DEFAULT_BOT_DIR,
         bot_entry=DEFAULT_BOT_ENTRY,
+        server_profile=None,
     ):
+        self.profile_path = profile_path(server_profile)
+        self.profile = load_profile(self.profile_path)
+        self.allowed_commands = ALLOWED_CONSOLE_COMMANDS
         self.server_dir = Path(server_dir).resolve()
         self.snapshot_dir = Path(snapshot_dir).resolve()
         self.manifest_path = Path(manifest_path).resolve()
@@ -291,7 +288,7 @@ class ResetManager:
         self._output_thread = None
 
     def send_command(self, cmd):
-        if cmd not in ALLOWED_CONSOLE_COMMANDS:
+        if cmd not in self.allowed_commands:
             raise ValueError("command is not allowlisted: {!r}".format(cmd))
         if self._process is None or self._process.poll() is not None:
             raise RuntimeError("server process is not running")
@@ -416,22 +413,42 @@ class ResetManager:
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            env=dict(os.environ),
+            env=dict(os.environ, **{PROFILE_ENV: str(self.profile_path)}),
         )
         deadline = time.monotonic() + 60
         stdout = self._bot_process.stdout
+        recent = collections.deque(maxlen=BOT_OUTPUT_LINES)
         while time.monotonic() < deadline:
             remaining = max(0.0, deadline - time.monotonic())
             ready, _, _ = select.select([stdout], [], [], remaining)
             if not ready:
                 break
             line = stdout.readline()
+            if line:
+                recent.append(line.rstrip())
             if "Bot spawned at world spawn" in line:
+                # Keep reading, or a full pipe would block the bot's next write.
+                threading.Thread(
+                    target=self._drain_bot_output, args=(stdout, recent), daemon=True
+                ).start()
                 return
-            if self._bot_process.poll() is not None:
-                raise RuntimeError("bot exited before spawning")
+            code = self._bot_process.poll()
+            if code is not None:
+                self._bot_process = None
+                raise RuntimeError(
+                    "bot exited before spawning (exit code {}): {}".format(
+                        code, " | ".join(recent)
+                    )
+                )
         self._stop_bot()
-        raise TimeoutError("timed out waiting for bot spawn")
+        raise TimeoutError(
+            "timed out waiting for bot spawn: {}".format(" | ".join(recent))
+        )
+
+    @staticmethod
+    def _drain_bot_output(stdout, recent):
+        for line in stdout:
+            recent.append(line.rstrip())
 
     def _stop_bot(self):
         if self._bot_process is None:
@@ -448,9 +465,11 @@ class ResetManager:
     def start(self):
         if self._process is not None and self._process.poll() is None:
             return
+        sync_online_mode(self.server_dir / "server.properties", self.profile)
         self._process = subprocess.Popen(
             ["./start.sh"],
             cwd=str(self.server_dir),
+            env=dict(os.environ, **{PROFILE_ENV: str(self.profile_path)}),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -484,8 +503,8 @@ class ResetManager:
         if (
             snapshot_id == self.snapshot_dir.name
             or (
-                snapshot_id == "dusk_v1"
-                and self.snapshot_dir.name != "dusk_v1"
+                snapshot_id == "dusk_v2"
+                and self.snapshot_dir.name != "dusk_v2"
             )
         ):
             return self.snapshot_dir, self.manifest_path

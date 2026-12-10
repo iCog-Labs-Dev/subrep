@@ -44,6 +44,7 @@ class FakeBotHandler(BaseHTTPRequestHandler):
                 "health": 20,
                 "food": 20,
                 "armor": 0,
+                "deaths": 0,
                 "effects": [],
                 "light_samples": [
                     {"position": [68, 64, 1], "light": 0},

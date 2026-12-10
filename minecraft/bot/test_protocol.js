@@ -34,6 +34,16 @@ function request(method, url, token, body) {
 
 async function main() {
   const mockDir = fs.mkdtempSync(path.join(os.tmpdir(), "subrep-bot-mock-"));
+  const areas = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "world", "areas.json"), "utf8"));
+  const librarianAt = areas.protected_villagers[0].position.join(", ");
+  const [doorX, doorY, doorZ] = areas.hall.door;
+  // A closed gate in the road's west wall gap, as after build_gate has closed it.
+  const roadZ = areas.route.waypoints[0][2];
+  const [gateX, gateY, gateZ] = areas.perimeter.gap_positions
+    .filter((position) => position[2] === roadZ)
+    .sort((left, right) => left[0] - right[0])[0];
+  const [standX, standY, standZ] = [areas.golem_spot[0], areas.golem_spot[1], areas.golem_spot[2] - 1];
+  const [sample0, sample1] = areas.light_sample_positions.map((position) => position.join(", "));
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -50,15 +60,47 @@ async function main() {
       },
     });
     bot._client = new EventEmitter();
+    bot.username = "protocol_bot";
     bot.entity = {
-      position: position(68, 64, -2),
-      attributes: {},
+      position: position(${librarianAt}),
+      attributes: {
+        "generic.armor": {
+          value: 0,
+          modifiers: [
+            { uuid: "minecraft:armor.boots", amount: 2, operation: 0 },
+            { uuid: "minecraft:armor.helmet", amount: 2, operation: 0 },
+          ],
+        },
+      },
       effects: {},
     };
     bot.health = 20;
     bot.food = 20;
     bot.time = { age: 12000 };
-    bot.registry = { effects: {} };
+    // A flat world: stone below y = 64 and air above, with a torch beside the
+    // first light sample and a torch two blocks from the second behind stone.
+    const [s0x, s0y, s0z] = [${sample0}];
+    const [s1x, s1y, s1z] = [${sample1}];
+    const AIR = 0;
+    const TORCH = 1;
+    const STONE = 2;
+    bot.registry = {
+      effects: {},
+      blocksByStateId: {
+        [AIR]: { emitLight: 0, filterLight: 0 },
+        [TORCH]: { emitLight: 14, filterLight: 0 },
+        [STONE]: { emitLight: 0, filterLight: 15 },
+      },
+    };
+    bot.world = {
+      getBlockStateId(point) {
+        if (point.y < 64) return STONE;
+        if (point.x === s0x && point.y === s0y && point.z === s0z + 1) return TORCH;
+        if (point.x === s1x + 2 && point.y === s1y && point.z === s1z) return TORCH;
+        if (point.x === s1x + 1 && point.y === s1y && point.z === s1z) return STONE;
+        return AIR;
+      },
+    };
     const items = [
       { name: "emerald", count: 20 },
       { name: "bow", count: 1 },
@@ -69,18 +111,30 @@ async function main() {
     bot.inventory = { items: () => items };
     const librarian = {
       name: "villager",
-      position: position(68, 64, -2),
+      position: position(${librarianAt}),
     };
     bot.entities = { librarian };
+    // A cheap trade raises reputation, so a reopened window shows a lower book price.
+    let bookPrice = 5;
     bot.openVillager = async () => {
       const window = {
         trades: [{
           outputs: [{ name: "book" }],
           inputs: [{ name: "emerald" }],
-          realPrice: 5,
+          realPrice: bookPrice,
+        }, {
+          outputs: [{ name: "lantern" }],
+          inputs: [{ name: "emerald" }],
+          realPrice: 1,
         }],
-        async trade() {
-          items.find((item) => item.name === "emerald").count -= 5;
+        async trade(index) {
+          const emerald = items.find((item) => item.name === "emerald");
+          if (index === 1) {
+            emerald.count -= 1;
+            bookPrice -= 1;
+            return;
+          }
+          emerald.count -= window.trades[0].realPrice;
           const book = items.find((item) => item.name === "book");
           if (book) book.count += 1;
           else items.push({ name: "book", count: 1 });
@@ -89,24 +143,91 @@ async function main() {
       };
       return window;
     };
-    bot.blockAt = () => ({ light: 0 });
+    let hallDoorOpen = false;
+    let roadGateOpen = false;
+    // Blocks the bot placed; a carved pumpkin on iron turns them into a golem
+    // at once, and the server then reports the pumpkin as not placed.
+    const placed = new Map();
+    let held = null;
+    bot.blockAt = (point) => {
+      if (point.x === ${doorX} && point.y === ${doorY} && point.z === ${doorZ}) {
+        return { name: "oak_door", getProperties: () => ({ open: hallDoorOpen }) };
+      }
+      if (point.x === ${gateX} && point.y === ${gateY} && point.z === ${gateZ}) {
+        return { name: "oak_fence_gate", getProperties: () => ({ open: roadGateOpen }) };
+      }
+      const key = \`\${point.x},\${point.y},\${point.z}\`;
+      if (placed.has(key)) return { ...placed.get(key), position: point };
+      return point.y < 64
+        ? { name: "stone", boundingBox: "block", position: point }
+        : { name: "air", boundingBox: "empty", position: point };
+    };
+    bot.equip = async (item) => { held = item.name; };
+    bot.placeBlock = async (reference, face) => {
+      const target = reference.position.plus(face);
+      items.find((item) => item.name === held).count -= 1;
+      if (held === "carved_pumpkin") {
+        placed.clear();
+        bot.entities.golem = { name: "iron_golem", position: position(target.x + 0.5, target.y - 2, target.z + 0.5) };
+        throw new Error("Server refused to place carved_pumpkin: the block is still air");
+      }
+      placed.set(\`\${target.x},\${target.y},\${target.z}\`, { name: held, boundingBox: "block" });
+    };
+    bot.activateBlock = async (block) => {
+      if (block.name === "oak_door") {
+        hallDoorOpen = !hallDoorOpen;
+        console.log(\`mock hall door open=\${hallDoorOpen}\`);
+      }
+      if (block.name === "oak_fence_gate") {
+        roadGateOpen = !roadGateOpen;
+        console.log(\`mock road gate open=\${roadGateOpen}\`);
+      }
+    };
+    // The mock pathfinder arrives at its goal at once.
+    bot.pathfinder = {
+      setMovements() {},
+      setGoal(goal) {
+        bot.entity.position = position(goal.x + 0.5, goal.y, goal.z + 0.5);
+        setImmediate(() => bot.emit("goal_reached"));
+      },
+      stop() {},
+    };
     bot.waitForChunksToLoad = async () => {};
-    bot.lookAt = async () => {};
+    // Walking forward lets 100 server ticks pass; the mock bot also arrives at
+    // once when it looks at a target up to 3 blocks away, as when it steps
+    // through a door or gate, and stays put on longer walks.
+    let lookTarget = null;
+    bot.lookAt = async (point) => { lookTarget = point; };
     bot.nearestEntity = () => null;
     bot.setControlState = (control, enabled) => {
       if (control === "forward" && enabled) {
+        const here = bot.entity.position;
+        if (lookTarget && Math.hypot(lookTarget.x - here.x, lookTarget.z - here.z) <= 3) {
+          bot.entity.position = position(lookTarget.x, here.y, lookTarget.z);
+          setImmediate(() => bot.emit("physicsTick"));
+        }
         bot.time.age += 100;
         bot.emit("time");
       }
     };
     bot.loadPlugin = () => {};
     bot.quit = () => bot.emit("end");
-    exports.createBot = () => { setImmediate(() => bot.emit("spawn")); return bot; };
+    exports.createBot = (options) => {
+      console.log(\`mock login username=\${options.username} auth=\${options.auth}\`);
+      if (process.env.MOCK_MSA_CODE) {
+        options.onMsaCode({ message: "mock device code" });
+      }
+      setImmediate(() => bot.emit("spawn"));
+      return bot;
+    };
   `);
   fs.writeFileSync(path.join(mockDir, "mineflayer-pathfinder", "index.js"), `
     exports.pathfinder = () => {};
     exports.Movements = function() {};
-    exports.goals = { GoalBlock: function() {} };
+    exports.goals = {
+      GoalBlock: function(x, y, z) { this.x = x; this.y = y; this.z = z; },
+      GoalNear: function(x, y, z) { this.x = x; this.y = y; this.z = z; },
+    };
   `);
   fs.writeFileSync(path.join(mockDir, "preload.js"), `
     const Module = require("module");
@@ -117,6 +238,15 @@ async function main() {
       return original.apply(this, arguments);
     };
   `);
+  const profilePath = path.join(mockDir, "profile.json");
+  fs.writeFileSync(profilePath, JSON.stringify({
+    profile_id: "protocol_test",
+    host: "127.0.0.1",
+    port: 25565,
+    online_mode: false,
+    bot_auth: "offline",
+    bot_username: "protocol_bot",
+  }));
   const token = "protocol-test-token";
   const child = spawn(process.execPath, ["index.js"], {
     cwd: __dirname,
@@ -125,9 +255,17 @@ async function main() {
       NODE_PATH: mockDir,
       NODE_OPTIONS: `--require ${path.join(mockDir, "preload.js")}`,
       SUBREP_BOT_TOKEN: token,
+      SUBREP_SERVER_PROFILE: profilePath,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  let childOutput = "";
+  child.stdout.on("data", (data) => { childOutput += data.toString(); });
+  const doorStates = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return [...childOutput.matchAll(/mock hall door open=(true|false)/g)].map((match) => match[1]);
+  };
+  const gateStates = () => [...childOutput.matchAll(/mock road gate open=(true|false)/g)].map((match) => match[1]);
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("bot did not start")), 5000);
@@ -167,6 +305,13 @@ async function main() {
     });
     assert.strictEqual(first.statusCode, 200);
     assert.strictEqual(first.body.book_price, 5);
+    assert.strictEqual(first.body.armor, 4);
+    // Light is computed from the blocks: 14 - 1 beside a torch, 14 - 4 around
+    // the stone in front of the second torch, and dark at the others.
+    assert.deepStrictEqual(
+      first.body.light_samples.map((sample) => sample.light),
+      [13, 10, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
     assert.strictEqual(first.body.book_bought, undefined);
     assert.strictEqual(first.body.inventory.find((item) => item.id === "book"), undefined);
 
@@ -235,6 +380,8 @@ async function main() {
     });
     assert.strictEqual(route.statusCode, 200);
     assert.strictEqual(route.body.status, "ok");
+    // Leaving the hall opens its door and closes it behind the bot.
+    assert.deepStrictEqual(await doorStates(), ["true", "false"]);
 
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const cure = await request("POST", `${base}/act`, token, {
@@ -250,7 +397,12 @@ async function main() {
       snapshot_id: "dusk_v1",
       world_tick: 12000,
     });
-    assert.strictEqual(golem.body.reason, "must_move_to_perimeter");
+    // From the road the bot walks to the golem spot itself, through the closed
+    // road gate, which it closes behind it, and builds the golem.
+    assert.strictEqual(golem.body.status, "ok");
+    assert.strictEqual(golem.body.inventory.find((item) => item.id === "iron_block").count, 0);
+    assert.strictEqual(golem.body.inventory.find((item) => item.id === "carved_pumpkin").count, 0);
+    assert.deepStrictEqual(gateStates(), ["true", "false"]);
     const shoot = await request("POST", `${base}/act`, token, {
       action: "shoot",
       message_id: "protocol-act-18",
@@ -258,13 +410,123 @@ async function main() {
       world_tick: 12000,
     });
     assert.strictEqual(shoot.body.reason, "no_hostile_target");
+    const goHome = await request("POST", `${base}/act`, token, {
+      action: "return_route",
+      message_id: "protocol-act-19",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(goHome.statusCode, 200);
+    assert.strictEqual(goHome.body.status, "ok");
+    // The mock bot does not move while walking, so it is still at the golem spot.
+    assert.deepStrictEqual(goHome.body.position, [standX, standY, standZ]);
+    const inside = await request("POST", `${base}/act`, token, {
+      action: "move_hall",
+      message_id: "protocol-act-20",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(inside.body.status, "ok");
+    // Back through the road gate and the hall door, closing both behind it.
+    assert.deepStrictEqual(gateStates(), ["true", "false", "true", "false"]);
+    assert.deepStrictEqual(await doorStates(), ["true", "false", "true", "false"]);
+    const outside = await request("POST", `${base}/act`, token, {
+      action: "move_perimeter",
+      message_id: "protocol-act-21",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(outside.body.status, "ok");
+    assert.deepStrictEqual(outside.body.position, [standX, standY, standZ]);
+    assert.deepStrictEqual(gateStates(), ["true", "false", "true", "false", "true", "false"]);
+    assert.deepStrictEqual(await doorStates(), ["true", "false", "true", "false", "true", "false"]);
+    const backInside = await request("POST", `${base}/act`, token, {
+      action: "move_hall",
+      message_id: "protocol-act-22",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(backInside.body.status, "ok");
+    const cheap = await request("POST", `${base}/act`, token, {
+      action: "cheap_trade",
+      message_id: "protocol-act-23",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(cheap.statusCode, 200);
+    assert.strictEqual(cheap.body.book_price, 4);
+    assert.strictEqual(cheap.body.inventory.find((item) => item.id === "emerald").count, 9);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));
   } finally {
     if (!child.killed) child.kill("SIGTERM");
+  }
+  try {
+    await checkStartGuards(mockDir, profilePath);
+  } finally {
     fs.rmSync(mockDir, { recursive: true, force: true });
   }
+}
+
+// Start the bot with extra environment and profile settings; resolve with its
+// exit code and output once it exits.
+function runBot(mockDir, profile, extraEnv) {
+  const profilePath = path.join(mockDir, "guard-profile.json");
+  fs.writeFileSync(profilePath, JSON.stringify(profile));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["index.js"], {
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        NODE_PATH: mockDir,
+        NODE_OPTIONS: `--require ${path.join(mockDir, "preload.js")}`,
+        SUBREP_BOT_TOKEN: "protocol-test-token",
+        SUBREP_SERVER_PROFILE: profilePath,
+        SUBREP_BOT_ACCOUNT: "",
+        SUBREP_BOT_AUTH_CACHE: "",
+        ...extraEnv,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let output = "";
+    child.stdout.on("data", (data) => { output += data.toString(); });
+    child.stderr.on("data", (data) => { output += data.toString(); });
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`bot did not exit: ${output}`));
+    }, 5000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, output });
+    });
+  });
+}
+
+async function checkStartGuards(mockDir, offlineProfilePath) {
+  const offline = JSON.parse(fs.readFileSync(offlineProfilePath, "utf8"));
+  const paid = { ...offline, online_mode: true, bot_auth: "microsoft" };
+  const noAccount = await runBot(mockDir, paid, {});
+  assert.strictEqual(noAccount.code, 1);
+  assert.match(noAccount.output, /needs SUBREP_BOT_ACCOUNT and SUBREP_BOT_AUTH_CACHE/);
+
+  const cacheInRepo = await runBot(mockDir, paid, {
+    SUBREP_BOT_ACCOUNT: "player@example.com",
+    SUBREP_BOT_AUTH_CACHE: path.join(__dirname, "auth-cache"),
+  });
+  assert.strictEqual(cacheInRepo.code, 1);
+  assert.match(cacheInRepo.output, /must be outside the repository/);
+
+  const outsideCache = path.join(mockDir, "auth-cache");
+  const firstSignIn = await runBot(mockDir, paid, {
+    SUBREP_BOT_ACCOUNT: "player@example.com",
+    SUBREP_BOT_AUTH_CACHE: outsideCache,
+    MOCK_MSA_CODE: "1",
+  });
+  assert.strictEqual(firstSignIn.code, 1);
+  assert.match(firstSignIn.output, /mock login username=player@example\.com auth=microsoft/);
+  assert.match(firstSignIn.output, /Microsoft sign-in is needed: run the bot once by hand/);
+  assert.doesNotMatch(firstSignIn.output, /mock device code/);
 }
 
 main().catch((error) => {

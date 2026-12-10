@@ -15,6 +15,9 @@ from env.minecraft.sidecar_client import SidecarClient
 from env.minecraft.step_log import StepLogger
 from env.minecraft.telemetry import validate_action_result, validate_observation
 
+# Start kit items the setup plugin gives that a reset must find on the bot.
+START_KIT_ITEMS = ("splash_potion", "bow", "arrow", "stick", "oak_fence_gate", "carved_pumpkin")
+
 
 class MinecraftVillageEnv:
     def __init__(
@@ -33,7 +36,7 @@ class MinecraftVillageEnv:
         self.reset_manager = reset_manager or ResetManager()
         self.run_id = run_id or str(uuid.uuid4())
         self._msg_counter = 0
-        self.snapshot_id = snapshot_id or "dusk_v1"
+        self.snapshot_id = snapshot_id or "dusk_v2"
         self._step_logger = StepLogger(self.run_id)
         self.state = None
         self._tracker = None
@@ -94,7 +97,7 @@ class MinecraftVillageEnv:
         options = options or {}
         self.snapshot_id = options.get("snapshot_id", self.snapshot_id)
         if self.snapshot_id is None:
-            self.snapshot_id = "dusk_v1"
+            self.snapshot_id = "dusk_v2"
         self.seed = seed
         self._world_tick = self.mission.dusk_tick
         try:
@@ -103,6 +106,10 @@ class MinecraftVillageEnv:
             if not status.get("spawned") or status.get("token_expires_at") is None:
                 raise RuntimeError("Minecraft bot is not spawned or token is expired")
             bot_observation = self._observe()
+            held = {entry["id"].split(":", 1)[-1] for entry in bot_observation["inventory"] if entry["count"] > 0}
+            missing = [item for item in START_KIT_ITEMS if item not in held]
+            if missing:
+                raise RuntimeError("the bot is missing start kit items: {}".format(", ".join(missing)))
             raw_observation = digest.observe(self.reset_manager)
             digest_payload = digest._digest_payload(
                 raw_observation, bot_observation
@@ -136,23 +143,12 @@ class MinecraftVillageEnv:
         self._step = 0
         self._terminated = False
         self._reset_done = True
-        inventory = {}
-        for entry in bot_observation["inventory"]:
-            item = entry["id"].split(":", 1)[-1]
-            inventory[item] = inventory.get(item, 0) + entry["count"]
-        missing = [
-            item for item in (
-                "splash_potion", "bow", "arrow", "stick",
-                "oak_fence_gate", "carved_pumpkin",
-            ) if inventory.get(item, 0) == 0
-        ]
         return self.state.copy(), {
             "snapshot_id": self.snapshot_id,
             "run_id": self.run_id,
             "digest": world_digest,
             "seed": world_seed,
             "requested_seed": seed,
-            "missing_start_items": missing,
         }
 
     def _validate(self, action):
@@ -174,6 +170,7 @@ class MinecraftVillageEnv:
                 s.location in ("hall", "route") and s.player_food > 6.0
             ),
             "deliver": s.location == "settlement" and s.books > 0,
+            "return_route": s.location in ("route", "settlement"),
             "craft_torches": s.charcoal + s.coal > 0,
             "place_torch": s.location == "perimeter" and s.torches > 0,
             "build_gate": s.location == "perimeter" and s.wall_fraction < 1.0,

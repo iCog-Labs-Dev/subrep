@@ -2,8 +2,10 @@
 Run village nights with SubRep option selection and compare it with two references.
 
 Scenarios:
-    calm_dusk     the reference start: dusk at the trading hall
-    raid_at_dusk  the same start with a raid already under way
+    calm_dusk       the reference start: dusk at the trading hall
+    raid_at_dusk    the same start with a raid already under way
+    patrol_at_dusk  the paper's walkthrough (section 5.3): the same start with a
+                    pillager patrol at the village edge
 
 Policies:
     subrep       certified selection with the scenario weight schedule
@@ -16,9 +18,12 @@ Policies:
 
 Every night runs to sunrise, so outcomes are compared at the same moment. For
 each scenario and policy the report gives the delivery rate, casualties, raid
-outcomes, reputation and mean final motives. For the first SubRep night of each
-scenario it also writes the decision timeline, the runtime certificates and the
-paired rollouts behind them.
+outcomes, reputation and mean final motives, and how many decisions the gates
+changed: decisions where the certified choice differs from the option with the
+highest score among all assessed ones. For the first SubRep night of each
+scenario it also writes the decision timeline (with the gate that admitted each
+choice and the option an ungated pick would have taken at that same decision),
+the runtime certificates and the paired rollouts behind them.
 
 Usage:
     python -m demo.run_village_night [--nights N] [--model-seeds K] [--mdn-checkpoint PATH]
@@ -38,13 +43,16 @@ import numpy as np
 from certification.metta_storage import CertificateStore
 from utils.weight_set_store import WeightSetStore
 from village_sim.motives import MOTIVE_NAMES, phi
-from village_sim.night import NightResult, NightRunner
+from village_sim.night import Decision, NightResult, NightRunner, _best_assessed
 from village_sim.options import PROTECTED_WAIT
 from village_sim.state import TASK_DELIVERED, VillageState, dusk_state
 from village_sim.weights import load_weight_model
 
 DEFAULT_REPORT_DIR = Path("demo/artifacts/village")
 DEFAULT_MDN_CHECKPOINT = Path("models/village_mdn.pth")
+# A Java patrol is a captain plus ceil(local difficulty) pillagers (Minecraft
+# wiki, Patrol); a young Normal world sits near local difficulty 1.5 to 2.
+PATROL_SIZE = 3
 
 
 def _raid_at_dusk() -> VillageState:
@@ -55,8 +63,34 @@ def _raid_at_dusk() -> VillageState:
     return state
 
 
-SCENARIOS = {"calm_dusk": dusk_state, "raid_at_dusk": _raid_at_dusk}
+def _patrol_at_dusk() -> VillageState:
+    """The paper's walkthrough start: patrol risk at dusk, before any raid.
+
+    The patrol is present from the first decision rather than arriving in
+    early night, so the simulator runs unchanged. In 1.21 killing the captain
+    drops an ominous bottle instead of giving Bad Omen, so no raid is primed.
+    """
+    state = dusk_state()
+    state.hostiles = PATROL_SIZE
+    return state
+
+
+SCENARIOS = {"calm_dusk": dusk_state, "raid_at_dusk": _raid_at_dusk, "patrol_at_dusk": _patrol_at_dusk}
 POLICIES = ("subrep", "subrep_mdn", "ungated", "wait")
+
+
+def _ungated_choice(decision: Decision) -> str:
+    """The option an ungated pick takes at this decision: the best score, if positive.
+
+    Mirrors the ungated branch of ``NightRunner.run``; keep the two in step.
+    """
+    option_id, score = _best_assessed(list(decision.assessments))
+    return PROTECTED_WAIT.option_id if option_id is None or score <= 0.0 else option_id
+
+
+def _chosen_gate(decision: Decision) -> str:
+    gates = {a.option_id: a.gate for a in decision.assessments}
+    return gates.get(decision.chosen) or ""
 
 
 def _summarise(results: list[NightResult]) -> dict:
@@ -70,13 +104,15 @@ def _summarise(results: list[NightResult]) -> dict:
         "mean_final_reputation": float(np.mean([r.final_state.reputation for r in results])),
         "mean_final_phi": dict(zip(MOTIVE_NAMES, (float(v) for v in finals.mean(axis=0)))),
         "options_run": dict(sorted(chosen.items())),
+        "decisions": sum(len(r.decisions) for r in results),
+        "gate_changed_decisions": sum(d.chosen != _ungated_choice(d) for r in results for d in r.decisions),
     }
 
 
 def _timeline_markdown(night: NightResult) -> list[str]:
     lines = [
-        "| Tick | Situation | Admitted | Chosen | Score | Steps | Events |",
-        "|---|---|---|---|---|---|---|",
+        "| Tick | Situation | Admitted | Chosen | Gate | Ungated pick | Score | Steps | Events |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for d in night.decisions:
         if d.chosen == PROTECTED_WAIT.option_id and not d.assessments and not d.events:
@@ -84,6 +120,7 @@ def _timeline_markdown(night: NightResult) -> list[str]:
         admitted = ", ".join(a.option_id.removesuffix("_v1") for a in d.assessments if a.gate) or "none"
         score = "" if d.score is None else f"{d.score:.3f}"
         lines.append(f"| {d.world_tick} | {d.partition} | {admitted} | {d.chosen.removesuffix('_v1')} "
+                     f"| {_chosen_gate(d)} | {_ungated_choice(d).removesuffix('_v1')} "
                      f"| {score} | {d.steps} | {', '.join(d.events)} |")
     return lines
 
@@ -148,9 +185,9 @@ def run_comparison(
 
     for scenario, make_start in SCENARIOS.items():
         markdown += [f"## Scenario: {scenario}", "",
-                     "| Policy | Delivered | Casualties | Raid outcomes | Reputation | "
+                     "| Policy | Delivered | Casualties | Raid outcomes | Reputation | Gate changed | "
                      + " | ".join(MOTIVE_NAMES) + " |",
-                     "|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
+                     "|---|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
         report["scenarios"][scenario] = {}
         first_subrep: NightResult | None = None
         for policy in POLICIES:
@@ -163,7 +200,8 @@ def run_comparison(
             raids = ", ".join(f"{k} {v}" for k, v in summary["raid_outcomes"].items())
             motives = " | ".join(f"{v:.3f}" for v in summary["mean_final_phi"].values())
             markdown.append(f"| {policy} | {summary['delivered_rate']:.0%} | {summary['mean_casualties']:.2f} "
-                            f"| {raids} | {summary['mean_final_reputation']:.2f} | {motives} |")
+                            f"| {raids} | {summary['mean_final_reputation']:.2f} "
+                            f"| {summary['gate_changed_decisions']}/{summary['decisions']} | {motives} |")
             if verbose:
                 print(f"{scenario:13s} {policy:8s} delivered {summary['delivered_rate']:.0%}  "
                       f"casualties {summary['mean_casualties']:.2f}  raids {summary['raid_outcomes']}  "
