@@ -175,6 +175,11 @@ function loadRouteWaypoints() {
     console.error(`Invalid village_bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
+  const wallLine = areas.perimeter && areas.perimeter.wall_line;
+  if (!wallLine || ["west_x", "east_x", "south_z", "north_z"].some((key) => !Number.isInteger(wallLine[key]))) {
+    console.error(`Invalid perimeter.wall_line in ${AREAS_PATH}`);
+    process.exit(1);
+  }
   return {
     waypoints,
     torchPositions,
@@ -188,6 +193,7 @@ function loadRouteWaypoints() {
     hallDoor,
     hallBounds,
     villageBounds,
+    wallLine,
   };
 }
 
@@ -213,6 +219,7 @@ const HALL_START = AREAS_DATA.hallStart;
 const HALL_DOOR = AREAS_DATA.hallDoor;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
+const PERIMETER_WALL_LINE = AREAS_DATA.wallLine;
 const HOSTILE_TYPES = new Set([
   "zombie", "skeleton", "spider", "creeper", "enderman", "witch", "slime",
   "cave_spider", "drowned", "husk", "stray", "phantom", "blaze", "ghast",
@@ -928,6 +935,16 @@ async function placeTorch() {
   return { status: "error", reason: "no_placeable_torch_position" };
 }
 
+// The block just inside the perimeter wall from the gap at (x, z).
+function insideWall(x, z) {
+  const line = PERIMETER_WALL_LINE;
+  if (x === line.west_x) return [x + 1, z];
+  if (x === line.east_x) return [x - 1, z];
+  if (z === line.south_z) return [x, z + 1];
+  if (z === line.north_z) return [x, z - 1];
+  throw new Error(`gap (${x}, ${z}) is not on the perimeter wall`);
+}
+
 async function buildGate() {
   if (inventoryCount("oak_fence_gate") < 1) {
     return { status: "error", reason: "missing_gate" };
@@ -950,7 +967,8 @@ async function buildGate() {
     if (!target || target.name !== "air" || !support || support.boundingBox !== "block") {
       continue;
     }
-    const movement = await moveNear(x, y, z, 3);
+    const [insideX, insideZ] = insideWall(x, z);
+    const movement = await moveTo(insideX, y, insideZ);
     if (movement.status !== "ok") {
       continue;
     }
@@ -966,7 +984,7 @@ async function buildGate() {
     try {
       await bot.equip(gate, "hand");
       await bot.placeBlock(placedSupport, new Vec3(0, 1, 0));
-      return observation();
+      return moveTo(...GOLEM_STAND_SPOT);
     } catch (error) {
       console.error(`Unable to place gate at (${x}, ${y}, ${z}) on ${placedSupport.name}: ${error.message}`);
     }
@@ -1233,6 +1251,9 @@ async function shoot() {
   }
   if (inventoryCount("arrow") < 1) {
     return { status: "error", reason: "missing_arrow" };
+  }
+  if (insideHall()) {
+    return { status: "error", reason: "shoot_from_hall" };
   }
   const bow = bot.inventory.items().find((item) => item.name === "bow");
   const target = nearestHostile();

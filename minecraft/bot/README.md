@@ -58,7 +58,10 @@ last step of `return_route` end at the player start. `move_perimeter`, and
 `build_golem` when the bot is elsewhere, go to the square in front of
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
 is opened and closed the same way on every walk past it; `build_gate` fills
-the other gaps first. The road counts as the route, not the perimeter, so the
+the other gaps first, places each gate from inside the wall and then returns
+to that square, so it never ends outside the wall or on the road. `shoot`
+fires one arrow at the nearest hostile in the village and is refused in the
+hall, whose walls would stop the arrow. The road counts as the route, not the perimeter, so the
 light samples and torch spots are kept off it. A `cheap_trade` reports
 `book_price`, read from a librarian's offers after the trade. Movement waits
 up to 30 seconds. Requests are limited to 10 per second and bodies
