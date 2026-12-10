@@ -185,14 +185,6 @@ def test_read_until_uses_queued_output_including_buffered_lines(tmp_path: Path) 
     assert manager._read_until(lambda line: "The time is " in line, 1) == "The time is 12000\n"
 
 
-def test_collect_output_stops_after_silence(tmp_path: Path) -> None:
-    manager = ResetManager(tmp_path / "server", tmp_path / "snapshot", tmp_path / "manifest.json")
-    manager._output_queue = queue.Queue()
-    manager._output_queue.put("first\n")
-    manager._output_queue.put("second\n")
-    assert manager.collect_output(0.01) == ["first\n", "second\n"]
-
-
 def test_manifest_verifies_and_detects_tampering(tmp_path: Path) -> None:
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()

@@ -229,8 +229,6 @@ const HOSTILE_TYPES = new Set([
 const RAIDER_TYPES = new Set([
   "pillager", "vindicator", "evoker", "ravager", "illusioner",
 ]);
-const NOT_IMPLEMENTED_ACTIONS = new Set([
-]);
 
 if (!TOKEN) {
   console.error("SUBREP_BOT_TOKEN is required");
@@ -1377,12 +1375,7 @@ async function handle(request, response) {
     if (request.url === "/observe") {
       sendJson(response, 200, envelope(observation(), body));
     } else if (request.url === "/act") {
-      if (NOT_IMPLEMENTED_ACTIONS.has(body.action)) {
-        sendJson(response, 200, envelope({
-          status: "not_implemented",
-          action: body.action,
-        }, body));
-      } else if (body.action === "wait") {
+      if (body.action === "wait") {
         sendJson(response, 200, envelope(observation(), body));
       } else if (body.action === "move_hall") {
         sendJson(response, 200, envelope(await enterHall(), body));
