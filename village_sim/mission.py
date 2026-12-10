@@ -69,6 +69,17 @@ class VillageModelParams:
     golem_kill_chance: float = 0.1
     hostile_despawn_chance: float = 0.025
     patrol_encounter_chance: float = 0.04
+    # Fitted to nine real night-road trials (31 route steps, departures from
+    # tick 13200 to 18662). Mobs spawned on the dark fields outside the wall
+    # reach the road as the night goes on: 1 hit in 8 steps before tick 13700
+    # and 11 in 23 from tick 14500, so the hit chance rises linearly from the
+    # hostile spawn start to its plateau. Hits average 7 HP through the start
+    # armour (8.4 before it), a creeper's 20 included, and 2 of the 23 later
+    # steps knocked the player back inside the wall.
+    route_hit_chance: float = 0.45
+    route_danger_ramp_ticks: int = 1500
+    route_damage: float = 8.4
+    route_pushback_chance: float = 0.09
     # Normal-difficulty raids: raiders per wave, and the mean hit of a raider
     # (pillager crossbow 4 HP, vindicator axe 13 HP) weighted by wave makeup.
     raiders_per_wave: tuple[int, ...] = field(default=(5, 6, 6, 9, 12))

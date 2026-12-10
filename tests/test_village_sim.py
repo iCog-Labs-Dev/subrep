@@ -591,6 +591,36 @@ def test_safe_sprint_delivers_a_carried_contract():
     assert rollout.payoff > 0.9
 
 
+def _road_damage(world_tick: int, seeds=range(200)) -> float:
+    loss = 0.0
+    for seed in seeds:
+        env = _env_at(_dusk(world_tick=world_tick, location="route", route_progress=0.2), seed=seed)
+        loss += 20.0 - env.step("walk_route")[0].player_health
+    return loss / len(seeds)
+
+
+def test_the_night_road_grows_dangerous_as_mobs_spawn_outside():
+    assert _road_damage(PARAMS.hostile_spawn_start_tick - 2 * MISSION.ticks_per_step) == 0.0
+    early = _road_damage(PARAMS.hostile_spawn_start_tick)
+    late = _road_damage(PARAMS.hostile_spawn_start_tick + PARAMS.route_danger_ramp_ticks)
+    plateau = PARAMS.route_hit_chance * PARAMS.route_damage * (1.0 - dusk_state().armor / 25.0)
+    assert 0.0 <= early < late / 5
+    assert late == pytest.approx(plateau, rel=0.3)
+
+
+def test_a_knock_back_from_the_road_sends_the_delivery_back_through_the_hall():
+    params = VillageModelParams(route_pushback_chance=1.0, route_hit_chance=0.0)
+    env = VillageEnv(params=params)
+    late = _dusk(books=3, world_tick=PARAMS.hostile_spawn_start_tick + params.route_danger_ramp_ticks)
+    env.reset(seed=0, options={"state": late})
+    state = env.step("sprint_route")[0]
+    assert (state.location, state.route_progress) == ("perimeter", 0.0)
+    run = SAFE_SPRINT_PATH_FOLLOW.new_run(late, MISSION)
+    assert run.act(state) == "move_hall"
+    home = RETURN_TO_VILLAGE.new_run(_dusk(location="route", route_progress=0.5), MISSION)
+    assert home.act(state) == "move_hall"
+
+
 def test_return_route_walks_back_from_the_settlement_to_the_hall():
     env = _env_at(_dusk(location="settlement", route_progress=1.0))
     for _ in range(MISSION.route_steps - 1):

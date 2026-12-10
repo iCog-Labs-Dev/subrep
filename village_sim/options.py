@@ -195,6 +195,10 @@ class _SafeSprintPathFollow(OptionRun):
     def act(self, state):
         if state.location == "settlement":
             return "deliver"
+        # Mobs on the road can knock the player back inside the wall, and the
+        # route starts again from the hall.
+        if state.location == "perimeter":
+            return "move_hall"
         if state.player_food <= 6.0 and state.food_items > 0:
             return "eat"
         return "sprint_route" if state.player_food > 6.0 else "walk_route"
@@ -207,6 +211,9 @@ class _ReturnToVillage(OptionRun):
     def act(self, state):
         if state.player_food <= 6.0 and state.food_items > 0:
             return "eat"
+        # A knock-back from the road leaves the player inside the wall.
+        if state.location == "perimeter":
+            return "move_hall"
         return "return_route"
 
     def done(self, state):

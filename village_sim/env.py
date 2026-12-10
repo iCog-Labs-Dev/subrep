@@ -303,8 +303,12 @@ class VillageEnv:
                 self._hurt_random_villager(p.hostile_damage, events)
             if s.location == "perimeter" and self.rng.random() < p.hostile_player_hit_chance:
                 self._hurt_player(p.hostile_damage)
-        if night and s.location == "route" and self.rng.random() < p.hostile_player_hit_chance:
-            self._hurt_player(p.hostile_damage)
+        if night and s.location == "route":
+            ramp = min(1.0, (s.world_tick - p.hostile_spawn_start_tick) / p.route_danger_ramp_ticks)
+            if self.rng.random() < p.route_hit_chance * ramp:
+                self._hurt_player(p.route_damage)
+            if self.rng.random() < p.route_pushback_chance * ramp:
+                s.location, s.route_progress = "perimeter", 0.0
 
         self._advance_raid(night, events)
 
