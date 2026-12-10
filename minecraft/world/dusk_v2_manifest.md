@@ -35,7 +35,9 @@ geometry. `areas.json` is the source the code reads.
   `(40, 64, 7)`; farmers at `(73, 64, 8)` and `(83, 64, 8)`.
 - Perimeter: a 49-by-49 wall from `(52, 63, -24)` to `(100, 68, 24)`, six
   blocks east of the hall door.
-- Settlement: `(150, 63, -4)` to `(156, 68, 4)`, doorway at `(150, 64, 0)`,
+- Settlement: `(150, 63, -4)` to `(156, 68, 4)`, a closed oak door at
+  `(150, 64, 0)` (zombies cannot break doors on Normal, so the player can
+  wait inside for sunrise),
   delivery chest at `(153, 64, 0)`.
 - Route: a coarse dirt road along `z = 0`, flush with the hall and settlement
   floors, through the two open east-west gaps;

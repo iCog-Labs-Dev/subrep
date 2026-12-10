@@ -57,7 +57,9 @@ and to come back, and closes it behind itself each time; `move_hall` and the
 last step of `return_route` end at the player start. `move_perimeter`, and
 `build_golem` when the bot is elsewhere, go to the square in front of
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
-is opened and closed the same way on every walk past it; `build_gate` fills
+is opened and closed the same way on every walk past it, and so is the
+settlement's door at `settlement.door`, which keeps mobs out while the bot
+waits there for sunrise; `build_gate` fills
 the other gaps first, places each gate from inside the wall and then returns
 to that square, so it never ends outside the wall or on the road. `shoot`
 fires one arrow at the nearest hostile in the village and is refused in the

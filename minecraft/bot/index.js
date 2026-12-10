@@ -160,6 +160,7 @@ function loadRouteWaypoints() {
     process.exit(1);
   }
   const hallDoor = areas.hall.door;
+  const settlementDoor = areas.settlement.door;
   const hallBounds = areas.hall.bounds;
   const villageBounds = areas.village_bounds;
   const isPosition = (value) => (
@@ -169,6 +170,10 @@ function loadRouteWaypoints() {
   );
   if (!isPosition(hallDoor) || !hallBounds || !isPosition(hallBounds.min) || !isPosition(hallBounds.max)) {
     console.error(`Invalid hall.door or hall.bounds in ${AREAS_PATH}`);
+    process.exit(1);
+  }
+  if (!isPosition(settlementDoor)) {
+    console.error(`Invalid settlement.door in ${AREAS_PATH}`);
     process.exit(1);
   }
   if (!villageBounds || !isPosition(villageBounds.min) || !isPosition(villageBounds.max)) {
@@ -191,6 +196,7 @@ function loadRouteWaypoints() {
     zombiePosition: zombieVillager.position,
     hallStart,
     hallDoor,
+    settlementDoor,
     hallBounds,
     villageBounds,
     wallLine,
@@ -224,6 +230,7 @@ const CURE_STAND_SPOT = [
   ZOMBIE_POSITION[2] + 2 * Math.sign(HALL_START[2] - ZOMBIE_POSITION[2]),
 ];
 const HALL_DOOR = AREAS_DATA.hallDoor;
+const SETTLEMENT_DOOR = AREAS_DATA.settlementDoor;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
 const PERIMETER_WALL_LINE = AREAS_DATA.wallLine;
@@ -709,10 +716,17 @@ async function movePerimeter() {
   return moveTo(...GOLEM_STAND_SPOT);
 }
 
-// The nearest closed gate the road passes through ahead of the bot.
+function isClosedOpening(position) {
+  const block = bot.blockAt(blockPosition(...position));
+  return isDoorOrGate(block) && String(block.getProperties().open) !== "true";
+}
+
+// The nearest closed gate or door the road passes through ahead of the bot.
+// The settlement's door shuts mobs out while the bot waits there for sunrise.
 function closedRouteGateAhead(direction) {
   const x = bot.entity.position.x;
-  const ahead = ROUTE_GAPS.filter((gap) => (direction > 0 ? gap[0] > x : gap[0] + 1 < x) && isClosedGate(gap));
+  const ahead = [...ROUTE_GAPS, SETTLEMENT_DOOR]
+    .filter((gap) => (direction > 0 ? gap[0] > x : gap[0] + 1 < x) && isClosedOpening(gap));
   return direction > 0 ? ahead[0] : ahead[ahead.length - 1];
 }
 
@@ -761,6 +775,10 @@ async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
     const passed = await passOpening(gate, direction);
     if (passed.status !== "ok") {
       return passed;
+    }
+    // A waypoint in a doorway is behind the bot once it is through.
+    if (direction * (waypoint[0] + 0.5 - bot.entity.position.x) <= 0) {
+      return observation();
     }
   }
 }

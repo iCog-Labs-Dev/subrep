@@ -52,7 +52,8 @@
       "min": [150, 63, -4],
       "max": [156, 68, 4]
     },
-    "delivery_chest": [153, 64, 0]
+    "delivery_chest": [153, 64, 0],
+    "door": [150, 64, 0]
   },
   "route": {
     "waypoints": [

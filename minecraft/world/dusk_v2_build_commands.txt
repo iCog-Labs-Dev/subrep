@@ -146,6 +146,8 @@
 /fill 150 63 -4 156 68 4 minecraft:oak_planks
 /fill 151 64 -3 155 67 3 minecraft:air
 /fill 150 64 0 150 65 0 minecraft:air
+/setblock 150 64 0 minecraft:oak_door[facing=west,half=lower,open=false]
+/setblock 150 65 0 minecraft:oak_door[facing=west,half=upper,open=false]
 /setblock 153 64 0 minecraft:chest[facing=west]
 /setblock 155 64 3 minecraft:lantern
 /setblock 56 64 -19 minecraft:torch
@@ -171,7 +173,7 @@ wait 15
 /execute if block 52 65 0 minecraft:air run say west_route_gap_ok
 /execute if block 100 65 0 minecraft:air run say east_route_gap_ok
 /execute if block 52 66 0 minecraft:stone_bricks run say wall_ok
-/execute if block 150 64 0 minecraft:air run say settlement_door_ok
+/execute if block 150 64 0 minecraft:oak_door[open=false] run say settlement_door_ok
 /execute if block 153 64 0 minecraft:chest run say chest_ok
 /execute if block 71 64 9 minecraft:red_bed run say bed_a_ok
 /execute if block 81 64 9 minecraft:red_bed run say bed_b_ok
