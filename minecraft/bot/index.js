@@ -216,6 +216,13 @@ const DELIVERY_CHEST = AREAS_DATA.deliveryChest;
 const LIBRARIAN_POSITIONS = AREAS_DATA.librarianPositions;
 const ZOMBIE_POSITION = AREAS_DATA.zombiePosition;
 const HALL_START = AREAS_DATA.hallStart;
+// The square in front of the zombie villager's cage, two blocks toward the hall:
+// a potion thrown from there breaks on the bars beside the zombie villager.
+const CURE_STAND_SPOT = [
+  ZOMBIE_POSITION[0],
+  ZOMBIE_POSITION[1],
+  ZOMBIE_POSITION[2] + 2 * Math.sign(HALL_START[2] - ZOMBIE_POSITION[2]),
+];
 const HALL_DOOR = AREAS_DATA.hallDoor;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
@@ -1200,7 +1207,7 @@ async function cureVillager() {
   if (inventoryCount("splash_potion") < 1 || inventoryCount("golden_apple") < 1) {
     return { status: "error", reason: "missing_cure_kit" };
   }
-  const movement = await moveNear(ZOMBIE_POSITION[0], ZOMBIE_POSITION[1], ZOMBIE_POSITION[2], 3);
+  const movement = await moveTo(...CURE_STAND_SPOT);
   if (movement.status !== "ok") {
     return movement;
   }
