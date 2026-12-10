@@ -132,7 +132,6 @@ before the next command.
 
 1. Stop Paper if it is running. In `minecraft/server`, remove `world/`,
    `world_nether/` and `world_the_end/`, then start Paper with `./start.sh`.
-   On Windows checkouts, convert `start.sh` to LF line endings first.
 2. After `Done (...)!`, enter the commands. The script force-loads and
    freezes the world, flattens the site, builds, lets 200 ticks pass at noon
    so lighting settles, adds the villagers, removes every other entity, sets
