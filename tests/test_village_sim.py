@@ -700,6 +700,14 @@ def test_paired_rollouts_are_reproducible_and_bounded():
     assert np.allclose(first.delta_n, np.subtract(first.candidate.motives, first.baseline.motives))
 
 
+def test_motive_returns_absorb_rounding_but_reject_real_overflow():
+    from village_sim.rollouts import _motive_return
+
+    assert _motive_return(np.array([1.0 + 1e-7, -1e-7])) == (1.0, 0.0)
+    with pytest.raises(ValueError, match="outside"):
+        _motive_return(np.array([1.01]))
+
+
 def test_the_baseline_against_itself_has_zero_deltas():
     outcome = paired_rollout(VillageEnv(), PROTECTED_WAIT, _night_state(hostiles=3), seed=4, gamma=GAMMA)
     assert outcome.delta_r == 0.0
