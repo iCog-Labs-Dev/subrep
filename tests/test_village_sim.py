@@ -185,6 +185,20 @@ def test_deadline_slack_tracks_time_and_remaining_work():
     assert phi(hotkeys)[DEADLINE] > phi(early)[DEADLINE]
 
 
+def test_a_settled_contract_has_a_constant_deadline_slack():
+    for status, slack in ((TASK_DELIVERED, 1.0), (TASK_FAILED, 0.0)):
+        early, late = _dusk(task_status=status), _dusk(task_status=status, world_tick=20000)
+        assert phi(early)[DEADLINE] == phi(late)[DEADLINE] == slack
+
+
+def test_dying_on_the_way_home_earns_no_deadline_slack():
+    home = _dusk(world_tick=14100, location="settlement", route_progress=1.0,
+                 books_delivered=3, task_status=TASK_DELIVERED)
+    for seed in range(10):
+        outcome = paired_rollout(VillageEnv(), RETURN_TO_VILLAGE, home, seed=seed, gamma=GAMMA)
+        assert outcome.delta_n[DEADLINE] == pytest.approx(0.0, abs=1e-6)
+
+
 def test_inventory_value_counts_delivered_carried_and_affordable_books():
     state = dusk_state()
     assert phi(state)[INVENTORY] == pytest.approx(1.0)
