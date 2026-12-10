@@ -115,6 +115,7 @@ def _night_record(night: NightResult, reset_info: dict, wall_seconds: float, set
         "world_seed": reset_info["seed"],
         "task_status": night.task_status,
         "casualties": night.casualties,
+        "player_alive": night.final_state.player_health > 0.0,
         "raid_outcome": night.final_state.raid_outcome,
         "final_reputation": night.final_state.reputation,
         "final_world_tick": night.final_state.world_tick,
@@ -192,12 +193,12 @@ def run_real_nights(
         "# Real village night report", "",
         f"{len(records)} nights on the real server from the {snapshot_id} snapshot; "
         f"{model_seeds} paired simulator rollouts per option at each decision; MDN weights.", "",
-        "| Seed | Run | Outcome | Casualties | Raid | Reputation | Decisions | Gate changed | Steps | Minutes |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Seed | Run | Outcome | Casualties | Player | Raid | Reputation | Decisions | Gate changed | Steps | Minutes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         markdown.append(f"| {r['seed']} | {r['run_id']} | {r['task_status']} | {r['casualties']} "
-                        f"| {r['raid_outcome']} | {r['final_reputation']:.2f} | {r['decisions']} "
+                        f"| {'alive' if r['player_alive'] else 'died'} | {r['raid_outcome']} | {r['final_reputation']:.2f} | {r['decisions']} "
                         f"| {r['gate_changed_decisions']} | {r['steps']} | {r['wall_seconds'] / 60:.1f} |")
     markdown.append("")
     for r in records:

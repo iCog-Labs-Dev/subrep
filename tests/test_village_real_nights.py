@@ -87,6 +87,7 @@ def test_real_nights_write_their_files_and_record_each_reset(tmp_path, schedule_
         assert record["snapshot_id"] == "dusk_v2"
         assert 0 <= record["gate_changed_decisions"] <= record["decisions"]
         assert record["decisions"] > 0 and record["steps"] > 0
+        assert isinstance(record["player_alive"], bool)
     markdown = out["report_md"].read_text(encoding="utf-8")
     assert "run-0" in markdown and "### Night 1" in markdown and "Ungated pick" in markdown
 

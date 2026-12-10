@@ -84,7 +84,8 @@ def test_the_timeline_names_the_admitting_gate_and_the_ungated_pick():
 def test_real_nights_and_gaps_are_loaded_and_shaped(tmp_path, artifacts):
     real = tmp_path / "real"
     real.mkdir()
-    record = {"seed": 0, "run_id": "run-0", "task_status": "delivered", "casualties": 0, "raid_outcome": "none",
+    record = {"seed": 0, "run_id": "run-0", "task_status": "delivered", "casualties": 0, "player_alive": False,
+              "raid_outcome": "none",
               "final_reputation": 0.6, "gate_changed_decisions": 2, "decisions": 9, "steps": 110,
               "wall_seconds": 1800.0}
     gaps = {"ticks_per_step": 100, "sim_seeds": 30, "options": {}, "actions": {
@@ -101,7 +102,8 @@ def test_real_nights_and_gaps_are_loaded_and_shaped(tmp_path, artifacts):
 
     assert set(loaded["real_nights"]) == {"real_0"}
     assert real_night_rows(loaded["real_night_report"]) == [{
-        "seed": 0, "run": "run-0", "outcome": "delivered", "casualties": 0, "raid": "none", "reputation": 0.6,
+        "seed": 0, "run": "run-0", "outcome": "delivered", "casualties": 0, "player": "died", "raid": "none",
+        "reputation": 0.6,
         "gate changed": "2/9", "steps": 110, "minutes": 30.0,
     }]
     assert gap_action_rows(loaded["real_gap_report"])[0]["real ticks (simulator 100)"] == 100.0

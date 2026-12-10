@@ -138,6 +138,7 @@ def real_night_rows(real_night_report: dict) -> list[dict]:
             "run": night["run_id"],
             "outcome": night["task_status"],
             "casualties": night["casualties"],
+            "player": "alive" if night["player_alive"] else "died",
             "raid": night["raid_outcome"],
             "reputation": night["final_reputation"],
             "gate changed": f"{night['gate_changed_decisions']}/{night['decisions']}",
