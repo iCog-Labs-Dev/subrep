@@ -59,7 +59,8 @@ class VillageState:
     cured_villagers: int = 0
     zombie_villagers: int = 1
     cure_kits: int = 1
-    cure_progress: int = 0
+    # Ticks until a cured zombie villager converts; 0 when no cure is under way.
+    cure_ticks_left: int = 0
     trade_progress: int = 0
     fast_trading: bool = False
 
@@ -69,6 +70,7 @@ class VillageState:
     iron_blocks: int = 4
     pumpkins: int = 1
     food_items: int = 3
+    arrows: int = 8
 
     contract_valid: bool = True
     task_status: str = TASK_OPEN
@@ -146,4 +148,5 @@ def sample_start_state(rng: random.Random, mission: VillageMission | None = None
     state.iron_blocks = rng.choice((0, 4, 8))
     state.food_items = rng.randint(1, mission.food_item_capacity)
     state.cure_kits = rng.choice((0, 1))
+    state.arrows = rng.randint(0, 16)
     return state

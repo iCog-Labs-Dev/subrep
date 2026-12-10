@@ -58,9 +58,9 @@ DEFAULT_NIGHTS = 5
 GAP_SIM_SEEDS = 30
 # State fields whose change per step is compared between the server and the simulator.
 GAP_FIELDS = (
-    "book_price", "reputation", "emeralds", "books", "cure_progress", "cured_villagers",
+    "book_price", "reputation", "emeralds", "books", "cure_ticks_left", "cured_villagers",
     "zombie_villagers", "golem_progress", "golems", "lit_fraction", "wall_fraction",
-    "route_progress", "player_health", "player_food", "hostiles", "raiders",
+    "route_progress", "player_health", "player_food", "hostiles", "raiders", "arrows",
 )
 _STATE_FIELDS = frozenset(f.name for f in fields(VillageState))
 

@@ -37,7 +37,7 @@ FARMER = (
 ZOMBIE = (
     '[12:00:00 INFO]: Zombie Villager has the following entity data: '
     '{UUID: [I; 9, 10, 11, 12], Pos: [35.5d, 64.0d, -5.5d], '
-    'Health: 20.0f, VillagerData: {profession: "minecraft:farmer"}}'
+    'Health: 20.0f, ConversionTime: -1, VillagerData: {profession: "minecraft:farmer"}}'
 )
 STICK = (
     '[12:00:00 INFO]: Stick has the following entity data: '
@@ -97,6 +97,17 @@ def test_real_entity_lines_are_categorized() -> None:
     ]
     assert observation["entities"][2]["health"] == 20.0
     assert observation["entities"][3]["health"] is None
+
+
+def test_the_zombie_villagers_cure_timer_is_read_and_required() -> None:
+    observation = _observation()
+    assert _digest_payload(observation)["zombie"]["conversion_time"] == -1
+    curing = _entity_from_line(ZOMBIE.replace("ConversionTime: -1", "ConversionTime: 4321"))
+    observation["entities"][2] = curing
+    assert _digest_payload(observation)["zombie"]["conversion_time"] == 4321
+    observation["entities"][2] = _entity_from_line(ZOMBIE.replace("ConversionTime: -1, ", ""))
+    with pytest.raises(ValueError, match="ConversionTime"):
+        _digest_payload(observation)
 
 
 def test_block_probe_recognizes_torch_added_to_an_empty_spot(monkeypatch) -> None:

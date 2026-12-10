@@ -114,6 +114,8 @@ POSITION_PATTERN = re.compile(
     + r")d\s*\]"
 )
 PROFESSION_PATTERN = re.compile(r'profession:\s*"(minecraft:[^"]+)"')
+# Ticks until a zombie villager under a cure converts; -1 when none is under way.
+CONVERSION_TIME_PATTERN = re.compile(r"ConversionTime:\s*(-?\d+)")
 BLOCK_PATTERN = re.compile(r"has the following block data:\s*(\{.*\})")
 BLOCK_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[^"]+)"')
 PROBED_BLOCK_ID_PATTERN = re.compile(r"block_id=(minecraft:[a-z0-9_]+)")
@@ -216,6 +218,7 @@ def _entity_from_line(line):
     ):
         raise ValueError("entity observation has invalid UUID: {}".format(line.rstrip()))
     profession_match = PROFESSION_PATTERN.search(line)
+    conversion_match = CONVERSION_TIME_PATTERN.search(line)
     return {
         "type": entity_type,
         "uuid": ",".join(uuid_parts),
@@ -223,6 +226,7 @@ def _entity_from_line(line):
         "food": int(food_match.group(1)) if food_match else None,
         "pos": [float(value) for value in position_match.groups()],
         "profession": profession_match.group(1) if profession_match else None,
+        "conversion_time": int(conversion_match.group(1)) if conversion_match else None,
         "has_villager_data": "VillagerData:" in line,
         "has_offers": "Offers:" in line,
         "has_gossips": "Gossips:" in line,
@@ -351,12 +355,15 @@ def _digest_payload(observation, bot_observation=None):
                 }
             )
         elif is_zombie_villager:
+            if entity["conversion_time"] is None:
+                raise ValueError("zombie_villager observation is missing ConversionTime")
             zombie = {
                 "present": True,
                 "uuid": entity["uuid"],
                 "health": round(entity["health"], 2),
                 "pos": position,
                 "profession": entity["profession"],
+                "conversion_time": entity["conversion_time"],
             }
         elif entity_type == "iron_golem":
             golem_count += 1

@@ -18,7 +18,7 @@ def _digest():
             {"uuid": "1001,0,0,{}".format(index), "health": 20.0, "profession": "minecraft:librarian"}
             for index in range(1, 5)
         ],
-        "zombie": {"present": True, "uuid": "1001,0,0,5"},
+        "zombie": {"present": True, "uuid": "1001,0,0,5", "conversion_time": -1},
         "golem_count": 0,
         "hostile_count": 0,
         "raider_count": 0,
@@ -40,6 +40,7 @@ def _bot(position=(40, 64, 0)):
         "deaths": 0,
         "effects": [],
         "fast_trading": False,
+        "pending_book_trade": False,
         # Ten sample positions, three of them lit: the dusk lit share of 0.3.
         "light_samples": [
             {"position": [60 + 2 * index, 64, 1], "light": 7 if index < 3 else 0}
@@ -141,14 +142,17 @@ def test_raid_waves_count_down_as_each_wave_is_cleared():
 
 
 @pytest.mark.parametrize("reputation, hero, cured", [
-    (0.5, False, 0), (0.2, False, 0), (0.8, False, 1), (0.6, True, 0), (1.0, True, 1),
+    (0.5, False, 0), (0.2, False, 0), (0.8, False, 0), (0.6, True, 0), (0.2, False, 1),
 ])
 def test_reputation_read_from_the_price_inverts_the_simulators_pricing(reputation, hero, cured):
+    # Prices round up to whole emeralds, so the price gives a lower bound on
+    # reputation within one emerald's worth; at the 1-emerald floor it gives none.
     state = dusk_state(MISSION)
     state.reputation, state.hero_of_the_village, state.cured_villagers = reputation, hero, cured
     price = VillageEnv().book_price(state)
+    assert price > 1
     recovered = reputation_from_price(price, hero, cured, MISSION, VillageModelParams())
-    assert abs(recovered - reputation) <= 0.5 / VillageModelParams().reputation_price_slope + 1e-12
+    assert reputation - 1.0 / VillageModelParams().reputation_price_slope - 1e-12 <= recovered <= reputation + 1e-12
 
 
 def test_a_trade_price_updates_reputation_and_a_bad_price_is_refused():
@@ -204,7 +208,33 @@ def test_tracker_progress_requires_observed_world_state():
     tracker.apply_action("cure_villager", True)
     tracker.apply_action("wait", True)
     tracker.apply_action("cure_villager", True)
-    assert tracker.state.cure_progress == 0
+    assert tracker.state.cure_ticks_left == 0
+
+
+def test_a_cure_under_way_and_an_open_book_trade_are_observed():
+    tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
+    digest = _digest()
+    digest["zombie"]["conversion_time"] = 4321
+    bot = _bot()
+    bot["pending_book_trade"] = True
+    bot["inventory"].append({"id": "arrow", "count": 8})
+    state = tracker.update_from_observation(bot, 12100, digest)
+    assert (state.cure_ticks_left, state.trade_progress, state.arrows) == (4321, 1, 8)
+
+
+def test_a_converted_villager_under_a_new_uuid_is_a_cure():
+    tracker = StateTracker(
+        build_start_state(_digest(), _bot(), MISSION),
+        MISSION,
+        zombie_uuid="1001,0,0,5",
+    )
+    digest = _digest()
+    digest["zombie"] = {"present": False}
+    digest["villagers"].append(
+        {"uuid": "7,8,9,10", "health": 20.0, "profession": "minecraft:librarian"}
+    )
+    state = tracker.update_from_observation(_bot(), 12100, digest)
+    assert (state.cured_villagers, state.zombie_villagers) == (1, 0)
 
 
 def test_tracker_maps_live_world_and_player_effect_observations():

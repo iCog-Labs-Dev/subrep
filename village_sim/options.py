@@ -121,6 +121,13 @@ class _SwingGateBarricade(OptionRun):
 
 
 class _DiscountChain(OptionRun):
+    """Cure the zombie villager, then buy books if it converts in time.
+
+    The conversion takes thousands of ticks, so the option usually ends once
+    the cure is under way; the discount comes later, to whichever trade
+    option runs then.
+    """
+
     def act(self, state):
         if state.location != "hall":
             return "move_hall"
@@ -131,7 +138,7 @@ class _DiscountChain(OptionRun):
     def done(self, state):
         if state.cured_villagers > self.start.cured_villagers:
             return _buying_done(state, self.mission)
-        return state.zombie_villagers == 0 or state.cure_kits == 0
+        return state.cure_ticks_left > 0 or state.zombie_villagers == 0 or state.cure_kits == 0
 
 
 class _ReputationFirst(OptionRun):
@@ -168,10 +175,12 @@ class _BuyBooks(OptionRun):
 
 class _ArcherKite(OptionRun):
     def act(self, state):
+        if state.location == "hall":
+            return "move_perimeter"
         return "shoot"
 
     def done(self, state):
-        return state.threats == 0
+        return state.threats == 0 or state.arrows == 0
 
 
 class _TradeMenuHotkeys(OptionRun):
@@ -273,7 +282,8 @@ SWING_GATE_BARRICADE = VillageOption(
 DISCOUNT_CHAIN = VillageOption(
     "discount_chain_v1", "1.0", "trade", 12,
     lambda s, m: (
-        s.location in IN_VILLAGE and s.zombie_villagers > 0 and s.cure_kits > 0 and s.can_trade(m)
+        s.location in IN_VILLAGE and s.zombie_villagers > 0 and s.cure_kits > 0
+        and s.cure_ticks_left == 0 and s.can_trade(m)
     ),
     _DiscountChain,
 )
@@ -292,7 +302,7 @@ BUY_BOOKS = VillageOption(
 )
 ARCHER_KITE = VillageOption(
     "archer_kite_v1", "1.0", "threat", 6,
-    lambda s, m: s.location in IN_VILLAGE and s.threats > 0,
+    lambda s, m: s.location in IN_VILLAGE and s.threats > 0 and s.arrows > 0,
     _ArcherKite,
 )
 TRADE_MENU_HOTKEYS = VillageOption(

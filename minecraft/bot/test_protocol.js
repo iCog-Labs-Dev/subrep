@@ -313,6 +313,7 @@ async function main() {
       [13, 10, 0, 0, 0, 0, 0, 0, 0, 0],
     );
     assert.strictEqual(first.body.book_bought, undefined);
+    assert.strictEqual(first.body.pending_book_trade, true);
     assert.strictEqual(first.body.inventory.find((item) => item.id === "book"), undefined);
 
     const second = await request("POST", `${base}/act`, token, {
@@ -323,6 +324,7 @@ async function main() {
     });
     assert.strictEqual(second.statusCode, 200);
     assert.strictEqual(second.body.book_bought, true);
+    assert.strictEqual(second.body.pending_book_trade, false);
     assert.strictEqual(second.body.inventory.find((item) => item.id === "book").count, 1);
     assert.strictEqual(second.body.inventory.find((item) => item.id === "emerald").count, 15);
 

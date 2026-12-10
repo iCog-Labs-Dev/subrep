@@ -392,6 +392,7 @@ function observation() {
     light_samples: lightSamples,
     raid_active: raidBossBars.size > 0,
     fast_trading: fastTrading,
+    pending_book_trade: Boolean(pendingBookTrade),
     inventory: bot.inventory.items().map((item) => ({
       id: item.name,
       count: item.count,

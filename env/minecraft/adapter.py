@@ -190,9 +190,10 @@ class MinecraftVillageEnv:
                 s.location == "hall"
                 and s.zombie_villagers > 0
                 and s.cure_kits > 0
+                and s.cure_ticks_left == 0
             ),
             "set_trade_hotkeys": not s.fast_trading,
-            "shoot": in_village and s.threats > 0,
+            "shoot": s.location == "perimeter" and s.threats > 0 and s.arrows > 0,
             "eat": s.food_items > 0 and s.player_food < 20.0,
         }
         if not requirements.get(action, True):
