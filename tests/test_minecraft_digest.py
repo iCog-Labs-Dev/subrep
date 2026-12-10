@@ -36,7 +36,7 @@ FARMER = (
 )
 ZOMBIE = (
     '[12:00:00 INFO]: Zombie Villager has the following entity data: '
-    '{UUID: [I; 9, 10, 11, 12], Pos: [35.5d, 64.0d, -5.5d], '
+    '{UUID: [I; 9, 10, 11, 12], Pos: [40.5d, 64.0d, 7.5d], '
     'Health: 20.0f, ConversionTime: -1, VillagerData: {profession: "minecraft:farmer"}}'
 )
 STICK = (
@@ -117,6 +117,14 @@ def test_the_zombie_villagers_cure_timer_is_read_and_required() -> None:
     observation["entities"][2] = _entity_from_line(ZOMBIE.replace("ConversionTime: -1, ", ""))
     with pytest.raises(ValueError, match="ConversionTime"):
         _digest_payload(observation)
+
+
+def test_a_zombie_villager_away_from_the_cage_is_a_hostile() -> None:
+    observation = _observation()
+    observation["entities"][2] = _entity_from_line(ZOMBIE.replace("40.5d, 64.0d, 7.5d", "60.5d, 64.0d, 0.5d"))
+    payload = _digest_payload(observation)
+    assert payload["zombie"] == {"present": False}
+    assert payload["hostile_count"] == 1
 
 
 def test_block_probe_recognizes_torch_added_to_an_empty_spot(monkeypatch) -> None:

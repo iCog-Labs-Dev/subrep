@@ -144,6 +144,10 @@ LIGHT_SAMPLE_POSITIONS = tuple(
 )
 CHEST_POSITION = tuple(_AREA_DATA["settlement"]["delivery_chest"])
 VILLAGE_BOUNDS = _AREA_DATA["village_bounds"]
+# Only the caged zombie villager is the cure target. One that spawns at
+# night elsewhere in the village is a hostile like any other zombie.
+ZOMBIE_CAGE = tuple(_AREA_DATA["zombie_villager"]["position"])
+ZOMBIE_CAGE_RADIUS = 2.0
 BLOCK_PROBE_POSITIONS = tuple(
     (
         position,
@@ -334,6 +338,9 @@ def _digest_payload(observation, bot_observation=None):
         ) and entity_type != "player":
             continue
         is_zombie_villager = entity_type == "zombie_villager"
+        if is_zombie_villager and math.dist(position, ZOMBIE_CAGE) > ZOMBIE_CAGE_RADIUS:
+            hostile_count += 1
+            continue
         # A zombie villager keeps the villager data and offers it had before.
         is_villager = not is_zombie_villager and entity["has_villager_data"] and (
             entity["has_offers"] or entity["has_gossips"]
