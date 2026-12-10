@@ -28,7 +28,9 @@ class VillageMission:
     book_value: float = 8.0
     protected_villagers: int = 4
     librarians: int = 2
-    base_book_price: int = 7
+    # The paper's "two librarians with favorable prices": three books cost 18
+    # of the 20 starting emeralds, so a dusk delivery is possible but tight.
+    base_book_price: int = 6
     route_steps: int = 6
     sprint_route_steps: int = 4
     coal_capacity: int = 8

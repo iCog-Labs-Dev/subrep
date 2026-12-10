@@ -71,7 +71,7 @@ def test_build_start_state_maps_real_dusk_values():
     assert state.emeralds == 20
     assert state.torches == 4
     assert state.cure_kits == 1
-    assert state.book_price == 7
+    assert state.book_price == MISSION.base_book_price
     assert state.reputation == 0.5
     assert state.armor == 4.0
 
@@ -142,11 +142,12 @@ def test_raid_waves_count_down_as_each_wave_is_cleared():
 
 
 @pytest.mark.parametrize("reputation, hero, cured", [
-    (0.5, False, 0), (0.2, False, 0), (0.8, False, 0), (0.6, True, 0), (0.2, False, 1),
+    (0.5, False, 0), (0.2, False, 0), (0.8, False, 0), (0.6, True, 0), (0.2, True, 0),
 ])
 def test_reputation_read_from_the_price_inverts_the_simulators_pricing(reputation, hero, cured):
     # Prices round up to whole emeralds, so the price gives a lower bound on
-    # reputation within one emerald's worth; at the 1-emerald floor it gives none.
+    # reputation within one emerald's worth; at the 1-emerald floor it gives none,
+    # which is where a cured villager's price always is.
     state = dusk_state(MISSION)
     state.reputation, state.hero_of_the_village, state.cured_villagers = reputation, hero, cured
     price = VillageEnv().book_price(state)
@@ -157,8 +158,9 @@ def test_reputation_read_from_the_price_inverts_the_simulators_pricing(reputatio
 
 def test_a_trade_price_updates_reputation_and_a_bad_price_is_refused():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
-    tracker.apply_action("cheap_trade", True, {"price": 6})
-    assert tracker.state.book_price == 6
+    price = MISSION.base_book_price - 1
+    tracker.apply_action("cheap_trade", True, {"price": price})
+    assert tracker.state.book_price == price
     assert tracker.state.reputation == pytest.approx(0.5 + 1 / 3)
     with pytest.raises(ValueError):
         reputation_from_price(0, False, 0, MISSION, VillageModelParams())
@@ -356,9 +358,10 @@ def test_fast_trading_uses_one_buy_step():
 
 def test_price_result_is_action_specific():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
-    tracker.apply_action("buy_book", True, result={"price": 5})
-    assert tracker.state.book_price == 5
-    assert tracker.state.reputation == 1.0  # 0.5 + (7 - 5) / 3, clamped
+    price = MISSION.base_book_price - 2
+    tracker.apply_action("buy_book", True, result={"price": price})
+    assert tracker.state.book_price == price
+    assert tracker.state.reputation == 1.0  # 0.5 + 2 / 3, clamped
     tracker.apply_action("wait", True, result="done")
     assert tracker.state.reputation == 1.0
 
@@ -375,7 +378,7 @@ def test_the_cured_floor_price_keeps_the_reputation():
 def test_a_wait_that_reports_the_cured_price_updates_it():
     tracker = StateTracker(build_start_state(_digest(), _bot(), MISSION), MISSION)
     tracker.apply_action("wait", True, result={"status": "ok"})
-    assert tracker.state.book_price == 7
+    assert tracker.state.book_price == MISSION.base_book_price
     tracker.apply_action("wait", True, result={"price": 1})
     assert tracker.state.book_price == 1
 

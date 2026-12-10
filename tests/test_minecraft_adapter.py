@@ -13,7 +13,7 @@ from env.minecraft import areas
 from env.minecraft.adapter import MinecraftVillageEnv
 from env.minecraft.sidecar_client import SidecarClient
 from village_sim.env import ACTIONS, VillageEnv
-from village_sim.mission import LOCATIONS
+from village_sim.mission import LOCATIONS, VillageMission
 from village_sim.state import VillageState, sample_start_state
 
 
@@ -572,7 +572,8 @@ class PricedSidecar(FakeSidecar):
 
     def act(self, action, **kwargs):
         response = super().act(action, **kwargs)
-        return dict(response, book_price=6) if action == "cheap_trade" else response
+        price = VillageMission().base_book_price - 1
+        return dict(response, book_price=price) if action == "cheap_trade" else response
 
 
 def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
@@ -581,7 +582,7 @@ def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
         env.reset()
         env.step("cheap_trade")
         assert sidecar.actions == ["cheap_trade"]
-        assert env.state.book_price == 6
+        assert env.state.book_price == VillageMission().base_book_price - 1
         assert env.state.reputation == pytest.approx(0.5 + 1 / 3)
     finally:
         close_env(env)

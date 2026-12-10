@@ -71,9 +71,11 @@ geometry. `areas.json` is the source the code reads.
   the zombie villager by its type label. It keeps a librarian's profession,
   experience and offers, so once cured it trades as the other librarians do.
   The cure gives the curing player 125 gossip with it, which takes 6
-  emeralds off its 7-emerald book: this is the scenario's discount chain.
+  emeralds off its 6-emerald book, down to the game's 1-emerald floor:
+  this is the scenario's discount chain.
   The conversion ends 3600 to 6000 ticks after the cure, as in the game.
-- Trade: each librarian sells one book for 7 emeralds and, for the
+- Trade: each librarian sells one book for 6 emeralds (three books cost 18
+  of the 20 starting emeralds) and, for the
   simulator's `cheap_trade`, one lantern for 1 emerald (an apprentice
   librarian's trade in the game). Both use the game's 0.05 price multiplier,
   so reputation changes the price as in the game, and give no trade XP, so

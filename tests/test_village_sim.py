@@ -187,9 +187,10 @@ def test_deadline_slack_tracks_time_and_remaining_work():
 
 def test_inventory_value_counts_delivered_carried_and_affordable_books():
     state = dusk_state()
-    assert phi(state)[INVENTORY] == pytest.approx(2 * 8 / 24)
-    state.book_price = 5
     assert phi(state)[INVENTORY] == pytest.approx(1.0)
+    state.book_price = 7
+    assert phi(state)[INVENTORY] == pytest.approx(2 * 8 / 24)
+    state.book_price = 6
     state.villager_health = (0.0, 0.0, 20.0, 20.0)
     assert phi(state)[INVENTORY] == 0.0
     state.books = 1
@@ -351,7 +352,7 @@ def test_buying_a_book_takes_two_steps_or_one_with_hotkeys():
     env.step("buy_book")
     assert env.state.books == 0
     env.step("buy_book")
-    assert (env.state.books, env.state.emeralds) == (1, 13)
+    assert (env.state.books, env.state.emeralds) == (1, 20 - MISSION.base_book_price)
 
     fast = dusk_state()
     fast.fast_trading = True
@@ -365,11 +366,11 @@ def test_cheap_trades_raise_reputation_and_ten_take_one_emerald_off():
     env.step("cheap_trade")
     env.step("cheap_trade")
     assert env.state.reputation == pytest.approx(0.5 + 2 / 30)
-    assert env.state.book_price == 7
+    assert env.state.book_price == MISSION.base_book_price
     for _ in range(8):
         env.step("cheap_trade")
     assert env.state.reputation == pytest.approx(0.5 + 10 / 30)
-    assert env.state.book_price == 6 and env.state.emeralds == 10
+    assert env.state.book_price == MISSION.base_book_price - 1 and env.state.emeralds == 10
 
 
 def test_a_cure_converts_the_zombie_villager_later_and_discounts_books():
@@ -387,7 +388,7 @@ def test_a_cure_converts_the_zombie_villager_later_and_discounts_books():
     s = env.state
     assert PARAMS.cure_min_ticks <= steps * MISSION.ticks_per_step <= PARAMS.cure_max_ticks + MISSION.ticks_per_step
     assert (s.cured_villagers, s.cure_ticks_left) == (1, 0)
-    assert s.book_price == MISSION.base_book_price - PARAMS.cure_price_discount
+    assert s.book_price == max(1, MISSION.base_book_price - PARAMS.cure_price_discount)
 
 
 def test_hunger_and_starvation():
@@ -764,7 +765,8 @@ def test_reputation_first_raises_reputation():
 
 
 def test_discount_chain_raises_inventory_value_once_the_cure_lands():
-    _, delta_n = _mean_delta(DISCOUNT_CHAIN, dusk_state())
+    # Short of emeralds for the third book, where the cure's discount matters.
+    _, delta_n = _mean_delta(DISCOUNT_CHAIN, _dusk(emeralds=2 * MISSION.base_book_price + 2))
     assert delta_n[INVENTORY] > 0.0
 
 
