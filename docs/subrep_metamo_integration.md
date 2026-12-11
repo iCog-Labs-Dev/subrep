@@ -784,6 +784,15 @@ run alone.
 `docs/lunar_lander_adaptive_evaluation.md` has the full results, what limits them, and the
 commands that reproduce them.
 
+### Explaining decisions through OmegaClaw
+
+`integration/omegaclaw/lunar_lander/` sends this loop's decisions to OmegaClaw for an
+explanation, either recorded by the evaluation or live, after SubRep selects and before the
+selected skill flies. OmegaClaw's reply is checked and logged and never changes the pick, the
+flight or MetaMo's update. The OmegaClaw README section "MetaMo → SubRep → Omega on
+MO-LunarLander" (`integration/omegaclaw/README.md`) describes the mapping, how to run it, and
+its limitations.
+
 ---
 
 ## 6. One step, end to end
