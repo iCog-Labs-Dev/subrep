@@ -497,6 +497,13 @@ parameters frozen. The final policy checkpoint preserves normalization metadata.
 The candidate-set `--legacy-policy-first` option retains the previous workflow
 for reproduction. See [training-order notes](docs/MDN_TRAINING_ORDER.md).
 
+### Optional outcome-based alpha training
+
+`python -m generator.train_mdn_alpha --help` trains only alpha from a finalized
+auxiliary/support checkpoint using measured candidate outcomes and explicit
+utility weights. It reports fixed-priority baselines and preserves frozen heads.
+See [data contract, portable commands, and limitations](docs/MDN_ALPHA_TRAINING.md).
+
 ### Optional margin-based support-head training
 
 `python -m generator.train_mdn_margin_support --help` describes the
