@@ -56,3 +56,26 @@ def test_train_mdn_from_candidate_set_directory_runs_and_saves_checkpoints(tmp_p
 
     auxiliary_checkpoint = torch.load(tmp_path / "mdn_auxiliary_best.pth", map_location="cpu")
     assert auxiliary_checkpoint["config"]["q_loss"] == "huber"
+
+    # Alpha is trained last: all auxiliary/shared/support tensors are preserved.
+    assert checkpoint['config']['alpha_only'] is True
+    assert checkpoint['training_protection']['freeze_trunk'] is True
+    for name, value in auxiliary_checkpoint['model_state_dict'].items():
+        if not name.startswith('distribution_head.'):
+            assert torch.equal(value, checkpoint['model_state_dict'][name])
+
+    # Exercise the public evaluator after saving and reloading the final model.
+    from generator.evaluate_mdn_candidate_sets import evaluate_mdn_candidate_sets
+    evaluation_dir = tmp_path / "evaluation"
+    evaluation_dir.mkdir()
+    _write_candidate_set(evaluation_dir / "fresh.npz", 0.9)
+    evaluation = evaluate_mdn_candidate_sets(
+        checkpoint_path=tmp_path / "mdn_policy_best.pth",
+        data_dir=evaluation_dir,
+        baseline_stats={"baseline_payoff": 0.0, "baseline_motives": (0.0, 0.0)},
+        bootstrap_samples=0,
+    )
+    assert evaluation["contexts_evaluated"] == 1
+    assert evaluation["q_target_normalization_enabled"] == 1
+    assert evaluation["q_calibration_enabled"] == 1
+    assert all(np.isfinite(value) for value in evaluation.values())

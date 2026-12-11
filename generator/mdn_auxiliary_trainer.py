@@ -96,6 +96,8 @@ class MDNAuxiliaryTrainer:
         device: Optional[str] = None,
         dr_baseline_model: Optional[MotiveDecompositionNetwork] = None,
     ) -> None:
+        if getattr(model, "alpha_training_protected", False):
+            raise ValueError("Alpha-trained checkpoint is protected: train auxiliary features from the earlier auxiliary checkpoint, then retrain alpha last")
         self.model = model
         self.config = config or MDNAuxiliaryTrainerConfig()
         if self.config.use_ips and self.config.use_doubly_robust:

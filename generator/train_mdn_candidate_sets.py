@@ -53,8 +53,11 @@ def train_mdn_from_candidate_set_directory(
     q_loss: str = "mse",
     huber_delta: float = 1.0,
     calibrate_auxiliary_q: bool = False,
+    legacy_policy_first: bool = False,
 ) -> dict[str, object]:
     """Load candidate-set files and train one shared MDN through policy + auxiliary phases."""
+    torch.manual_seed(seed)
+    np.random.seed(seed)
     outcomes = candidate_set_directory_to_prepared_candidate_outcomes(
         data_dir,
         pattern=pattern,
@@ -95,15 +98,17 @@ def train_mdn_from_candidate_set_directory(
         num_skills=skill_id_bucket_count,
     )
 
-    policy_trainer = MDNTrainer(
-        model,
-        config=MDNTrainerConfig(
-            random_seed=seed,
-            checkpoint_path=policy_checkpoint_path,
-        ),
-        device=device,
-    )
-    policy_metrics = policy_trainer.train_records(decision_records)
+    if legacy_policy_first:
+        policy_trainer = MDNTrainer(
+            model,
+            config=MDNTrainerConfig(
+                random_seed=seed,
+                alpha_only=not legacy_policy_first,
+                checkpoint_path=policy_checkpoint_path,
+            ),
+            device=device,
+        )
+        policy_metrics = policy_trainer.train_records(decision_records)
 
     auxiliary_trainer = MDNAuxiliaryTrainer(
         model,
@@ -123,6 +128,18 @@ def train_mdn_from_candidate_set_directory(
         auxiliary_metrics = auxiliary_trainer.train_records(auxiliary_records)
 
     _restore_model_state(model, auxiliary_checkpoint_path, device=device)
+    if not legacy_policy_first:
+        policy_trainer = MDNTrainer(
+            model,
+            config=MDNTrainerConfig(
+                random_seed=seed,
+                alpha_only=not legacy_policy_first,
+                checkpoint_path=policy_checkpoint_path,
+            ),
+            device=device,
+        )
+        policy_metrics = policy_trainer.train_records(decision_records)
+
     q_calibration = None
     if calibrate_auxiliary_q:
         q_calibration = compute_auxiliary_q_calibration(
@@ -139,8 +156,8 @@ def train_mdn_from_candidate_set_directory(
     if q_calibration is not None:
         _attach_auxiliary_q_calibration(auxiliary_checkpoint_path, q_calibration)
 
-    # Save the shared model after both phases so either checkpoint can restore
-    # the same trained alpha, support, gate, and Q heads.
+    # The policy checkpoint contains the final alpha. The auxiliary checkpoint
+    # deliberately preserves the pre-alpha model for future feature training.
     policy_checkpoint = policy_trainer.save_checkpoint(policy_checkpoint_path)
     if target_normalization is not None:
         _attach_auxiliary_target_normalization(
@@ -323,6 +340,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--policy-checkpoint", type=str, default="models/mdn_policy_best.pth")
     parser.add_argument("--auxiliary-checkpoint", type=str, default="models/mdn_auxiliary_best.pth")
+    parser.add_argument("--legacy-policy-first", action="store_true",
+                        help="Reproduce historical shared-network training order; not recommended")
     parser.add_argument("--use-ips", action="store_true")
     parser.add_argument("--use-doubly-robust", action="store_true")
     parser.add_argument("--no-normalize-auxiliary-targets", action="store_true")
@@ -349,6 +368,7 @@ def main() -> None:
         q_loss=args.q_loss,
         huber_delta=args.huber_delta,
         calibrate_auxiliary_q=args.calibrate_auxiliary_q,
+        legacy_policy_first=args.legacy_policy_first,
     )
 
     print("MDN Candidate-Set Training Complete")

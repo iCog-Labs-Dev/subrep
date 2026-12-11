@@ -489,6 +489,16 @@ weights at every training step and at inference — no penalty term or coefficie
 The construction is permutation-equivariant, so no objective is privileged by its index, and
 `slack_floor` prevents `W_x` collapsing to a single point.
 
+### Alpha training without shared-feature interference
+
+The candidate-set workflow now trains auxiliary features before its alpha-only
+step. `--legacy-policy-first` reproduces the previous training order.
+For outcome-based alpha training from a finalized auxiliary/support checkpoint,
+use `python -m generator.train_mdn_alpha --help`. This freezes all components
+except alpha, uses current-policy samples with explicit evaluation weights, and
+reports fixed-priority baselines. It does not promise better outcomes or more
+regional reuse. See [training instructions and data contract](docs/MDN_ALPHA_TRAINING.md).
+
 ### Optional margin-based support-head training
 
 `python -m generator.train_mdn_margin_support --help` describes the

@@ -220,7 +220,7 @@ def main():
     # The auxiliary head is frozen, so preserve its output interpretation too.
     base_payload = torch.load(args.base_checkpoint, map_location='cpu')
     if isinstance(base_payload, dict):
-        for key in ('auxiliary_target_normalization', 'auxiliary_q_calibration'):
+        for key in ('auxiliary_target_normalization', 'auxiliary_q_calibration', 'alpha_training', 'training_protection', 'model_config'):
             if key in base_payload:
                 saved[key] = copy.deepcopy(base_payload[key])
     torch.save(saved, out/'support.pth')
