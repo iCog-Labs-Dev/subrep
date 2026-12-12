@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v3"
 RESPONSE_SCHEMA_VERSION = "subrep.omegaclaw.explanation.response.v1"
-AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v3"
+AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v4"
 SELECTION_RULE = "MAX_FINAL_SELECTION_SCORE"
 TIE_BREAKER = "LEXICOGRAPHIC_SKILL_ID"
 INTEGRATION_MODE = "EXPLANATION_ONLY"
@@ -38,6 +38,8 @@ VALID_OUTCOME_STATUSES = {
     "invalid_response",
     "backend_error",
 }
+# The statuses whose outcome carries an accepted Omega explanation.
+EXPLAINED_OUTCOME_STATUSES = {"accepted", "abstained"}
 
 CERTIFICATION_STAGE = "CERTIFICATION"
 RUNTIME_ADMISSIBILITY_STAGE = "RUNTIME_ADMISSIBILITY"
@@ -735,7 +737,8 @@ class RecommendationOutcome:
     """Adapter outcome; it never represents skill execution.
 
     SubRep's decision is always present, whatever happened to the explanation: ``status``
-    says only whether an explanation was accepted, and ``explanation`` is None otherwise.
+    says only whether an explanation was accepted. ``explanation_available`` states it
+    directly, so a caller never has to infer it from ``explanation`` being None.
     """
 
     request_id: str
@@ -748,11 +751,19 @@ class RecommendationOutcome:
     attempts: tuple[Mapping[str, Any], ...] = ()
     abstain: bool | None = None
     subrep_decision: Mapping[str, Any] | None = None
+    explanation_available: bool = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "request_id", _non_empty(self.request_id, "request_id"))
         if self.status not in VALID_OUTCOME_STATUSES:
             raise ValueError(f"status must be one of {VALID_OUTCOME_STATUSES}")
+        available = self.status in EXPLAINED_OUTCOME_STATUSES
+        if available != (self.explanation is not None):
+            raise ValueError(
+                f"a {self.status!r} outcome must "
+                + ("carry an explanation" if available else "not carry an explanation")
+            )
+        object.__setattr__(self, "explanation_available", available)
         attempts = tuple(dict(item) for item in self.attempts)
         _json_safe(attempts, "attempts")
         object.__setattr__(self, "attempts", attempts)

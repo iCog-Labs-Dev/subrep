@@ -155,13 +155,14 @@ its evidence path, would close the first three; it is deferred.
 ## When Omega Fails
 
 SubRep's decision never depends on Omega. Every outcome carries `selected_skill_id`,
-`abstain`, and the full `subrep_decision`, whatever its status:
+`abstain`, and the full `subrep_decision`, whatever its status. `explanation_available`
+says whether an explanation came with it:
 
-| Status | Meaning | `explanation` |
-|---|---|---|
-| `accepted` / `abstained` | Omega's explanation passed every check | Omega's text |
-| `invalid_response` | Every attempt failed the checks | `None` |
-| `backend_error` | Omega could not be reached or did not answer | `None` |
+| Status | Meaning | `explanation_available` | `explanation` |
+|---|---|---|---|
+| `accepted` / `abstained` | Omega's explanation passed every check | `true` | Omega's text |
+| `invalid_response` | Every attempt failed the checks | `false` | `None` |
+| `backend_error` | Omega could not be reached or did not answer | `false` | `None` |
 
 - An invalid response gets one correction prompt (`invalid_response_retries`).
 - A transport error, such as a dropped connection, is retried once with the same

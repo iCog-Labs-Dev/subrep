@@ -189,6 +189,7 @@ def test_accepts_admitted_skill_and_saves_audit(tmp_path):
     assert saved["request"]["subrep_decision"]["selected_skill_id"] == "safe_skill"
     assert saved["request"]["admitted_skills"]["safe_skill"]["final_selection_score"] == 1.5
     assert saved["outcome"]["status"] == "accepted"
+    assert saved["outcome"]["explanation_available"] is True
 
 
 def test_rejects_skill_outside_admitted_set_and_records_raw_response(tmp_path):
@@ -279,6 +280,7 @@ def test_the_outcome_keeps_subrep_decision_when_no_explanation_is_accepted(backe
     assert outcome.abstain is False
     assert outcome.subrep_decision["selected_skill_id"] == "safe_skill"
     assert outcome.subrep_decision["selected_score"] == 1.5
+    assert outcome.explanation_available is False
     saved = json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]
     assert saved["subrep_decision"]["selected_skill_id"] == "safe_skill"
 
@@ -300,6 +302,7 @@ def test_an_abstention_is_kept_when_no_explanation_is_accepted(tmp_path):
     assert outcome.status == "backend_error"
     assert outcome.selected_skill_id is None
     assert outcome.abstain is True
+    assert outcome.explanation_available is False
     assert outcome.subrep_decision["reason_code"] == "NO_ADMISSIBLE_SKILLS"
 
 

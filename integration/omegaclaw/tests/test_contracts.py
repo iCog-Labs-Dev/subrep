@@ -9,6 +9,7 @@ from integration.omegaclaw.contracts import (
     EXCLUSION_STAGES,
     AdvisoryConcern,
     ObjectiveWeight,
+    RecommendationOutcome,
     RecommendationRequest,
     RiskBudget,
     SkillEvidence,
@@ -223,3 +224,33 @@ def test_bracket_indexes_in_advisory_evidence_refs_are_stored_dotted():
     concern = AdvisoryConcern("SMALL_SCORE_GAP", "The gap is small.", ["exclusions[0].stage", "a[10].b[2]"])
 
     assert concern.evidence_refs == ("exclusions.0.stage", "a.10.b.2")
+
+
+@pytest.mark.parametrize(
+    ("status", "explanation", "available"),
+    [
+        ("accepted", "SubRep selected safe_skill.", True),
+        ("abstained", "SubRep abstained.", True),
+        ("invalid_response", None, False),
+        ("backend_error", None, False),
+    ],
+)
+def test_outcome_states_whether_an_explanation_is_available(status, explanation, available):
+    outcome = RecommendationOutcome(request_id="r", status=status, explanation=explanation)
+
+    assert outcome.explanation_available is available
+    assert outcome.to_dict()["explanation_available"] is available
+
+
+@pytest.mark.parametrize(
+    ("status", "explanation"),
+    [
+        ("accepted", None),
+        ("abstained", None),
+        ("invalid_response", "text that was rejected"),
+        ("backend_error", "text with no answer behind it"),
+    ],
+)
+def test_outcome_rejects_an_explanation_that_contradicts_its_status(status, explanation):
+    with pytest.raises(ValueError, match=status):
+        RecommendationOutcome(request_id="r", status=status, explanation=explanation)
