@@ -300,6 +300,7 @@ def test_request_without_context_sends_empty_groups():
     [
         pytest.param({"user_requirements": {"a.b": "x"}}, "without dots", id="dotted-id"),
         pytest.param({"assumptions": {"": "x"}}, "without dots", id="blank-id"),
+        pytest.param({"assumptions": {"wind speed": "x"}}, "identifiers", id="space-in-id"),
         pytest.param(
             {"user_requirements": {"wind": "calm"}, "assumptions": {"wind": "calm"}},
             "both a user requirement and an assumption",

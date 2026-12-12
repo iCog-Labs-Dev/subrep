@@ -126,11 +126,17 @@ def _finite(value: float, field_name: str) -> float:
     return numeric
 
 
-def _context_item_id(item_id: Any, group: str) -> str:
-    """A context item ID is part of an evidence path, so it cannot be blank or dotted."""
+_CONTEXT_ITEM_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
-    if not isinstance(item_id, str) or not item_id.strip() or "." in item_id:
-        raise ValueError(f"{group} item IDs must be non-empty strings without dots, got {item_id!r}")
+
+def _context_item_id(item_id: Any, group: str) -> str:
+    """A context item ID is part of evidence paths and a MeTTa field name, so it is an identifier."""
+
+    if not isinstance(item_id, str) or not _CONTEXT_ITEM_ID.fullmatch(item_id):
+        raise ValueError(
+            f"{group} item IDs must be identifiers (letters, digits, _ or -, without dots), "
+            f"got {item_id!r}"
+        )
     return item_id
 
 

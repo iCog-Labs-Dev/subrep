@@ -120,6 +120,25 @@ evidence relevant to that specific concern. The explanation is at most 1,500
 characters (`MAX_EXPLANATION_CHARS`). One invalid response may be retried; all
 attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
 
+## MeTTa Export
+
+`metta_export.py` writes the same request as MeTTa text, and reads it back:
+`metta_to_payload(request_to_metta(request.to_dict()))` equals the JSON payload for
+every scenario, and a test checks that hyperon parses it as one expression.
+
+```text
+(subrep-explanation-request
+  (subrep_decision (selected_skill_id "skill_safety") (abstain False) ...)
+  (objective_order (list "safety" "efficiency"))
+  (exclusions (list (record (skill_id "skill_efficiency") (stage "OPERATOR") ...)))
+  ...)
+```
+
+A mapping is a field whose contents are fields, a list is `(list ...)`, and a mapping
+inside a list is `(record ...)`. Field names are the JSON keys, so an evidence path
+such as `subrep_decision.selected_score` names the same value in both forms. Keys must
+be identifiers (letters, digits, `_` or `-`), which is why context item IDs are too.
+
 ## Validation
 
 Every response is checked before it is accepted, and each problem is recorded as a
