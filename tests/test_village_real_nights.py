@@ -8,6 +8,7 @@ import pytest
 
 import demo.run_village_real_nights as real_nights
 from village_sim.env import VillageEnv
+from village_sim.night import Assessment, Choice
 from village_sim.state import dusk_state
 from village_sim.weights import ScenarioWeights
 
@@ -90,6 +91,48 @@ def test_real_nights_write_their_files_and_record_each_reset(tmp_path, schedule_
         assert isinstance(record["player_alive"], bool)
     markdown = out["report_md"].read_text(encoding="utf-8")
     assert "run-0" in markdown and "### Night 1" in markdown and "Ungated pick" in markdown
+
+
+def _assessment(option_id, gate, score):
+    return Assessment(option_id=option_id, gate=gate, mean_delta_r=score, mean_delta_n=(0.0,) * 6,
+                      lower_bound=score, mean_option_steps=1.0, score=score, cvar=None)
+
+
+def test_a_choice_is_shown_with_its_weights_gates_and_pick():
+    choice = Choice(
+        index=2, world_tick=13545, partition="night_calm",
+        weights=(0.39, 0.16, 0.18, 0.17, 0.05, 0.05),
+        assessments=(_assessment("safe_sprint_path_follow_v1", "CDS", 1.445),
+                     _assessment("swing_gate_barricade_v1", "PDS", 0.01),
+                     _assessment("torch_corridor_v1", None, -0.119)),
+        chosen="safe_sprint_path_follow_v1", score=1.445,
+    )
+    assert real_nights.choice_lines(choice) == [
+        "decision 2 · tick 13545 · night_calm",
+        "  weights  Safety 0.39 · Reputation 0.16 · DeadlineSlack 0.18 · InventoryValue 0.17 "
+        "· Sustainability 0.05 · Infrastructure 0.05",
+        "  passed   safe_sprint_path_follow CDS +1.445 · swing_gate_barricade PDS +0.010",
+        "  refused  torch_corridor -0.119",
+        "  chosen   safe_sprint_path_follow (CDS, score +1.445)",
+    ]
+
+
+def test_a_protected_wait_is_shown_as_nothing_beating_waiting():
+    choice = Choice(index=5, world_tick=14668, partition="night_attack", weights=(1 / 6,) * 6,
+                    assessments=(_assessment("return_to_village_v1", None, -0.053),),
+                    chosen="protected_wait_v1", score=-0.053)
+    lines = real_nights.choice_lines(choice)
+    assert lines[2] == "  passed   none"
+    assert lines[-1] == "  chosen   protected_wait (no certified skill beats waiting)"
+
+
+def test_a_verbose_run_prints_every_choice_as_it_is_made(tmp_path, schedule_weights, capsys):
+    real_nights.run_real_nights(nights=1, report_dir=tmp_path, model_seeds=3,
+                                make_world=lambda snapshot_id: _FakeServerWorld(snapshot_id))
+    record = json.loads((tmp_path / "run_real_0.json").read_text(encoding="utf-8"))
+    output = capsys.readouterr().out
+    assert output.count("  chosen   ") == record["decisions"]
+    assert output.startswith("decision 0 · tick ")
 
 
 def test_real_nights_are_reproducible_for_the_same_seeds(tmp_path, schedule_weights):

@@ -92,6 +92,9 @@ python -m demo.run_village_real_nights --nights 5     # run and certify nights
 python -m demo.run_village_real_nights --gaps-only    # compare with the simulator
 ```
 
+While a night runs, the terminal prints each decision as it is made: the
+weights, the options each gate passed or refused, and the pick.
+
 `env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
 about 9 seconds per step on the local server. A night's files are written to
 `demo/artifacts/village_real/` as soon as it ends and its step log to

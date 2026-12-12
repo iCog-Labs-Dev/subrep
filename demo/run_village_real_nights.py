@@ -6,6 +6,8 @@ certifies the options with paired rollouts in the simulator, started from the
 real state the bot observed (the paper's "State Graph as simulator"), and the
 bot then runs the chosen option on the server. Weights come from the MDN over
 its weight region (the subrep_mdn policy of demo/run_village_night.py).
+Each choice is printed as it is made, before the bot acts on it: the weights,
+the options each gate passed or refused, and the pick.
 
 A night's files are written as soon as it ends, and nights already in the
 report directory are skipped, so an interrupted run resumes where it stopped.
@@ -45,7 +47,8 @@ from demo.run_village_night import (
     _write_night_artifacts,
 )
 from village_sim.env import VillageEnv
-from village_sim.night import NightResult, NightRunner
+from village_sim.motives import MOTIVE_NAMES
+from village_sim.night import Choice, NightResult, NightRunner
 from village_sim.options import PROTECTED_WAIT
 from village_sim.state import VillageState
 from village_sim.weights import load_weight_model
@@ -130,6 +133,32 @@ def _night_record(night: NightResult, reset_info: dict, wall_seconds: float, set
     }
 
 
+def choice_lines(choice: Choice) -> list[str]:
+    """A choice as a few terminal lines, shown beside the 3D view while the bot acts on it."""
+    def name(option_id: str) -> str:
+        return option_id.removesuffix("_v1")
+
+    passed = [a for a in choice.assessments if a.gate]
+    refused = [a for a in choice.assessments if not a.gate]
+    weights = " · ".join(f"{motive} {w:.2f}" for motive, w in zip(MOTIVE_NAMES, choice.weights))
+    if choice.chosen == PROTECTED_WAIT.option_id:
+        chosen = f"{name(choice.chosen)} (no certified skill beats waiting)"
+    else:
+        gate = next(a.gate for a in passed if a.option_id == choice.chosen)
+        chosen = f"{name(choice.chosen)} ({gate}, score {choice.score:+.3f})"
+    return [
+        f"decision {choice.index} · tick {choice.world_tick} · {choice.partition}",
+        f"  weights  {weights}",
+        "  passed   " + (" · ".join(f"{name(a.option_id)} {a.gate} {a.score:+.3f}" for a in passed) or "none"),
+        "  refused  " + (" · ".join(f"{name(a.option_id)} {a.score:+.3f}" for a in refused) or "none"),
+        f"  chosen   {chosen}",
+    ]
+
+
+def _print_choice(choice: Choice) -> None:
+    print("\n".join(choice_lines(choice)), flush=True)
+
+
 def run_real_nights(
     nights: int = DEFAULT_NIGHTS,
     report_dir: Path | None = None,
@@ -174,7 +203,8 @@ def run_real_nights(
         world = _ResetRecorder(make_world(snapshot_id))
         started = time.monotonic()
         try:
-            night = runner.run(seed, world=world, reset_options={"snapshot_id": snapshot_id})
+            night = runner.run(seed, world=world, reset_options={"snapshot_id": snapshot_id},
+                               on_choice=_print_choice if verbose else None)
         finally:
             world.close()
         if world.reset_info["snapshot_id"] != snapshot_id:

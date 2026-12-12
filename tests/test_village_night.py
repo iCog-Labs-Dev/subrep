@@ -92,6 +92,18 @@ def test_without_options_the_agent_waits_until_the_contract_fails():
     assert night.final_state.world_tick >= 23000
 
 
+def test_each_choice_is_reported_as_it_is_made_and_matches_its_decision(runner):
+    choices = []
+    night = runner.run(seed=0, on_choice=choices.append)
+    assert len(choices) == len(night.decisions)
+    for choice, decision in zip(choices, night.decisions):
+        assert (choice.index, choice.world_tick, choice.partition) == (
+            decision.index, decision.world_tick, decision.partition)
+        assert choice.weights == decision.weights
+        assert choice.assessments == decision.assessments
+        assert (choice.chosen, choice.score) == (decision.chosen, decision.score)
+
+
 def test_ungated_selection_picks_the_best_score_whether_certified_or_not(runner):
     ungated = NightRunner(model_seeds=6, gated=False)
     night = ungated.run(seed=1)
