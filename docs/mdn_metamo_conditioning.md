@@ -8,7 +8,8 @@ mode in which SubRep decides with it. The direct mapping stays the default.
 
 The code is in `bridge/mdn_context.py`, `bridge/mdn_priorities.py`, `bridge/mdn_controller.py` and
 `experiments/lunar_lander_mdn/`; how one step runs is in `bridge/README.md` ("The optional MDN
-mode"), and the reproduction commands in `experiments/lunar_lander_mdn/README.md`.
+mode"), and the reproduction commands in `experiments/lunar_lander_mdn/README.md`. The frozen
+comparison with the direct mapping is in `docs/lunar_lander_mdn_comparison.md`.
 
 ## 1. Inputs: only what is known before the decision
 

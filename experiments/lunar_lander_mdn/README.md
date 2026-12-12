@@ -62,7 +62,8 @@ python -m experiments.lunar_lander_mdn.analyse runs/lunar_lander_mdn/frozen_sett
 
 The verdicts are on landed rate and mean flown fuel per sequence. The report
 also shows, descriptively, the fuel difference on the starts where both arms
-landed, because a crash ends a flight early and spends less fuel.
+landed, because a crash ends a flight early and spends less fuel. The results
+of the frozen run are in `docs/lunar_lander_mdn_comparison.md`.
 
 ## What a step records
 

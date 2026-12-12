@@ -796,6 +796,11 @@ MetaMo keeps the risk budgets, and the direct mapping stays the default.
 `bridge/README.md` ("The optional MDN mode") describes one step, and
 `docs/mdn_metamo_conditioning.md` the training targets, the data and the checkpoint.
 
+**The frozen comparison:** 30 independent sequences on starts no earlier run used, held-out. It
+found no measurable difference from the direct mapping in landing or fuel: 271 against 266 landed of
+300, three of the extra five from CVaR admitting a skill where the direct mapping abstained
+(`docs/lunar_lander_mdn_comparison.md`).
+
 ---
 
 ## 6. One step, end to end
