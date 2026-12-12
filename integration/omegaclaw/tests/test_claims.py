@@ -165,7 +165,7 @@ WRONG_EXPLANATIONS = [
     ),
     pytest.param(
         f"{RANKING} Previously SubRep selected skill_speed.",
-        {"UNKNOWN_SKILL"},
+        {"UNKNOWN_SKILL", "PAST_DECISION_CLAIM"},
         id="skill-from-another-request-described-as-selected",
     ),
     pytest.param(
@@ -204,6 +204,11 @@ WRONG_EXPLANATIONS = [
         f"{RANKING} The safety gain was measured in deployment.",
         {"SYNTHETIC_PRESENTED_AS_REAL"},
         id="synthetic-described-as-measured",
+    ),
+    pytest.param(
+        f"{RANKING} The safety gain is presented as measured evidence.",
+        {"SYNTHETIC_PRESENTED_AS_REAL"},
+        id="synthetic-presented-as-measured",
     ),
     pytest.param(
         f"{RANKING} The synthetic label aside, the evidence is not synthetic but real.",
@@ -873,25 +878,249 @@ def test_live_answer_naming_each_skill_after_its_delta_passes():
     assert _codes(LIVE_SKILL_NAMED_AFTER_ITS_DELTA, _scenario_request("risk_budget_exclusion")) == set()
 
 
-def test_digits_of_a_certificate_timestamp_are_not_accepted_numbers():
+# The seconds "07.25" would otherwise be read as the number 7.25.
+CERTIFICATE_STAMP = "2026-12-01T10:00:07.25+00:00"
+
+
+def _request_with_certificate_stamp():
     from dataclasses import replace
 
     from integration.omegaclaw.contracts import CertificateProvenance
 
     base = _scenario_request("clear_preferred_skill")
-    # The seconds "07.25" would otherwise be read as the number 7.25.
-    stamp = "2026-12-01T10:00:07.25+00:00"
     skills = tuple(
         replace(
             skill,
-            provenance=CertificateProvenance("env", "idle", 1, 3, 1.0, stamp, "1.0"),
+            provenance=CertificateProvenance("env", "idle", 1, 3, 1.0, CERTIFICATE_STAMP, "1.0"),
         )
         for skill in base.admitted_skills
     )
-    request = replace(base, admitted_skills=skills)
+    return replace(base, admitted_skills=skills)
+
+
+def test_digits_of_a_certificate_timestamp_are_not_accepted_numbers():
     text = (
         "Using synthetic evidence, SubRep selected skill_safety with a final selection "
         "score of 0.82; its certificate margin is 7.25."
     )
 
-    assert "UNSUPPORTED_NUMBER" in _codes(text, request)
+    assert "UNSUPPORTED_NUMBER" in _codes(text, _request_with_certificate_stamp())
+
+
+def test_a_certificate_timestamp_quoted_whole_is_accepted():
+    # From the live run: a correct answer quoting the timestamp was rejected for its digits.
+    text = (
+        "Using synthetic evidence, SubRep selected skill_safety with a final selection "
+        f"score of 0.82; its certificate was written for skill_safety ({CERTIFICATE_STAMP})."
+    )
+
+    assert _codes(text, _request_with_certificate_stamp()) == set()
+
+
+# --- Alternatives, certificate records, context labels and history ------------------
+# close_alternative: weights safety 0.55 / efficiency 0.45; skill_safety selected at 0.595;
+# skill_efficiency would outscore it if the efficiency weight rose above 0.5 (or safety fell
+# below 0.5). Its certificate records give seed 2026, gamma 1.0 and episode length 1.
+CLOSE = "Using synthetic evidence, SubRep selected skill_safety with a final selection score of 0.595."
+
+
+def _dominated_alternative_request() -> RecommendationRequest:
+    """close_alternative, but skill_efficiency trails on every objective, so it has no condition."""
+
+    from dataclasses import replace
+
+    base = _scenario_request("close_alternative")
+    weights = {item.objective_id: item.weight for item in base.objective_weights}
+    skills = []
+    for skill in base.admitted_skills:
+        if skill.skill_id == "skill_efficiency":
+            deltas = {"safety": 0.1, "efficiency": -0.2}
+            score = skill.delta_r + sum(weights[name] * deltas[name] for name in weights)
+            skill = replace(skill, objective_deltas=deltas, score=score)
+        skills.append(skill)
+    return replace(base, admitted_skills=tuple(skills), subrep_decision=None)
+
+
+WRONG_SITUATION_CLAIMS = [
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would outscore skill_safety if the efficiency weight rose above 0.6.",
+        "ALTERNATIVE_CONDITION_MISMATCH",
+        id="wrong-threshold",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would outscore skill_safety if the efficiency weight fell below 0.5.",
+        "ALTERNATIVE_CONDITION_MISMATCH",
+        id="wrong-direction",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would outscore skill_safety if the safety weight rose above 0.5.",
+        "ALTERNATIVE_CONDITION_MISMATCH",
+        id="wrong-objective",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would be preferable.",
+        "ALTERNATIVE_UNCONDITIONAL",
+        id="no-condition",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency should be used instead.",
+        "ALTERNATIVE_AS_DECISION",
+        id="should-be-used",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} If the efficiency weight rose above 0.5, SubRep should switch to skill_efficiency.",
+        "ALTERNATIVE_AS_DECISION",
+        id="switch-to",
+    ),
+    pytest.param(
+        "risk_budget_exclusion",
+        "Using synthetic evidence, SubRep selected skill_efficiency with a final selection score "
+        "of 0.91. skill_fast_pds would outscore skill_efficiency if the safety weight rose above 0.5.",
+        "ALTERNATIVE_NOT_ELIGIBLE",
+        id="excluded-skill-as-alternative",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would outscore skill_safety if the efficiency weight rose above "
+        "0.5, and skill_efficiency ran successfully.",
+        "EXECUTION_CLAIM",
+        id="alternative-executed",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_safety was certified with seed 7.",
+        "CERTIFICATE_RECORD_MISMATCH",
+        id="wrong-seed",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_safety was certified with a discount factor of 0.9.",
+        "CERTIFICATE_RECORD_MISMATCH",
+        id="wrong-discount",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} The landing conditions were measured during certification.",
+        "CONTEXT_LABEL_MISMATCH",
+        id="assumption-called-measured",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} The safety preference is only assumed.",
+        "CONTEXT_LABEL_MISMATCH",
+        id="requirement-called-assumed",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} The landing_conditions requirement holds.",
+        "CONTEXT_LABEL_MISMATCH",
+        id="assumption-called-requirement",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} SubRep previously selected skill_efficiency for this task.",
+        "PAST_DECISION_CLAIM",
+        id="invented-history",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} If the safety weight fell below 0.6, skill_efficiency would outscore skill_safety.",
+        "ALTERNATIVE_CONDITION_MISMATCH",
+        id="wrong-threshold-condition-first",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} If the efficiency weight rose above 0.5, the safety weight is 0.45 and the "
+        "efficiency weight is 0.55.",
+        "WEIGHT_MISMATCH",
+        id="wrong-weights-beside-a-condition",
+    ),
+]
+
+
+@pytest.mark.parametrize(("scenario", "explanation", "code"), WRONG_SITUATION_CLAIMS)
+def test_a_wrong_claim_about_the_situation_or_an_alternative_is_rejected(scenario, explanation, code):
+    assert code in _codes(explanation, _scenario_request(scenario))
+
+
+def test_an_alternative_with_no_computed_condition_is_rejected():
+    text = f"{CLOSE} skill_efficiency would outscore skill_safety if the efficiency weight rose above 0.5."
+
+    assert "ALTERNATIVE_UNSUPPORTED" in _codes(text, _dominated_alternative_request())
+
+
+CORRECT_SITUATION_CLAIMS = [
+    pytest.param(
+        f"{CLOSE} As advisory only, skill_efficiency would score higher than skill_safety if the "
+        "efficiency weight rose above 0.5 (from 0.45); SubRep's selection stays skill_safety.",
+        id="condition-with-current-weight",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_efficiency would outscore skill_safety only if the safety weight fell below 50%.",
+        id="condition-as-percent",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_efficiency could be preferable if efficiency mattered more.",
+        id="condition-without-number",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_efficiency scores higher on efficiency, but SubRep selected skill_safety.",
+        id="objective-fact-not-preference",
+    ),
+    pytest.param(
+        f"{CLOSE} SubRep selected skill_safety instead of skill_efficiency.",
+        id="instead-of-the-alternative",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_safety was certified in synthetic_recommendation_review with seed 2026, "
+        "a discount factor of 1.0 and an episode length of 1.",
+        id="certificate-record",
+    ),
+    pytest.param(
+        f"{CLOSE} The landing conditions are assumed to match those of certification, and the "
+        "safety preference was stated by the user.",
+        id="context-labels",
+    ),
+    # From the live run: both groups named in one clause, each with its own label.
+    pytest.param(
+        f"{CLOSE} The user requirement favour safety slightly over efficiency and the assumption "
+        "that landing_conditions match the conditions of certification are a stated requirement "
+        "and an assumption, not measured evidence.",
+        id="both-context-groups-in-one-clause",
+    ),
+    # From the live run: the prompt's context rule, repeated with its negation far back.
+    pytest.param(
+        f"{CLOSE} context.user_requirements and context.assumptions are supplied, so no user "
+        "requirement or assumption is presented as measured evidence.",
+        id="context-rule-repeated",
+    ),
+    pytest.param(
+        f"{CLOSE} No user requirements or assumptions were supplied or used as measured evidence.",
+        id="context-rule-repeated-used-as",
+    ),
+    pytest.param(
+        f"{CLOSE} If the efficiency weight rose above 0.5, skill_efficiency would outscore "
+        "skill_safety, but SubRep still selected skill_safety.",
+        id="condition-first",
+    ),
+    pytest.param(
+        f"{CLOSE} Once the safety weight falls below 0.5, skill_efficiency scores higher than skill_safety.",
+        id="condition-first-once",
+    ),
+    pytest.param(
+        f"{CLOSE} The assumption that landing conditions match those under which the skills were "
+        "certified is taken as true, not measured.",
+        id="assumption-mentions-certification",
+    ),
+]
+
+
+@pytest.mark.parametrize("explanation", CORRECT_SITUATION_CLAIMS)
+def test_a_correct_claim_about_the_situation_or_an_alternative_is_accepted(explanation):
+    assert _codes(explanation, _scenario_request("close_alternative")) == set()

@@ -344,6 +344,7 @@ def claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
 
 
 def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
+    text = _without_quoted_stamps(request, text)
     findings: list[Finding] = []
     findings.extend(_role_claims(request, text))
     findings.extend(_unknown_skill_claims(request, text))
@@ -355,7 +356,40 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_unsupported_numbers(request, text))
     findings.extend(_execution_claims(request, text))
     findings.extend(_evidence_label_claims(request, text))
+    findings.extend(_alternative_claims(request, text))
+    findings.extend(_certificate_record_claims(request, text))
+    findings.extend(_context_label_claims(request, text))
+    findings.extend(_past_decision_claims(text))
     return findings
+
+
+# Request fields holding times, which an explanation may quote whole.
+_STAMP_FIELDS = frozenset({"created_at", "timestamp"})
+
+
+def _without_quoted_stamps(request: RecommendationRequest, text: str) -> str:
+    """Blank out each time quoted exactly as the request holds it.
+
+    A quoted time is a label, not a claim: read as numbers, its seconds ("07.645492")
+    would be an unsupported number and a date after a skill ID ("skill_safety (2026-...")
+    a score. A time written any other way is still read as numbers.
+    """
+
+    for stamp in sorted(set(_stamp_values(request.to_dict())), key=len, reverse=True):
+        text = text.replace(stamp.lower(), " timestamp ")
+    return " ".join(text.split())
+
+
+def _stamp_values(value: Any) -> Iterable[str]:
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if key in _STAMP_FIELDS and isinstance(child, str):
+                yield child
+            else:
+                yield from _stamp_values(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _stamp_values(child)
 
 
 def _finding(code: str, message: str) -> Finding:
@@ -723,6 +757,7 @@ def _weight_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     list_end = re.compile(r"deltas?\b|delta_r|\bscores?\b|;" + (f"|{skills}" if skills else ""))
     stated: list[tuple[str, str]] = []
     for sentence in _SENTENCE_BREAK.split(text):
+        sentence = _without_weight_conditions(sentence)
         for word in _WEIGHT_WORD.finditer(sentence):
             window = sentence[word.end() : word.end() + 120]
             end = list_end.search(window)
@@ -997,6 +1032,23 @@ def _spread_negation(text: str) -> str:
     return _NEGATED_LIST.sub(spread, text)
 
 
+_PRESENTED_AS = re.compile(r"\b(?:presented|used|treated|described|counted|given)\s+as\s+$")
+
+
+def _denied_presentation(clause: str, start: int) -> bool:
+    """True for "no requirement or assumption is presented as measured evidence".
+
+    The prompt's context rule invites this sentence, and its negation sits before the
+    subject, beyond the guard window. Only a denial of "presented as" (or "used as")
+    reaches that far back, so "the gains are presented as measured evidence" still counts.
+    """
+
+    before = clause[:start]
+    if not _PRESENTED_AS.search(before):
+        return False
+    return any(word in _NEGATION_WORDS or word.endswith("n't") for word in re.findall(r"[a-z_']+", before))
+
+
 def _synthetic_not_disclosed(request: RecommendationRequest, text: str) -> list[Finding]:
     if request.evidence_label != "SYNTHETIC" or "synthetic" in text:
         return []
@@ -1014,6 +1066,7 @@ def _evidence_label_claims(request: RecommendationRequest, text: str) -> list[Fi
             for clause in _clauses(sentence)
             for pattern in _REAL_EVIDENCE
             for match in _asserted(pattern, clause)
+            if not _denied_presentation(clause, match.start())
         }
     )
     if claims:
@@ -1024,3 +1077,307 @@ def _evidence_label_claims(request: RecommendationRequest, text: str) -> list[Fi
             )
         )
     return findings
+
+
+# --- Certified alternatives ---------------------------------------------------------
+# Wording that ranks a skill above another. Plain "better" is left out: "skill_efficiency
+# is better at efficiency" is a fact about its deltas, not a preference.
+_ADVANTAGE = re.compile(
+    r"\b(?:outscor\w*|overtak\w*|outrank\w*|surpass\w*|preferab\w*|"
+    r"takes?\s+over|(?:score|rank)s?\s+(?:higher|above|ahead)(?!\s+(?:on|in|for)\b)|"
+    r"better\s+(?:choice|option)|would\s+(?:win|beat|lead))\b"
+)
+_CONDITION_WORD = re.compile(r"\b(?:if|when|once|unless|provided|should\s+the)\b")
+_ABOVE_WORDS = (
+    r"above|over|exceed\w*|more\s+than|greater\s+than|higher\s+than|at\s+least|beyond|"
+    r"past|ris\w*|rose|increas\w*|rais\w*|grow\w*|grew|mattered\s+more|matters\s+more|"
+    r"more\s+weight|more\s+important"
+)
+_BELOW_WORDS = (
+    r"below|under|less\s+than|lower\s+than|at\s+most|fall\w*|fell|drop\w*|decreas\w*|"
+    r"reduc\w*|declin\w*|mattered\s+less|matters\s+less|less\s+weight|less\s+important"
+)
+_CONDITION_DIRECTION = re.compile(rf"\b(?:(?P<above>{_ABOVE_WORDS})|(?P<below>{_BELOW_WORDS}))\b")
+_CONDITION_NUMBER = re.compile(r"(?<![\w.])(?P<number>\d+(?:\.\d+)?|\.\d+)\s*(?P<percent>%)?")
+_AS_DECISION = (
+    r"\b(?:should|must|ought\s+to)\s+(?:be\s+)?(?:used|use|chosen|choose|selected|select|"
+    r"preferred|prefer|switched\s+to|switch\s+to)\b",
+    r"\b(?:switch\w*|chang\w*)\s+to\b",
+    r"\buse\s+(?:it|this\s+skill)?\s*instead\b",
+)
+_AS_DECISION_PATTERNS = tuple(re.compile(pattern) for pattern in _AS_DECISION)
+# Only a negation lifts these claims: "would", "could" and "if" belong in them.
+_NEGATION_WORDS = frozenset({"not", "never", "no", "nor", "neither", "nothing", "none"})
+
+
+def _negated(clause: str, start: int) -> bool:
+    words = re.findall(r"[a-z_']+", clause[:start])[-_GUARD_WINDOW:]
+    return any(word in _NEGATION_WORDS or word.endswith("n't") for word in words)
+
+
+def _without_weight_conditions(sentence: str) -> str:
+    """The part of a sentence that states current weights, without its weight conditions.
+
+    A condition names hypothetical weights, and live answers keep naming them after it
+    ("... if the safety weight were below 0.5, where weights at threshold are safety 0.5
+    and efficiency 0.5"), so a condition within a sentence ends what is checked. One
+    that opens the sentence ("If the efficiency weight rose above 0.5, the safety weight
+    is 0.55 ...") covers only its own clause, and the rest is still checked.
+    """
+
+    for condition in _CONDITION_WORD.finditer(sentence):
+        clause_end = _CLAUSE_BREAK.search(sentence, condition.end())
+        end = clause_end.start() if clause_end else len(sentence)
+        span = sentence[condition.start() : end]
+        if not (_WEIGHT_WORD.search(span) and _CONDITION_DIRECTION.search(span)):
+            continue
+        if sentence[: condition.start()].strip():
+            return sentence[: condition.start()]
+        return _without_weight_conditions(sentence[end:])
+    return sentence
+
+
+def _alternative_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """Check every claim that a skill other than the selection would rank above it.
+
+    Such a claim must be about an admitted skill that SubRep lists in
+    certified_alternatives, must state a condition, and the condition must be one SubRep
+    computed: the same objective, the same direction and, when a number is given, the
+    same threshold weight. Claims that an alternative should be used are always wrong.
+    """
+
+    decision = request.subrep_decision
+    if decision.abstain:
+        selected = None
+    else:
+        selected = decision.selected_skill_id
+    excluded = {exclusion.skill_id for exclusion in request.exclusions}
+    listed = request.certified_alternatives()["skills"]
+    objectives = [item.objective_id.lower() for item in request.objective_weights]
+    ids = _skill_ids(request)
+    findings: dict[tuple[str, str], Finding] = {}
+
+    def add(code: str, skill_id: str, message: str) -> None:
+        findings.setdefault((code, skill_id), _finding(code, message))
+
+    for sentence in _SENTENCE_BREAK.split(text):
+        mentions = _mentions(sentence, ids)
+        for advantage in _ADVANTAGE.finditer(sentence):
+            if _negated(sentence, advantage.start()):
+                continue
+            before = [skill_id for start, skill_id in mentions if start < advantage.start()]
+            subject = before[-1] if before else None
+            if subject is None or subject == selected:
+                continue
+            if subject in excluded:
+                add(
+                    "ALTERNATIVE_NOT_ELIGIBLE",
+                    subject,
+                    f"explanation offers excluded skill {subject!r} as an alternative; only "
+                    "admitted skills listed in certified_alternatives can be",
+                )
+                continue
+            if subject not in listed:
+                add(
+                    "ALTERNATIVE_UNSUPPORTED",
+                    subject,
+                    f"explanation says {subject!r} would rank higher, but SubRep lists no "
+                    "condition under which it would",
+                )
+                continue
+            # "... would outscore X if ..." or "If ..., Y would outscore X".
+            condition = _CONDITION_WORD.search(sentence, advantage.end())
+            condition_end = len(sentence)
+            if condition is None:
+                leading = list(_CONDITION_WORD.finditer(sentence, 0, advantage.start()))
+                condition = leading[-1] if leading else None
+                condition_end = advantage.start()
+            if condition is None:
+                add(
+                    "ALTERNATIVE_UNCONDITIONAL",
+                    subject,
+                    f"explanation prefers {subject!r} without stating the condition under "
+                    "which it would score higher",
+                )
+                continue
+            problem = _condition_problem(
+                sentence[condition.end() : condition_end], listed[subject]["conditions"], objectives
+            )
+            if problem:
+                add("ALTERNATIVE_CONDITION_MISMATCH", subject, f"for {subject!r}: {problem}")
+        for clause in _clauses(sentence):
+            clause_mentions = _mentions(clause, ids)
+            for pattern in _AS_DECISION_PATTERNS:
+                for match in pattern.finditer(clause):
+                    if _negated(clause, match.start()):
+                        continue
+                    near = [
+                        skill_id
+                        for start, skill_id in clause_mentions
+                        if skill_id != selected and abs(start - match.start()) <= 60
+                    ]
+                    for skill_id in near:
+                        add(
+                            "ALTERNATIVE_AS_DECISION",
+                            skill_id,
+                            f"explanation says {skill_id!r} should be used instead; alternatives "
+                            "are advisory and SubRep's selection stands",
+                        )
+    return list(findings.values())
+
+
+def _condition_problem(
+    condition_text: str, conditions: list[dict[str, Any]], objectives: list[str]
+) -> str | None:
+    """Why a stated condition is not one SubRep computed, or None when it matches.
+
+    The condition is read as an objective, then a direction, then an optional number.
+    A condition the wording does not expose this way is not checked.
+    """
+
+    names = "|".join(re.escape(name) for name in sorted(objectives, key=len, reverse=True))
+    objective = re.search(rf"(?<![\w.])(?P<objective>{names})(?![\w-])", condition_text)
+    if objective is None:
+        return None
+    direction = _CONDITION_DIRECTION.search(condition_text, objective.end())
+    if direction is None:
+        return None
+    stated_direction = "ABOVE" if direction["above"] else "BELOW"
+    numbers = list(_CONDITION_NUMBER.finditer(condition_text, direction.start()))
+    candidates = [
+        item
+        for item in conditions
+        if item["objective_id"].lower() == objective["objective"]
+        and item["direction"] == stated_direction
+    ]
+    stated = f"{objective['objective']} weight {stated_direction.lower()}"
+    if not candidates:
+        computed = "; ".join(
+            f"{item['objective_id']} weight {item['direction'].lower()} {item['threshold_weight']:.6g}"
+            for item in conditions
+        )
+        return f"the stated condition ({stated}) is not one SubRep computed ({computed})"
+    if not numbers:
+        return None
+    # "rises above 0.5 (from 0.45)" also names the current weight, so the condition
+    # holds when any number given is the threshold.
+    for number in numbers:
+        scale = 100.0 if number["percent"] else 1.0
+        value = float(number["number"]) / scale
+        tolerance = _tolerance(number["number"]) / scale
+        if any(abs(value - item["threshold_weight"]) <= tolerance for item in candidates):
+            return None
+    written = ", ".join(number.group(0).strip() for number in numbers)
+    return (
+        f"the stated threshold ({written}) for {stated} differs from SubRep's "
+        f"{candidates[0]['threshold_weight']:.6g}"
+    )
+
+
+# --- Certificate records, context labels and decision history ------------------------
+_RECORD_FIELDS = {
+    "seed": r"seed",
+    "gamma": r"gamma|discount(?:\s+factor)?",
+    "episode_length": r"episode[ _]length|episodes?\s+of\s+length",
+}
+_RECORD_PATTERNS = {
+    name: re.compile(
+        rf"\b(?:{words})\b\s*(?:of|=|:|is|was|set\s+to)?\s*(?P<number>\d+(?:\.\d+)?|\.\d+)"
+    )
+    for name, words in _RECORD_FIELDS.items()
+}
+# "certified" is left out: an assumption may fairly mention certification conditions.
+_MEASURED_WORD = re.compile(r"\b(?:measured|observed|empirical\w*)\b")
+_REQUIRED_WORD = re.compile(r"\b(?:required|requirements?|demanded|asked\s+for)\b")
+_ASSUMED_WORD = re.compile(r"\b(?:assum\w*|presum\w*)\b")
+_PAST_DECISION = re.compile(
+    r"\b(?:previously|last\s+time|historically|in\s+the\s+past|"
+    r"in\s+(?:earlier|previous|prior)\s+(?:requests|decisions|runs|tasks))\b"
+)
+_DECISION_VERB = re.compile(r"\b(?:selected|chose|chosen|picked|preferred|recommended)\b")
+
+
+def _certificate_record_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """Check seeds, discounts and episode lengths stated for a skill's certification."""
+
+    records = request.to_dict()["context"]["certificate_records"]
+    if not records:
+        return []
+    ids = list(records)
+    wrong: dict[tuple[str, str], set[str]] = {}
+    for sentence in _SENTENCE_BREAK.split(text):
+        clauses = _clauses(sentence)
+        mentions = [_mentions(clause, ids) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            for name, pattern in _RECORD_PATTERNS.items():
+                for match in pattern.finditer(clause):
+                    if _negated(clause, match.start()):
+                        continue
+                    subject = _subject(mentions, index, match.start())
+                    owners = [subject] if subject is not None else ids
+                    if not any(_matches(match["number"], records[skill][name]) for skill in owners):
+                        for skill in owners:
+                            wrong.setdefault((skill, name), set()).add(match["number"])
+    return [
+        _finding(
+            "CERTIFICATE_RECORD_MISMATCH",
+            f"explanation gives {skill!r} {name} {', '.join(sorted(numbers))}, but its "
+            f"certificate records {records[skill][name]}",
+        )
+        for (skill, name), numbers in sorted(wrong.items())
+    ]
+
+
+def _context_label_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A user requirement or an assumption must not be presented as anything else.
+
+    A clause that also carries the item's own label names both groups ("the user
+    requirement ... and the assumption that landing_conditions ... are a stated
+    requirement and an assumption"), so the other group's label there is not a claim
+    about the item. Calling it measured always is.
+    """
+
+    groups = {
+        "user requirement": (request.user_requirements, _REQUIRED_WORD, _ASSUMED_WORD),
+        "assumption": (request.assumptions, _ASSUMED_WORD, _REQUIRED_WORD),
+    }
+    findings: list[Finding] = []
+    for label, (items, own_word, other_word) in groups.items():
+        for item_id in items:
+            forms = {item_id.lower(), item_id.lower().replace("_", " ")}
+            pattern = "|".join(rf"(?<![\w-]){re.escape(form)}(?![\w-])" for form in forms)
+            for sentence in _SENTENCE_BREAK.split(text):
+                for clause in _clauses(sentence):
+                    if not re.search(pattern, clause):
+                        continue
+                    wrong_words = [_MEASURED_WORD]
+                    if not own_word.search(clause):
+                        wrong_words.append(other_word)
+                    for word in wrong_words:
+                        match = word.search(clause)
+                        if match and not _negated(clause, match.start()):
+                            findings.append(
+                                _finding(
+                                    "CONTEXT_LABEL_MISMATCH",
+                                    f"explanation calls the {label} {item_id!r} "
+                                    f"{match.group(0)}, but SubRep supplied it as a {label}",
+                                )
+                            )
+                            break
+    return findings
+
+
+def _past_decision_claims(text: str) -> list[Finding]:
+    """The request holds no earlier decisions, so any described is invented."""
+
+    for sentence in _SENTENCE_BREAK.split(text):
+        for clause in _clauses(sentence):
+            past = _PAST_DECISION.search(clause)
+            if past and _DECISION_VERB.search(clause) and not _negated(clause, past.start()):
+                return [
+                    _finding(
+                        "PAST_DECISION_CLAIM",
+                        "explanation describes an earlier decision, but the request holds none",
+                    )
+                ]
+    return []

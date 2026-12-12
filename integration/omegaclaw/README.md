@@ -138,7 +138,18 @@ finding with a category:
     with the wrong sign ("decreased by 0.1" states a delta of -0.1);
   - numbers that are not in the request;
   - claims that a skill was executed, run, or deployed;
-  - synthetic evidence that is presented as real, or not disclosed.
+  - synthetic evidence that is presented as real, or not disclosed;
+  - an alternative that is excluded (`ALTERNATIVE_NOT_ELIGIBLE`), has no condition
+    computed by SubRep (`ALTERNATIVE_UNSUPPORTED`), is preferred with no condition
+    stated (`ALTERNATIVE_UNCONDITIONAL`), or is given a condition with the wrong
+    objective, direction or threshold (`ALTERNATIVE_CONDITION_MISMATCH`);
+  - an alternative that "should be used" or that SubRep "should switch to"
+    (`ALTERNATIVE_AS_DECISION`), even under a condition;
+  - a seed, discount (`gamma`) or episode length that differs from the skill's
+    certificate record (`CERTIFICATE_RECORD_MISMATCH`);
+  - a user requirement called measured or assumed, or an assumption called measured
+    or required (`CONTEXT_LABEL_MISMATCH`);
+  - an earlier decision, which the request never holds (`PAST_DECISION_CLAIM`).
 - An advisory concern must also cite the evidence that supports its code.
 
 A rejected response gets one correction prompt that quotes its findings. The factual
@@ -165,6 +176,14 @@ were written for and no others:
   weight and the margin is 0.1. A wrong gate type ("passed the PDS gate") passes too.
 - **Negated and hypothetical clauses are skipped**, so a wrong statement written as one
   is not checked.
+- **Alternative conditions are read in one shape:** an objective, then a direction
+  word, then optionally a number. "If the efficiency weight rose above 0.5" is
+  checked; "were efficiency to dominate" or a condition stated as a score passes
+  unchecked. A condition with no number is checked for objective and direction only.
+- **Environment, baseline and version names in the certificate records** are not
+  checked; only the seed, discount and episode length are.
+- **A context item is recognised by its ID** (`landing_conditions` or "landing
+  conditions"). A requirement or assumption described in other words is not checked.
 - **Known false alarm.** A direction word in brackets can be applied to the next
   number: "deltas of -0.1 on efficiency (a decrease) and 0.8 on safety" is flagged as a
   wrong safety delta. The response is rejected and corrected on the retry.

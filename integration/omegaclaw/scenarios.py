@@ -155,7 +155,7 @@ def predefined_scenarios() -> tuple[SyntheticScenario, ...]:
             risk_budget=STRICT_RISK_BUDGET,
             skill_library=_library("skill_safety", "skill_efficiency"),
             expected_selected_skill_id="skill_safety",
-            user_requirements={"priority": "favour safety slightly over efficiency"},
+            user_requirements={"safety_preference": "favour safety slightly over efficiency"},
             assumptions={"landing_conditions": "match the conditions of certification"},
         ),
         SyntheticScenario(
