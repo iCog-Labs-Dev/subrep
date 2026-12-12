@@ -40,6 +40,9 @@ class CertificationResult:
     # records the risk budgets in force, so a cached result can be rechecked
     # when either budget changes.
     cvar_confidence: float | None = None
+    # Each gate's own verdict, as (gate, passed) pairs, when the pipeline is
+    # configured with `record_gate_verdicts`; otherwise None.
+    gate_verdicts: tuple[tuple[str, bool], ...] | None = None
 
 
 def certification_result_to_certificate_kwargs(
@@ -112,6 +115,16 @@ def _check_gate_type(gate_type: object) -> None:
         )
 
 
+def _check_options(config: "RuntimePipelineConfig") -> None:
+    """Refuse a combination of options the pipeline does not run."""
+    _check_gate_type(config.gate_type)
+    if config.pds_over_mdn_support and config.gate_type.upper() != "PDS":
+        raise ValueError(
+            "pds_over_mdn_support certifies the PDS gate over the MDN's support "
+            f"region, so it needs gate_type 'PDS', got {config.gate_type!r}"
+        )
+
+
 @dataclass
 class RuntimePipelineConfig:
     """Runtime certification settings.
@@ -119,6 +132,18 @@ class RuntimePipelineConfig:
     `gate_type` is the base gate, CDS or PDS. `use_cvar` adds the CVaR gate:
     with `require_cds_or_cvar` the base gate or CVaR admits; without it, CVaR
     alone decides. Either way the result carries the base gate type.
+
+    Two options, both off by default, serve a caller that conditions the MDN
+    on more than the certificate context (see `mdn_context` on the certify
+    methods):
+
+    * `pds_over_mdn_support`: the PDS gate checks a skill only over the
+      region the MDN predicts, W_x = {w in the simplex : w_i <= s_i}, instead
+      of the full simplex or the stored weight set. The result records the
+      region as its W_x support values. Needs `gate_type` PDS.
+    * `record_gate_verdicts`: each result records every gate's own verdict, so
+      a skill admitted by CVaR alone is told apart from one PDS admitted (the
+      result carries the base gate type either way).
     """
 
     gate_type: str = "CDS"
@@ -129,9 +154,11 @@ class RuntimePipelineConfig:
     require_cds_or_cvar: bool = True
     train_support_after_certify: bool = True
     store_path: Optional[str] = None
+    pds_over_mdn_support: bool = False
+    record_gate_verdicts: bool = False
 
     def __post_init__(self) -> None:
-        _check_gate_type(self.gate_type)
+        _check_options(self)
 
 
 class RuntimeCertificationPipeline:
@@ -160,7 +187,7 @@ class RuntimeCertificationPipeline:
         self.support_trainer = support_trainer
         self.config = config or RuntimePipelineConfig()
         # The config is mutable; check what it holds now, not only what it was built with.
-        _check_gate_type(self.config.gate_type)
+        _check_options(self.config)
         self._certified_skills: dict[tuple[tuple[float, ...], str], CertificationResult] = {}
         # The W_x region each stored result was gated against, snapshotted at
         # certification time. A budget recheck must judge the same claim over
@@ -170,6 +197,9 @@ class RuntimeCertificationPipeline:
         self._certified_regions: dict[
             tuple[tuple[float, ...], str], Optional[WeightSet]
         ] = {}
+        # Each gate's verdict from the latest gate run, read right after it
+        # when `record_gate_verdicts` is on.
+        self._last_verdicts: Optional[tuple[tuple[str, bool], ...]] = None
 
         if self.config.store_path is not None:
             self._load_store()
@@ -185,6 +215,7 @@ class RuntimeCertificationPipeline:
         weights_used: Optional[np.ndarray] = None,
         epsilon: Optional[float] = None,
         cvar_confidence: Optional[float] = None,
+        mdn_context: Optional[np.ndarray] = None,
     ) -> CertificationResult:
         """Run the full certification pipeline for a single skill.
 
@@ -195,6 +226,13 @@ class RuntimeCertificationPipeline:
         governor) to supply per-step risk budgets. Both default to None, which
         falls back to the values on `self.config`.
 
+        `mdn_context`, when given, is what the MDN is called with, in place of
+        `context`: for CVaR, for the MDN support region, and for the audit
+        fields. `context` stays the certificate and W_x key. A caller can so
+        condition the MDN on more than the key, such as a motivational state.
+        With it, a stored result is also rechecked when the MDN's concentration
+        or support for this input differ from the ones it was issued under.
+
         A result already stored for this context and skill is returned as-is
         while the budgets are unchanged. If they differ from the ones it was
         issued under, the stored delta is rechecked under the current budgets
@@ -203,6 +241,7 @@ class RuntimeCertificationPipeline:
         """
         context_key = self.weight_store._context_key(context)
         permanence_key = (context_key, skill_id)
+        model_input = context if mdn_context is None else np.asarray(mdn_context)
 
         if permanence_key in self._certified_skills:
             stored = self._certified_skills[permanence_key]
@@ -210,11 +249,11 @@ class RuntimeCertificationPipeline:
             current_confidence = self._effective_cvar_confidence(cvar_confidence)
             if not self._budgets_changed(
                 stored, epsilon=current_epsilon, cvar_confidence=current_confidence
-            ):
+            ) and not (mdn_context is not None and self._mdn_changed(stored, model_input)):
                 return stored
             is_eligible, margin = self._recheck_eligibility(
                 stored,
-                context=context,
+                context=model_input,
                 weight_set=self._certified_regions.get(permanence_key),
                 epsilon=current_epsilon,
                 cvar_confidence=current_confidence,
@@ -225,6 +264,12 @@ class RuntimeCertificationPipeline:
                 admission_margin=margin,
                 epsilon=current_epsilon,
                 cvar_confidence=current_confidence,
+                gate_verdicts=self._recorded_verdicts(),
+                **(
+                    self._build_audit_fields(model_input, self._certified_regions.get(permanence_key))
+                    if mdn_context is not None
+                    else {}
+                ),
             )
 
         calculator = ImprovementCalculator(baseline_stats)
@@ -238,14 +283,15 @@ class RuntimeCertificationPipeline:
         is_certified = self._run_gate_tests(
             delta_r,
             delta_n,
-            context,
+            model_input,
             weight_set,
             epsilon=effective_epsilon,
             cvar_confidence=cvar_confidence,
         )
+        verdicts = self._recorded_verdicts()
         # Before observe_certified_weight below can grow this context's W_x.
         region = _snapshot_region(weight_set)
-        audit_fields = self._build_audit_fields(context, weight_set)
+        audit_fields = self._build_audit_fields(model_input, weight_set)
 
         if is_certified and weights_used is not None:
             self.weight_store.observe_certified_weight(context, weights_used)
@@ -260,7 +306,7 @@ class RuntimeCertificationPipeline:
             admission_margin=self._compute_admission_margin(
                 delta_r,
                 delta_n,
-                context,
+                model_input,
                 weight_set,
                 epsilon=effective_epsilon,
                 cvar_confidence=cvar_confidence,
@@ -269,6 +315,7 @@ class RuntimeCertificationPipeline:
             delta_n=tuple(float(v) for v in delta_n),
             epsilon=effective_epsilon,
             cvar_confidence=self._effective_cvar_confidence(cvar_confidence),
+            gate_verdicts=verdicts,
             **audit_fields,
         )
 
@@ -284,6 +331,7 @@ class RuntimeCertificationPipeline:
         baseline_stats: dict[str, Any],
         weights_used: Optional[np.ndarray] = None,
         cvar_confidence: Optional[float] = None,
+        mdn_context: Optional[np.ndarray] = None,
     ) -> list[CandidateSkillRecord]:
         """Certify a batch of candidate skills and return updated records.
 
@@ -301,10 +349,17 @@ class RuntimeCertificationPipeline:
         A candidate the gates reject is returned with `is_certified=False`,
         whatever approval it arrived with, so only this call's verdict can
         approve a record it returns.
+
+        `mdn_context` is as in `certify_skill`: the MDN's input in place of
+        `context`, which stays the key. With it, a stored certificate is also
+        rechecked when the MDN's concentration or support differ. With
+        `record_gate_verdicts`, every returned record's metadata carries
+        `gate_verdicts`, each gate's own verdict, admitted or not.
         """
         context_key = self.weight_store._context_key(context)
         weight_set = self.weight_store.get_weight_set(context)
         current_confidence = self._effective_cvar_confidence(cvar_confidence)
+        model_input = context if mdn_context is None else np.asarray(mdn_context)
         updated_records = []
 
         for candidate in candidate_skills:
@@ -315,19 +370,21 @@ class RuntimeCertificationPipeline:
                 current_epsilon = self._candidate_epsilon(candidate)
                 if self._budgets_changed(
                     stored, epsilon=current_epsilon, cvar_confidence=current_confidence
-                ):
+                ) or (mdn_context is not None and self._mdn_changed(stored, model_input)):
                     is_eligible, margin = self._recheck_eligibility(
                         stored,
-                        context=context,
+                        context=model_input,
                         weight_set=self._certified_regions.get(permanence_key),
                         epsilon=current_epsilon,
                         cvar_confidence=current_confidence,
                     )
                     epsilon_now = current_epsilon
+                    verdicts = self._recorded_verdicts()
                 else:
                     is_eligible = stored.is_certified
                     margin = stored.admission_margin
                     epsilon_now = stored.epsilon
+                    verdicts = stored.gate_verdicts
                 if is_eligible and weights_used is not None:
                     self._observe_certified_weight(context, weights_used)
                 updated_records.append(
@@ -337,7 +394,7 @@ class RuntimeCertificationPipeline:
                         delta_n=stored.delta_n,
                         is_certified=is_eligible,
                         gate_type=stored.gate_type,
-                        metadata=dict(candidate.metadata),
+                        metadata=self._with_verdicts(candidate.metadata, verdicts),
                         admission_margin=margin,
                         epsilon=epsilon_now,
                         baseline_id=candidate.baseline_id,
@@ -350,15 +407,16 @@ class RuntimeCertificationPipeline:
             is_certified = self._run_gate_tests(
                 candidate.delta_r,
                 np.array(candidate.delta_n),
-                context,
+                model_input,
                 weight_set,
                 epsilon=effective_epsilon,
                 cvar_confidence=cvar_confidence,
             )
+            verdicts = self._recorded_verdicts()
             # Before _observe_certified_weight below can grow this context's W_x.
             region = _snapshot_region(weight_set)
             audit_fields = self._build_audit_fields(
-                context,
+                model_input,
                 weight_set,
             )
 
@@ -373,7 +431,7 @@ class RuntimeCertificationPipeline:
                     admission_margin=self._compute_admission_margin(
                         candidate.delta_r,
                         np.array(candidate.delta_n),
-                        context,
+                        model_input,
                         weight_set,
                         epsilon=effective_epsilon,
                         cvar_confidence=cvar_confidence,
@@ -382,6 +440,7 @@ class RuntimeCertificationPipeline:
                     delta_n=candidate.delta_n,
                     epsilon=effective_epsilon,
                     cvar_confidence=current_confidence,
+                    gate_verdicts=verdicts,
                     **audit_fields,
                 )
                 self._certified_skills[permanence_key] = result
@@ -393,7 +452,7 @@ class RuntimeCertificationPipeline:
                         delta_n=candidate.delta_n,
                         is_certified=True,
                         gate_type=result.gate_type,
-                        metadata=dict(candidate.metadata),
+                        metadata=self._with_verdicts(candidate.metadata, verdicts),
                         admission_margin=result.admission_margin,
                         epsilon=result.epsilon,
                         baseline_id=candidate.baseline_id,
@@ -404,9 +463,18 @@ class RuntimeCertificationPipeline:
             # Rejected: return it unapproved, whatever approval it arrived
             # with (an earlier check's verdict, or a record reused from an
             # earlier step), so it cannot reach selection.
-            updated_records.append(
-                candidate if not candidate.is_certified else replace(candidate, is_certified=False)
-            )
+            if verdicts is not None:
+                updated_records.append(
+                    replace(
+                        candidate,
+                        is_certified=False,
+                        metadata=self._with_verdicts(candidate.metadata, verdicts),
+                    )
+                )
+            else:
+                updated_records.append(
+                    candidate if not candidate.is_certified else replace(candidate, is_certified=False)
+                )
 
         return updated_records
 
@@ -566,7 +634,11 @@ class RuntimeCertificationPipeline:
         epsilon: float | None = None,
         cvar_confidence: float | None = None,
     ) -> bool:
-        """Run configured gate tests against W_x."""
+        """Run configured gate tests against W_x.
+
+        `context` is the MDN's input. Each gate's own verdict is kept in
+        `_last_verdicts` for `record_gate_verdicts`.
+        """
         gate_type = self.config.gate_type.upper()
         effective_confidence = self._effective_cvar_confidence(cvar_confidence)
 
@@ -575,9 +647,14 @@ class RuntimeCertificationPipeline:
             result = gate.admit(delta_r, delta_n, weight_set=weight_set)
         elif gate_type == "PDS":
             gate = PDSGate(epsilon=self.config.pds_epsilon if epsilon is None else float(epsilon))
-            result = gate.admit(delta_r, delta_n, weight_set=weight_set)
+            if self.config.pds_over_mdn_support:
+                _, support = self._mdn_outputs(context)
+                result = gate.admit(delta_r, delta_n, support_values=support)
+            else:
+                result = gate.admit(delta_r, delta_n, weight_set=weight_set)
         else:
             raise ValueError(f"Unknown gate_type: {gate_type}")
+        self._last_verdicts = ((gate_type.lower(), bool(result)),)
 
         if self.config.use_cvar:
             with __import__("torch").no_grad():
@@ -586,6 +663,7 @@ class RuntimeCertificationPipeline:
             alpha_np = alpha.detach().cpu().numpy()
             cvar_gate = CVaRGate(confidence=effective_confidence, n_samples=self.config.cvar_samples)
             cvar_result = cvar_gate.admit(delta_r, delta_n, mdn_alpha=alpha_np)
+            self._last_verdicts += (("cvar", bool(cvar_result)),)
 
             if self.config.require_cds_or_cvar:
                 return result or cvar_result
@@ -593,12 +671,83 @@ class RuntimeCertificationPipeline:
 
         return result
 
+    def _mdn_outputs(self, model_input: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The MDN's concentration and support values for one input."""
+        torch = __import__("torch")
+        context_tensor = torch.tensor(
+            np.asarray(model_input, dtype=np.float32).reshape(-1),
+            dtype=torch.float32,
+            device=self.model.device if hasattr(self.model, "device") else "cpu",
+        )
+        with torch.no_grad():
+            alpha, support = self.model.forward_inference(context_tensor)
+        return (
+            alpha.detach().cpu().numpy().reshape(-1),
+            support.detach().cpu().numpy().reshape(-1),
+        )
+
+    def _uses_mdn(self) -> bool:
+        """Whether the MDN's output can affect this pipeline's verdicts."""
+        return bool(self.config.use_cvar or self.config.pds_over_mdn_support)
+
+    def _mdn_changed(self, stored: CertificationResult, model_input: np.ndarray) -> bool:
+        """Whether the MDN's concentration or support for this input differ from a stored result's.
+
+        Only counts when the MDN can affect the verdict. A stored result that
+        recorded neither is treated as changed.
+        """
+        if not self._uses_mdn():
+            return False
+        alpha, support = self._mdn_outputs(model_input)
+        if self.config.use_cvar:
+            if stored.mdn_alpha is None or tuple(float(v) for v in alpha) != stored.mdn_alpha:
+                return True
+        if self.config.pds_over_mdn_support:
+            if (
+                stored.wx_support_values is None
+                or tuple(float(v) for v in support.astype(np.float32)) != stored.wx_support_values
+            ):
+                return True
+        return False
+
+    def _recorded_verdicts(self) -> Optional[tuple[tuple[str, bool], ...]]:
+        """The latest gate run's verdicts when they are to be recorded, else None."""
+        return self._last_verdicts if self.config.record_gate_verdicts else None
+
+    @staticmethod
+    def _with_verdicts(
+        metadata: dict[str, Any], verdicts: Optional[tuple[tuple[str, bool], ...]]
+    ) -> dict[str, Any]:
+        """A copy of a record's metadata, with `gate_verdicts` when they are recorded."""
+        copied = dict(metadata)
+        if verdicts is not None:
+            copied["gate_verdicts"] = dict(verdicts)
+        return copied
+
     def _build_audit_fields(
         self,
         context: np.ndarray,
         weight_set: Optional[WeightSet],
     ) -> dict[str, object]:
-        """Return certificate audit fields for the active certification region."""
+        """Return certificate audit fields for the active certification region.
+
+        `context` is the MDN's input. With `pds_over_mdn_support`, the region
+        is the MDN's own support region for that input.
+        """
+        if self.config.pds_over_mdn_support:
+            alpha, support = self._mdn_outputs(context)
+            return {
+                "weight_region_type": "MDN_WX",
+                "certification_context": tuple(
+                    float(v) for v in np.asarray(context, dtype=np.float32).reshape(-1)
+                ),
+                "mdn_alpha": tuple(float(v) for v in alpha),
+                "wx_support_directions": tuple(
+                    tuple(float(v) for v in row)
+                    for row in make_basis_query_directions(len(support))
+                ),
+                "wx_support_values": tuple(float(v) for v in support.astype(np.float32)),
+            }
         uses_mdn_distribution = bool(self.config.use_cvar)
         uses_contextual_weight_set = weight_set is not None and not weight_set.is_empty()
 
@@ -652,9 +801,11 @@ class RuntimeCertificationPipeline:
         if gate_type == "CDS":
             return CDSGate().get_admission_margin(delta_r, delta_n, weight_set=weight_set)
         if gate_type == "PDS":
-            return PDSGate(
-                epsilon=self.config.pds_epsilon if epsilon is None else float(epsilon)
-            ).get_admission_margin(
+            gate = PDSGate(epsilon=self.config.pds_epsilon if epsilon is None else float(epsilon))
+            if self.config.pds_over_mdn_support:
+                _, support = self._mdn_outputs(context)
+                return gate.get_admission_margin(delta_r, delta_n, support_values=support)
+            return gate.get_admission_margin(
                 delta_r,
                 delta_n,
                 weight_set=weight_set,

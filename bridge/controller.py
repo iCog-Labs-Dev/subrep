@@ -107,6 +107,9 @@ class StepRecord:
     # Set only when the controller has an epsilon scale.
     pds_tolerance: Optional[float] = None
     task_failures: int = 0
+    # Set only by a controller that conditions the step on an MDN prediction
+    # (bridge/mdn_controller.py): what it predicted and whether it was used.
+    mdn: Optional[Dict[str, Any]] = None
 
     def as_row(self) -> str:
         """Compact single-line summary."""
@@ -155,8 +158,13 @@ class MetaMoController:
         baseline_stats: Dict[str, Any],
         signal: GovernorSignal,
         seed: Optional[int] = None,
+        mdn_context: Optional[np.ndarray] = None,
     ) -> List[Any]:
         """Certify candidates under this step's budgets.
+
+        `mdn_context`, when given, is passed to the pipeline as the MDN's input
+        (utils/mdn_runtime_pipeline.py); `context` stays the certificate key.
+        Without it the pipeline is called exactly as before.
 
         Both budgets reach the gates, by two different routes:
 
@@ -179,6 +187,7 @@ class MetaMoController:
         """
         effective_seed = self.seed if seed is None else int(seed)
         _seed_torch(effective_seed)
+        extra = {} if mdn_context is None else {"mdn_context": np.asarray(mdn_context)}
 
         scale = self.epsilon_scale
         if scale is None:
@@ -193,6 +202,7 @@ class MetaMoController:
                     baseline_stats=baseline_stats,
                     weights_used=signal.weights,
                     cvar_confidence=signal.cvar_tail_level,
+                    **extra,
                 )
             )
             self.last_records = records
@@ -217,6 +227,7 @@ class MetaMoController:
                 baseline_stats=baseline_stats,
                 weights_used=signal.weights,
                 cvar_confidence=signal.cvar_tail_level,
+                **extra,
             )
             if passing
             else []
@@ -257,6 +268,17 @@ class MetaMoController:
                 best_score = score
         return best_record.skill_id, float(best_score)
 
+    def _signal_for(
+        self, context: np.ndarray
+    ) -> Tuple[GovernorSignal, Optional[np.ndarray], Optional[Dict[str, Any]]]:
+        """This step's signal, the MDN's input if any, and what to record about it.
+
+        The base controller uses the governor's signal as it is, with no MDN
+        input. A subclass can replace the weights from a prediction made on
+        `context` (bridge/mdn_controller.py); the budgets stay the governor's.
+        """
+        return self.governor.signal(), None, None
+
     def step(
         self,
         *,
@@ -273,7 +295,7 @@ class MetaMoController:
                 `SkillOutcome`. Supplied by the caller so the controller stays
                 independent of any particular environment.
         """
-        signal = self.governor.signal()
+        signal, mdn_context, mdn_record = self._signal_for(context)
         modulators = (
             self.governor.modulator_summary()
             if hasattr(self.governor, "modulator_summary")
@@ -287,6 +309,9 @@ class MetaMoController:
             baseline_stats=baseline_stats,
             signal=signal,
             seed=effective_seed,
+            # Only when set, so a subclass that overrides certify() without
+            # this argument is called exactly as before.
+            **({} if mdn_context is None else {"mdn_context": mdn_context}),
         )
 
         admitted = [r for r in records if getattr(r, "is_certified", False)]
@@ -319,6 +344,7 @@ class MetaMoController:
             seed=effective_seed,
             pds_tolerance=pds_tolerance,
             task_failures=task_failures,
+            mdn=mdn_record,
         )
         self.history.append(record)
         self._step_index += 1
