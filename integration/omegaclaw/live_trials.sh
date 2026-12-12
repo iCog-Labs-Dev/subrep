@@ -31,7 +31,7 @@ TIMEOUT="${TIMEOUT:-300}"
 PORT="${PORT:-8765}"
 PY="${PY:-python}"
 OUT="${OUT:-data/omegaclaw/live_$(date +%Y%m%d_%H%M)}"
-read -r -a SCENARIO_LIST <<< "${SCENARIOS:-clear_preferred_skill changed_task_priorities excluded_skill no_admissible_options risk_budget_exclusion runtime_inadmissible mixed_exclusions abstention_mixed_reasons}"
+read -r -a SCENARIO_LIST <<< "${SCENARIOS:-clear_preferred_skill changed_task_priorities excluded_skill no_admissible_options risk_budget_exclusion runtime_inadmissible mixed_exclusions close_alternative abstention_mixed_reasons}"
 
 provider_args=("provider=$PROVIDER")
 case "$PROVIDER" in

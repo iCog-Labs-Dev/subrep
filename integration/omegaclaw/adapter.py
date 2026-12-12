@@ -244,6 +244,7 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         "skill was executed, run, or deployed, or describe results of running it. "
         f"(7) {_evidence_label_rule(request.evidence_label)}\n"
         f"{_context_rule(request)}"
+        f"{_alternatives_rule(request)}"
         "RESPONSE: (8) Return exact dotted request paths in evidence_refs; every reference "
         "must exist in the request. For a selection, cite subrep_decision.selected_score "
         "and, when present, subrep_decision.runner_up_score. For abstention, cite "
@@ -312,6 +313,24 @@ def _context_rule(request: RecommendationRequest) -> str:
         "as true but neither measured nor required: call them assumptions. Never present "
         "a user requirement or an assumption as measured evidence. The request holds no "
         "earlier decisions, so do not describe any.\n"
+    )
+
+
+def _alternatives_rule(request: RecommendationRequest) -> str:
+    """Let Omega mention a certified alternative, only on SubRep's computed conditions."""
+
+    if not request.certified_alternatives()["skills"]:
+        return ""
+    selected = request.subrep_decision.selected_skill_id
+    return (
+        "ALTERNATIVES: certified_alternatives.skills lists admitted skills that would score "
+        f"higher than {selected} under a stated condition. You may mention one as advisory "
+        "only: give its condition exactly as stated, naming the objective, the direction "
+        "(ABOVE or BELOW) and threshold_weight, and say that SubRep still selected "
+        f"{selected}. Never say that an alternative should be used, chosen, or preferred "
+        "instead, or that it was selected or executed. Never offer an excluded skill, or a "
+        "skill not listed there, as an alternative, and do not compute scores at other "
+        "weights.\n"
     )
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -28,6 +28,8 @@ class SyntheticScenario:
     expected_selected_skill_id: str | None
     exclusions: tuple[SkillExclusion, ...] = ()
     support_values: tuple[float, ...] | None = None
+    user_requirements: dict = field(default_factory=dict)
+    assumptions: dict = field(default_factory=dict)
 
     def service_arguments(self) -> dict[str, Any]:
         """Keyword arguments for ``SubRepOmegaRecommendationService`` request building."""
@@ -42,6 +44,8 @@ class SyntheticScenario:
             "exclusions": self.exclusions,
             "support_directions": None if support is None else np.eye(support.size),
             "support_values": support,
+            "user_requirements": self.user_requirements,
+            "assumptions": self.assumptions,
         }
 
 
@@ -138,6 +142,21 @@ def predefined_scenarios() -> tuple[SyntheticScenario, ...]:
                 _certification_failure("rejected_candidate"),
             ),
             support_values=(0.7, 1.0),
+        ),
+        SyntheticScenario(
+            name="close_alternative",
+            description=(
+                "Safety leads only narrowly, so the efficiency skill would outscore it if "
+                "the efficiency weight rose above 0.5."
+            ),
+            task_context={"scenario": "close alternative", "evidence": "SYNTHETIC"},
+            objective_weights={"safety": 0.55, "efficiency": 0.45},
+            objective_order=("safety", "efficiency"),
+            risk_budget=STRICT_RISK_BUDGET,
+            skill_library=_library("skill_safety", "skill_efficiency"),
+            expected_selected_skill_id="skill_safety",
+            user_requirements={"priority": "favour safety slightly over efficiency"},
+            assumptions={"landing_conditions": "match the conditions of certification"},
         ),
         SyntheticScenario(
             name="abstention_mixed_reasons",

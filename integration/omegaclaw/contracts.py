@@ -10,6 +10,8 @@ from math import isclose, isfinite
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from .alternatives import SkillTerms, alternative_conditions
+
 
 REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v4"
 RESPONSE_SCHEMA_VERSION = "subrep.omegaclaw.explanation.response.v1"
@@ -601,6 +603,7 @@ class RecommendationRequest:
                     for skill in self.admitted_skills
                 },
             },
+            "certified_alternatives": self.certified_alternatives(),
             "context": {
                 "certificate_records": {
                     skill.skill_id: asdict(skill.provenance)
@@ -611,6 +614,43 @@ class RecommendationRequest:
                 "assumptions": _thaw_json(self.assumptions),
             },
             "evidence_label": self.evidence_label,
+        }
+
+    def certified_alternatives(self) -> dict[str, Any]:
+        """Conditions under which a lower-ranked admitted skill would outscore the selection.
+
+        They are derived from this request alone, so they cannot disagree with it, and they
+        are advisory: the selection never changes.
+        """
+
+        decision = self.subrep_decision
+        weights = {item.objective_id: item.weight for item in self.objective_weights}
+        terms = {
+            skill.skill_id: SkillTerms(
+                skill.skill_id, skill.delta_r, skill.objective_deltas, skill.weight_region_type
+            )
+            for skill in self.admitted_skills
+        }
+        conditions = (
+            {}
+            if decision.abstain
+            else alternative_conditions(
+                weights,
+                terms[decision.selected_skill_id],
+                [item for key, item in terms.items() if key != decision.selected_skill_id],
+            )
+        )
+        return {
+            "instruction": (
+                "Advisory only: the SubRep selection is unchanged. Each condition changes "
+                "one objective weight and rescales the other weights in proportion, with the "
+                "risk budget, exclusions and certificates unchanged. At threshold_weight the "
+                "two scores are equal."
+            ),
+            "compared_with": decision.selected_skill_id,
+            "skills": {
+                skill_id: {"conditions": found} for skill_id, found in sorted(conditions.items())
+            },
         }
 
     def valid_evidence_refs(self) -> set[str]:
@@ -641,6 +681,7 @@ class RecommendationRequest:
             "exclusions",
             "explanation_evidence",
             "audit_only_certificate_evidence",
+            "certified_alternatives",
             "context",
             "evidence_label",
         ):

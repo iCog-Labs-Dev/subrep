@@ -247,10 +247,12 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
 def test_request_carries_each_admitted_skill_certificate_record():
     scenario = next(item for item in predefined_scenarios() if item.name == "excluded_skill")
     request = SubRepOmegaRecommendationService(adapter=None).build_request_from_library(
-        **scenario.service_arguments(),
+        **{
+            **scenario.service_arguments(),
+            "user_requirements": {"priority": "safety first"},
+            "assumptions": {"terrain": "flat"},
+        },
         evidence_label="SYNTHETIC",
-        user_requirements={"priority": "safety first"},
-        assumptions={"terrain": "flat"},
     )
 
     context = request.to_dict()["context"]

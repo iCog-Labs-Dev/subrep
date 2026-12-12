@@ -83,6 +83,15 @@ Each request contains:
   (`user_requirements=` and `assumptions=` on the service), never the model. Item IDs
   cannot contain dots, because they are part of evidence paths such as
   `context.user_requirements.fuel_limit`. The request holds no earlier decisions.
+- `certified_alternatives`: for each lower-ranked admitted skill, the one-weight
+  changes under which it would score higher than the selected skill, computed by
+  SubRep in `alternatives.py`. Each condition names an objective, a direction
+  (`ABOVE` or `BELOW`) and a `threshold_weight`, where the two scores are equal; the
+  other weights are rescaled in proportion, with the risk budget, exclusions and
+  certificates unchanged. Only skills certified on the whole simplex (`FULL_SIMPLEX`)
+  are compared, because an `MDN_WX` certificate was checked for the request's region
+  only. Excluded skills are never alternatives. The conditions are advisory: the
+  selection does not change, and Omega may only cite them.
 
 Omega must return one JSON object containing:
 
