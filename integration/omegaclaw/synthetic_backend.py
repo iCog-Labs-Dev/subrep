@@ -9,6 +9,7 @@ from .contracts import (
     RESPONSE_SCHEMA_VERSION,
     SELECTION_BASIS,
 )
+from .metta_export import metta_to_payload
 
 
 class SyntheticOmegaBackend:
@@ -86,12 +87,14 @@ def _describe_exclusions(exclusions: list[dict]) -> str:
 
 
 def _request_from_prompt(prompt: str) -> dict:
-    start_marker = "SUBREP_REQUEST_JSON_BEGIN\n"
-    end_marker = "\nSUBREP_REQUEST_JSON_END"
-    if start_marker not in prompt or end_marker not in prompt:
+    for name, read in (("JSON", json.loads), ("METTA", metta_to_payload)):
+        start_marker = f"SUBREP_REQUEST_{name}_BEGIN\n"
+        end_marker = f"\nSUBREP_REQUEST_{name}_END"
+        if start_marker in prompt and end_marker in prompt:
+            payload = read(prompt.split(start_marker, 1)[1].split(end_marker, 1)[0])
+            break
+    else:
         raise ValueError("prompt does not contain the SubRep request markers")
-    request_json = prompt.split(start_marker, 1)[1].split(end_marker, 1)[0]
-    payload = json.loads(request_json)
     if not isinstance(payload, dict):
         raise ValueError("embedded request must be a JSON object")
     return payload

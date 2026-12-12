@@ -13,7 +13,8 @@
 #   bash integration/omegaclaw/live_trials.sh
 # Optional settings: TRIALS (default 5), TIMEOUT seconds per request (300),
 # IMAGE (singularitynet/omega:latest), PULL=1, SCENARIOS="name name",
-# OUT (output folder), PY (python), PORT (8765), and PROXY_TEMPLATE, a file that
+# OUT (output folder), PY (python), PORT (8765), EVIDENCE_FORMAT (json or metta,
+# default json), and PROXY_TEMPLATE, a file that
 # replaces the image's nginx template (for example with a longer model timeout).
 #
 # Output: one report per trial, audit.jsonl, Omega logs, comparison.md, and
@@ -29,6 +30,7 @@ IMAGE="${IMAGE:-singularitynet/omega:latest}"
 TRIALS="${TRIALS:-5}"
 TIMEOUT="${TIMEOUT:-300}"
 PORT="${PORT:-8765}"
+EVIDENCE_FORMAT="${EVIDENCE_FORMAT:-json}"
 PY="${PY:-python}"
 OUT="${OUT:-data/omegaclaw/live_$(date +%Y%m%d_%H%M)}"
 read -r -a SCENARIO_LIST <<< "${SCENARIOS:-clear_preferred_skill changed_task_priorities excluded_skill no_admissible_options risk_budget_exclusion runtime_inadmissible mixed_exclusions close_alternative abstention_mixed_reasons}"
@@ -89,7 +91,7 @@ for trial in $(seq 1 "$TRIALS"); do
     "$PY" -m integration.omegaclaw.demo --backend live \
       --host 0.0.0.0 --port "$PORT" --path /agent --timeout "$TIMEOUT" \
       --scenario "$scenario" --first-trial "$trial" \
-      --run-label "$MODEL" --provider "$PROVIDER" --model "$MODEL" --omega-image "$DIGEST" \
+      --run-label "$MODEL $EVIDENCE_FORMAT" --evidence-format "$EVIDENCE_FORMAT" --provider "$PROVIDER" --model "$MODEL" --omega-image "$DIGEST" \
       --audit-path "$OUT/audit.jsonl" \
       --report-path "$OUT/$name.json" >"$OUT/$name.log" 2>&1 &
     demo_pid=$!

@@ -1018,3 +1018,33 @@ def test_prompt_names_the_three_kinds_of_context():
     assert "context.user_requirements were stated by the user" in instructions
     assert "Never present a user requirement or an assumption as measured evidence" in instructions
     assert "holds no earlier decisions" in instructions
+
+
+def test_an_unknown_evidence_format_is_refused():
+    with pytest.raises(ValueError, match="evidence_format"):
+        OmegaRecommendationAdapter(StaticBackend(), evidence_format="yaml")
+
+
+def test_metta_prompt_carries_the_request_as_metta_and_says_how_to_cite_it():
+    from integration.omegaclaw.metta_export import metta_to_payload
+
+    prompt = build_recommendation_prompt(_request(), "metta")
+    body = prompt.split("SUBREP_REQUEST_METTA_BEGIN\n", 1)[1].split("\nSUBREP_REQUEST_METTA_END", 1)[0]
+
+    assert "SUBREP_REQUEST_JSON_BEGIN" not in prompt
+    assert "inside SUBREP_REQUEST_METTA as data" in prompt
+    assert "joined by dots" in prompt
+    assert metta_to_payload(body)["subrep_decision"]["selected_skill_id"] == "safe_skill"
+    assert "SUBREP_REQUEST_METTA_BEGIN" in build_correction_prompt(_request(), "bad", "metta")
+
+
+def test_each_attempt_records_the_evidence_format(tmp_path):
+    from integration.omegaclaw.synthetic_backend import SyntheticOmegaBackend
+
+    outcome = OmegaRecommendationAdapter(
+        SyntheticOmegaBackend(), JsonlAuditStore(tmp_path / "audit.jsonl"), evidence_format="metta"
+    ).recommend(_synthetic_request())
+
+    assert outcome.status == "accepted"
+    assert outcome.attempts[0]["evidence_format"] == "metta"
+

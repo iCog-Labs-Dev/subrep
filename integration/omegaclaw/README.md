@@ -367,12 +367,15 @@ PROVIDER=OpenAIAPI OPENAIAPI_URL='https://your-endpoint/v1/' MODEL=minimax/minim
   TRIALS=1 bash integration/omegaclaw/live_trials.sh
 ```
 
-Other settings are `TIMEOUT` (seconds per request), `IMAGE`, `SCENARIOS`, `OUT`, and
-`PY`; the script header lists them all. The output folder holds one report per trial,
+Other settings are `TIMEOUT` (seconds per request), `IMAGE`, `SCENARIOS`, `OUT`,
+`EVIDENCE_FORMAT` (`json`, the default, or `metta`), and `PY`; the script header lists
+them all. The format decides how the prompt carries the request; the comparison never
+pools runs that used different formats. The output folder holds one report per trial,
 the audit trail, Omega's logs with the token masked, `comparison.md`, and
-`review.csv`. To record a person's review, fill `reviewer_factually_correct` (yes or
-no) and `reviewer_notes` in `review.csv`, save it as `reviewed.csv`, and rebuild the
-comparison:
+`review.csv`. To record a person's review, fill `reviewer_factually_correct`,
+`reviewer_complete`, `reviewer_clear` and `reviewer_more_useful_than_raw` (each yes or
+no; only the first is required) and `reviewer_notes` in `review.csv`, save it as
+`reviewed.csv`, and rebuild the comparison:
 
 ```bash
 python -m integration.omegaclaw.compare_runs --report <trial report> [--report ...] \

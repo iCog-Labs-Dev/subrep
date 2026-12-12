@@ -24,8 +24,14 @@ REVIEW_COLUMNS = (
     "factual_findings",
     "explanation",
     "reviewer_factually_correct",
+    "reviewer_complete",
+    "reviewer_clear",
+    "reviewer_more_useful_than_raw",
     "reviewer_notes",
 )
+# Usefulness verdicts beside factual correctness: does the explanation cover the decision,
+# read clearly, and help more than SubRep's raw decision record would?
+USEFULNESS_COLUMNS = ("reviewer_complete", "reviewer_clear", "reviewer_more_useful_than_raw")
 CORRECT_VERDICTS = frozenset({"yes", "y", "true", "correct"})
 INCORRECT_VERDICTS = frozenset({"no", "n", "false", "incorrect"})
 NO_ERRORS_DETECTED = "No errors detected by the checks"
@@ -110,8 +116,23 @@ def load_reviews(path: Path) -> dict[tuple[str, int], dict[str, str]]:
             reviews[(row["request_id"], int(row["attempt"]))] = {
                 "verdict": normalised,
                 "notes": (row.get("reviewer_notes") or "").strip(),
+                **{
+                    column: _optional_yes_no(row, column, f"{path}:{line_number}")
+                    for column in USEFULNESS_COLUMNS
+                },
             }
     return reviews
+
+
+def _optional_yes_no(row: dict[str, str], column: str, where: str) -> bool | None:
+    value = (row.get(column) or "").strip().lower()
+    if not value:
+        return None
+    if value in CORRECT_VERDICTS:
+        return True
+    if value in INCORRECT_VERDICTS:
+        return False
+    raise ValueError(f"{where}: {column} must be yes or no, got {value!r}")
 
 
 def pool_reports(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -124,6 +145,7 @@ def pool_reports(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
             report["backend"],
             report.get("provider"),
             report.get("model"),
+            report.get("evidence_format", "json"),
         )
         run = runs.setdefault(
             key,
@@ -132,6 +154,7 @@ def pool_reports(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "backend": report["backend"],
                 "provider": report.get("provider"),
                 "model": report.get("model"),
+                "evidence_format": report.get("evidence_format", "json"),
                 "omega_images": [],
                 "subrep_commits": [],
                 "report_count": 0,
@@ -308,6 +331,12 @@ def _review_section(
         f"- Judged factually correct: {len(reviewed) - len(incorrect)}; incorrect: {len(incorrect)}.",
         f"- Incorrect, yet no errors detected by the checks: {len(missed)}.",
         f"- Flagged by the checks, yet judged correct: {len(false_alarms)}.",
+        *(
+            f"- {column.removeprefix('reviewer_').replace('_', ' ').capitalize()}: "
+            f"{sum(review.get(column) is True for _, review in reviewed)} yes, "
+            f"{sum(review.get(column) is False for _, review in reviewed)} no."
+            for column in USEFULNESS_COLUMNS
+        ),
         "",
     ]
 

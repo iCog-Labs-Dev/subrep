@@ -332,7 +332,12 @@ def test_reviewed_sheet_is_merged_into_the_report(tmp_path):
         rows = list(csv.DictReader(handle))
     rows[0]["reviewer_factually_correct"] = "no"
     rows[0]["reviewer_notes"] = "does not say the operator excluded skill_efficiency"
+    rows[0]["reviewer_complete"] = "no"
+    rows[0]["reviewer_clear"] = "yes"
     rows[1]["reviewer_factually_correct"] = "yes"
+    rows[1]["reviewer_complete"] = "yes"
+    rows[1]["reviewer_clear"] = "yes"
+    rows[1]["reviewer_more_useful_than_raw"] = "yes"
     reviewed = tmp_path / "reviewed.csv"
     with reviewed.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
@@ -348,6 +353,9 @@ def test_reviewed_sheet_is_merged_into_the_report(tmp_path):
     assert "- Responses with an explanation: 2; reviewed: 2." in rendered
     assert "- Judged factually correct: 1; incorrect: 1." in rendered
     assert "- Incorrect, yet no errors detected by the checks: 1." in rendered
+    assert "- Complete: 1 yes, 1 no." in rendered
+    assert "- Clear: 2 yes, 0 no." in rendered
+    assert "- More useful than raw: 1 yes, 0 no." in rendered
     assert "incorrect: does not say the operator excluded skill_efficiency" in rendered
     assert "The checks detected no error here." in rendered
 
@@ -361,3 +369,38 @@ def test_reviewed_sheet_rejects_an_unclear_verdict(tmp_path):
 
     with pytest.raises(ValueError, match="must be yes or no"):
         load_reviews(sheet)
+
+
+def test_reviewed_sheet_rejects_an_unclear_usefulness_verdict(tmp_path):
+    sheet = tmp_path / "reviewed.csv"
+    sheet.write_text(
+        "request_id,attempt,reviewer_factually_correct,reviewer_clear,reviewer_notes\nr-1,1,yes,mostly,\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="reviewer_clear must be yes or no"):
+        load_reviews(sheet)
+
+
+def test_the_synthetic_demo_passes_every_scenario_with_metta_evidence(tmp_path):
+    report_path = tmp_path / "metta.json"
+
+    exit_code = demo_main(
+        ["--evidence-format", "metta", "--audit-path", str(tmp_path / "a.jsonl"), "--report-path", str(report_path)]
+    )
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert exit_code == 0
+    assert report["evidence_format"] == "metta"
+    assert report["summary"]["valid_outcome_rate"] == 1.0
+
+
+def test_runs_with_different_evidence_formats_are_not_pooled():
+    from integration.omegaclaw.compare_runs import pool_reports
+
+    base = {"run_label": "m", "backend": "live", "provider": "p", "model": "m", "results": [], "summary": {}}
+
+    runs = pool_reports([{**base, "evidence_format": "json"}, {**base, "evidence_format": "metta"}])
+
+    assert [run["evidence_format"] for run in runs] == ["json", "metta"]
+
