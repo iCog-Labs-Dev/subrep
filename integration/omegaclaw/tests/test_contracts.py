@@ -8,6 +8,7 @@ from integration.omegaclaw.contracts import (
     EXCLUSION_REASONS,
     EXCLUSION_STAGES,
     AdvisoryConcern,
+    CertificateProvenance,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -254,3 +255,75 @@ def test_outcome_states_whether_an_explanation_is_available(status, explanation,
 def test_outcome_rejects_an_explanation_that_contradicts_its_status(status, explanation):
     with pytest.raises(ValueError, match=status):
         RecommendationOutcome(request_id="r", status=status, explanation=explanation)
+
+
+def _provenance(**changes) -> CertificateProvenance:
+    values = {
+        "environment": "MO-LunarLander-v3",
+        "baseline_id": "idle",
+        "episode_length": 400,
+        "seed": 7,
+        "gamma": 0.99,
+        "timestamp": "2026-12-01T10:00:00+00:00",
+        "version": "1.0",
+    }
+    values.update(changes)
+    return CertificateProvenance(**values)
+
+
+def test_request_sends_the_three_kinds_of_context_apart():
+    request = _request(
+        _skill(provenance=_provenance()),
+        user_requirements={"fuel_limit": "land with at least 20% fuel left"},
+        assumptions={"wind": "calm, as in certification"},
+    )
+
+    context = request.to_dict()["context"]
+
+    assert context["certificate_records"]["safe_skill"]["environment"] == "MO-LunarLander-v3"
+    assert context["certificate_records"]["safe_skill"]["seed"] == 7
+    assert context["user_requirements"] == {"fuel_limit": "land with at least 20% fuel left"}
+    assert context["assumptions"] == {"wind": "calm, as in certification"}
+    refs = request.valid_evidence_refs()
+    assert "context.user_requirements.fuel_limit" in refs
+    assert "context.certificate_records.safe_skill.gamma" in refs
+
+
+def test_request_without_context_sends_empty_groups():
+    context = _request().to_dict()["context"]
+
+    assert context == {"certificate_records": {}, "user_requirements": {}, "assumptions": {}}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"user_requirements": {"a.b": "x"}}, "without dots", id="dotted-id"),
+        pytest.param({"assumptions": {"": "x"}}, "without dots", id="blank-id"),
+        pytest.param(
+            {"user_requirements": {"wind": "calm"}, "assumptions": {"wind": "calm"}},
+            "both a user requirement and an assumption",
+            id="in-both-groups",
+        ),
+        pytest.param({"assumptions": {"x": float("nan")}}, "assumptions", id="not-json"),
+        pytest.param({"user_requirements": ["fuel"]}, "must be a mapping", id="not-a-mapping"),
+    ],
+)
+def test_request_rejects_invalid_context(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _request(**changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"gamma": 1.5}, "gamma", id="gamma-above-one"),
+        pytest.param({"seed": True}, "seed", id="bool-seed"),
+        pytest.param({"episode_length": 0}, "episode_length", id="no-episodes"),
+        pytest.param({"timestamp": "yesterday"}, "timestamp", id="bad-timestamp"),
+        pytest.param({"environment": " "}, "environment", id="blank-environment"),
+    ],
+)
+def test_provenance_rejects_invalid_values(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _provenance(**changes)

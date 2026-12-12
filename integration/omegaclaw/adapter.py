@@ -243,6 +243,7 @@ def build_recommendation_prompt(request: RecommendationRequest) -> str:
         "executed. Do not claim that any "
         "skill was executed, run, or deployed, or describe results of running it. "
         f"(7) {_evidence_label_rule(request.evidence_label)}\n"
+        f"{_context_rule(request)}"
         "RESPONSE: (8) Return exact dotted request paths in evidence_refs; every reference "
         "must exist in the request. For a selection, cite subrep_decision.selected_score "
         "and, when present, subrep_decision.runner_up_score. For abstention, cite "
@@ -297,6 +298,20 @@ def _exclusion_rules(request: RecommendationRequest) -> str:
         "EXCLUSIONS: (4) Each exclusion has a stage and a stage_description. Explain "
         "an excluded skill only with its own stage, as the stage_description states. "
         f"Stages in this request: {rules}\n"
+    )
+
+
+def _context_rule(request: RecommendationRequest) -> str:
+    """Name the three kinds of context, so none is passed off as another."""
+
+    return (
+        "CONTEXT: context.certificate_records is the certification record of each "
+        "admitted skill (environment, baseline_id, episode_length, seed, gamma, "
+        "timestamp, version), written by SubRep when it certified the skill. "
+        "context.user_requirements were stated by the user. context.assumptions are taken "
+        "as true but neither measured nor required: call them assumptions. Never present "
+        "a user requirement or an assumption as measured evidence. The request holds no "
+        "earlier decisions, so do not describe any.\n"
     )
 
 

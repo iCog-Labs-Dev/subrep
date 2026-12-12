@@ -1009,3 +1009,12 @@ def test_explanation_over_the_length_limit_is_rejected(tmp_path):
 def test_prompt_states_the_same_length_limit_as_the_check():
     assert MAX_EXPLANATION_CHARS == 1500
     assert f"under {MAX_EXPLANATION_CHARS} characters" in build_recommendation_prompt(_request())
+
+
+def test_prompt_names_the_three_kinds_of_context():
+    instructions = _instructions(build_recommendation_prompt(_request()))
+
+    assert "context.certificate_records is the certification record" in instructions
+    assert "context.user_requirements were stated by the user" in instructions
+    assert "Never present a user requirement or an assumption as measured evidence" in instructions
+    assert "holds no earlier decisions" in instructions

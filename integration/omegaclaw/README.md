@@ -71,7 +71,18 @@ Each request contains:
 - explanation evidence containing weights and objective deltas,
 - audit-only certificate evidence that cannot affect ranking,
 - explicit exclusions and SubRep-owned reason codes,
-- an evidence label, either `OBSERVED` or `SYNTHETIC`.
+- an evidence label, either `OBSERVED` or `SYNTHETIC`,
+- `context`, in three groups that are never mixed:
+  - `certificate_records`: measured history, copied from each admitted skill's
+    certificate (environment, baseline, episode length, seed, discount `gamma`,
+    timestamp, version);
+  - `user_requirements`: what the user asked for;
+  - `assumptions`: what is taken as true without being measured or required.
+
+  SubRep's caller places each requirement or assumption in its group
+  (`user_requirements=` and `assumptions=` on the service), never the model. Item IDs
+  cannot contain dots, because they are part of evidence paths such as
+  `context.user_requirements.fuel_limit`. The request holds no earlier decisions.
 
 Omega must return one JSON object containing:
 

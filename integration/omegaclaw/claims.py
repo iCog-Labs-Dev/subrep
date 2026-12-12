@@ -236,7 +236,7 @@ _SCORE_WORD = re.compile(
 _DECIMAL = re.compile(r"(?<![\w.])[-+]?(?:\d+\.\d+|\.\d+)(?![\w])")
 _TEXT_NUMBER = re.compile(r"(?<![\w.])-?(?:\d+\.\d+|\.\d+|\d+)(?![\w.])")
 # Identity and timestamp fields hold digits that are not evidence.
-_NUMBER_FREE_FIELDS = frozenset({"request_id", "created_at", "schema_version"})
+_NUMBER_FREE_FIELDS = frozenset({"request_id", "created_at", "schema_version", "timestamp"})
 # "not real, observed, or measured data": the negation covers every item of the list,
 # and so does "rather than" or "instead of". A list ends with "or", "and" or "nor", so
 # "rather than synthetic, these are real-world results" is not one.
@@ -932,8 +932,9 @@ def _text_leaves(value: Any) -> Iterable[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, Mapping):
-        for child in value.values():
-            yield from _text_leaves(child)
+        for key, child in value.items():
+            if key not in _NUMBER_FREE_FIELDS:
+                yield from _text_leaves(child)
     elif isinstance(value, (list, tuple)):
         for child in value:
             yield from _text_leaves(child)

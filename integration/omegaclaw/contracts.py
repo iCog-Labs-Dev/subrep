@@ -11,7 +11,7 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 
-REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v3"
+REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v4"
 RESPONSE_SCHEMA_VERSION = "subrep.omegaclaw.explanation.response.v1"
 AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v4"
 SELECTION_RULE = "MAX_FINAL_SELECTION_SCORE"
@@ -124,6 +124,14 @@ def _finite(value: float, field_name: str) -> float:
     return numeric
 
 
+def _context_item_id(item_id: Any, group: str) -> str:
+    """A context item ID is part of an evidence path, so it cannot be blank or dotted."""
+
+    if not isinstance(item_id, str) or not item_id.strip() or "." in item_id:
+        raise ValueError(f"{group} item IDs must be non-empty strings without dots, got {item_id!r}")
+    return item_id
+
+
 def _json_safe(value: Any, field_name: str) -> None:
     try:
         json.dumps(value, allow_nan=False)
@@ -187,6 +195,39 @@ class RiskBudget:
 
 
 @dataclass(frozen=True)
+class CertificateProvenance:
+    """Where and how SubRep certified a skill: the measured history behind its evidence."""
+
+    environment: str
+    baseline_id: str
+    episode_length: int
+    seed: int
+    gamma: float
+    timestamp: str
+    version: str
+
+    def __post_init__(self) -> None:
+        for name in ("environment", "baseline_id", "version"):
+            object.__setattr__(self, name, _non_empty(getattr(self, name), name))
+        for name in ("episode_length", "seed"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer, got {value!r}")
+        if self.episode_length <= 0:
+            raise ValueError(f"episode_length must be positive, got {self.episode_length}")
+        gamma = _finite(self.gamma, "gamma")
+        if not 0.0 <= gamma <= 1.0:
+            raise ValueError(f"gamma must be in [0, 1], got {gamma}")
+        object.__setattr__(self, "gamma", gamma)
+        timestamp = _non_empty(self.timestamp, "timestamp")
+        try:
+            datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"timestamp must be ISO-8601, got {timestamp!r}") from exc
+        object.__setattr__(self, "timestamp", timestamp)
+
+
+@dataclass(frozen=True)
 class SkillEvidence:
     """SubRep-owned evidence for one locally admitted recommendation option."""
 
@@ -199,9 +240,12 @@ class SkillEvidence:
     epsilon: float
     weight_region_type: str
     evidence_label: str = "OBSERVED"
+    provenance: CertificateProvenance | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "skill_id", _non_empty(self.skill_id, "skill_id"))
+        if self.provenance is not None and not isinstance(self.provenance, CertificateProvenance):
+            raise ValueError("provenance must be a CertificateProvenance or None")
         object.__setattr__(self, "score", _finite(self.score, "score"))
         object.__setattr__(self, "delta_r", _finite(self.delta_r, "delta_r"))
         gate_type = _non_empty(self.gate_type, "gate_type").upper()
@@ -396,6 +440,10 @@ class RecommendationRequest:
     subrep_decision: SubRepDecision | None = None
     exclusions: tuple[SkillExclusion, ...] = ()
     evidence_label: str = "OBSERVED"
+    # What the user asked for, and what is taken as true without being measured or
+    # required. SubRep's caller assigns each item to one of the two; the model never does.
+    user_requirements: Mapping[str, Any] = field(default_factory=dict)
+    assumptions: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = REQUEST_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -413,6 +461,21 @@ class RecommendationRequest:
         task_context = _thaw_json(self.task_context)
         _json_safe(task_context, "task_context")
         object.__setattr__(self, "task_context", _freeze_json(task_context))
+        seen_context_ids: set[str] = set()
+        for group in ("user_requirements", "assumptions"):
+            items = getattr(self, group)
+            if not isinstance(items, Mapping):
+                raise ValueError(f"{group} must be a mapping")
+            for item_id in items:
+                _context_item_id(item_id, group)
+                if item_id in seen_context_ids:
+                    raise ValueError(
+                        f"context item {item_id!r} cannot be both a user requirement and an assumption"
+                    )
+                seen_context_ids.add(item_id)
+            values = _thaw_json(items)
+            _json_safe(values, group)
+            object.__setattr__(self, group, _freeze_json(values))
 
         if not isinstance(self.risk_budget, RiskBudget):
             raise ValueError("risk_budget must be a RiskBudget")
@@ -538,6 +601,15 @@ class RecommendationRequest:
                     for skill in self.admitted_skills
                 },
             },
+            "context": {
+                "certificate_records": {
+                    skill.skill_id: asdict(skill.provenance)
+                    for skill in self.admitted_skills
+                    if skill.provenance is not None
+                },
+                "user_requirements": _thaw_json(self.user_requirements),
+                "assumptions": _thaw_json(self.assumptions),
+            },
             "evidence_label": self.evidence_label,
         }
 
@@ -569,6 +641,7 @@ class RecommendationRequest:
             "exclusions",
             "explanation_evidence",
             "audit_only_certificate_evidence",
+            "context",
             "evidence_label",
         ):
             visit(payload[root], root)

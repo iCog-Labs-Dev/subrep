@@ -871,3 +871,27 @@ LIVE_SKILL_NAMED_AFTER_ITS_DELTA = (
 
 def test_live_answer_naming_each_skill_after_its_delta_passes():
     assert _codes(LIVE_SKILL_NAMED_AFTER_ITS_DELTA, _scenario_request("risk_budget_exclusion")) == set()
+
+
+def test_digits_of_a_certificate_timestamp_are_not_accepted_numbers():
+    from dataclasses import replace
+
+    from integration.omegaclaw.contracts import CertificateProvenance
+
+    base = _scenario_request("clear_preferred_skill")
+    # The seconds "07.25" would otherwise be read as the number 7.25.
+    stamp = "2026-12-01T10:00:07.25+00:00"
+    skills = tuple(
+        replace(
+            skill,
+            provenance=CertificateProvenance("env", "idle", 1, 3, 1.0, stamp, "1.0"),
+        )
+        for skill in base.admitted_skills
+    )
+    request = replace(base, admitted_skills=skills)
+    text = (
+        "Using synthetic evidence, SubRep selected skill_safety with a final selection "
+        "score of 0.82; its certificate margin is 7.25."
+    )
+
+    assert "UNSUPPORTED_NUMBER" in _codes(text, request)

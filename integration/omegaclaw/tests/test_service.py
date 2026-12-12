@@ -242,3 +242,24 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
     payload = request.to_dict()["exclusions"][0]
     assert payload["stage"] == "CERTIFICATION"
     assert payload["stage_description"].startswith("Failed the SubRep CDS/PDS")
+
+
+def test_request_carries_each_admitted_skill_certificate_record():
+    scenario = next(item for item in predefined_scenarios() if item.name == "excluded_skill")
+    request = SubRepOmegaRecommendationService(adapter=None).build_request_from_library(
+        **scenario.service_arguments(),
+        evidence_label="SYNTHETIC",
+        user_requirements={"priority": "safety first"},
+        assumptions={"terrain": "flat"},
+    )
+
+    context = request.to_dict()["context"]
+    record = context["certificate_records"]["skill_safety"]
+
+    assert record["environment"] == "synthetic_recommendation_review"
+    assert record["baseline_id"] == "synthetic_baseline"
+    assert (record["seed"], record["gamma"], record["episode_length"]) == (2026, 1.0, 1)
+    # The operator-excluded skill was never admitted, so it has no record here.
+    assert set(context["certificate_records"]) == {"skill_safety"}
+    assert context["user_requirements"] == {"priority": "safety first"}
+    assert context["assumptions"] == {"terrain": "flat"}
