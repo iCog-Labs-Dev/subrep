@@ -784,6 +784,23 @@ run alone.
 `docs/lunar_lander_adaptive_evaluation.md` has the full results, what limits them, and the
 commands that reproduce them.
 
+### The MetaMo-conditioned MDN (optional mode)
+
+An optional mode lets SubRep decide with the distribution of an MDN conditioned on MetaMo's
+state: its input is the start observation, MetaMo's goals and modulators, and the last feedback.
+MetaMo keeps the risk budgets, and the direct mapping stays the default.
+- **Selection:** by the Dirichlet mean.
+- **Admission:** after the task-failure guard, PDS over the MDN's predicted region or CVaR over
+  its distribution.
+
+`bridge/README.md` ("The optional MDN mode") describes one step, and
+`docs/mdn_metamo_conditioning.md` the training targets, the data and the checkpoint.
+
+**The frozen comparison:** 30 independent sequences on starts no earlier run used, held-out. It
+found no measurable difference from the direct mapping in landing or fuel: 271 against 266 landed of
+300, three of the extra five from CVaR admitting a skill where the direct mapping abstained
+(`docs/lunar_lander_mdn_comparison.md`).
+
 ---
 
 ## 6. One step, end to end
