@@ -669,11 +669,15 @@ async function passOpening(position, direction) {
   if (opened.status !== "ok") {
     return opened;
   }
-  const after = await walkStraightTo(x + direction, y, z);
+  let after = await walkStraightTo(x + direction, y, z);
   if (after.status !== "ok") {
-    return after;
+    // A mob can push the bot off line in the doorway; one more try from where it stands.
+    after = await walkStraightTo(x + direction, y, z);
   }
-  return setOpening(position, false);
+  // Shut it even when the bot is stuck: an open door lets mobs through, and
+  // the next route step finds the closed opening ahead and passes it again.
+  const closed = await setOpening(position, false);
+  return after.status !== "ok" ? after : closed;
 }
 
 // The hall is the simulator's protected place: a closed shelter that the bot

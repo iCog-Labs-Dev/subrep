@@ -47,6 +47,7 @@ async function main() {
   // Written by the test to make the next trade's slot update time out, after
   // the book arrived ("arrived") or with nothing traded ("lost").
   const slotTimeoutPath = path.join(mockDir, "slot-timeout");
+  const doorwayBlocksPath = path.join(mockDir, "doorway-blocks");
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -210,9 +211,18 @@ async function main() {
     bot.setControlState = (control, enabled) => {
       if (control === "forward" && enabled) {
         const here = bot.entity.position;
+        // A doorway-blocks count holds the bot in that many doorways, as a mob
+        // pushing it off line does on the server.
+        const fs = require("fs");
+        const blocks = fs.existsSync(${JSON.stringify(doorwayBlocksPath)})
+          ? Number(fs.readFileSync(${JSON.stringify(doorwayBlocksPath)}, "utf8")) : 0;
         if (lookTarget && Math.hypot(lookTarget.x - here.x, lookTarget.z - here.z) <= 3) {
-          bot.entity.position = position(lookTarget.x, here.y, lookTarget.z);
-          setImmediate(() => bot.emit("physicsTick"));
+          if (blocks > 0) {
+            fs.writeFileSync(${JSON.stringify(doorwayBlocksPath)}, String(blocks - 1));
+          } else {
+            bot.entity.position = position(lookTarget.x, here.y, lookTarget.z);
+            setImmediate(() => bot.emit("physicsTick"));
+          }
         }
         bot.time.age += 100;
         bot.emit("time");
@@ -493,6 +503,29 @@ async function main() {
     assert.match(lost.body.reason, /^book_trade_failed: Event updateSlot:2/);
     assert.strictEqual(closes() - before, 2);
     fs.rmSync(slotTimeoutPath);
+    // Held once in the hall doorway, the bot tries again and gets through.
+    fs.writeFileSync(doorwayBlocksPath, "1");
+    const pushed = await request("POST", `${base}/act`, token, {
+      action: "move_perimeter",
+      message_id: "protocol-act-26",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(pushed.body.status, "ok");
+    assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
+    assert.deepStrictEqual(gateStates().slice(-2), ["true", "false"]);
+    // Held twice in the road gate, the step is refused, but the gate is shut
+    // again so no mob follows through it.
+    fs.writeFileSync(doorwayBlocksPath, "2");
+    const stuck = await request("POST", `${base}/act`, token, {
+      action: "move_hall",
+      message_id: "protocol-act-27",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(stuck.body.reason, "walk_through_timeout");
+    assert.deepStrictEqual(gateStates().slice(-2), ["true", "false"]);
+    fs.rmSync(doorwayBlocksPath);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));
