@@ -234,10 +234,6 @@ were written for and no others:
   item.
 - **A time is skipped only when quoted exactly** as the request holds it. Written any
   other way ("13:29 UTC"), its digits are read as numbers and may be flagged.
-- **Known false alarm.** A direction word in brackets can be applied to the next
-  number: "deltas of -0.1 on efficiency (a decrease) and 0.8 on safety" is flagged as a
-  wrong safety delta. The response is rejected and corrected on the retry. The
-  live format comparison hit this three times in 84 answers.
 - **Known false alarm.** A negation more than four words before the claim is not
   seen: "so no gate, score, or certificate outcome described here is real" is flagged
   as calling synthetic evidence real. The one exception is a denied "presented as" or

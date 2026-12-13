@@ -812,6 +812,11 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     named_after = re.compile(
         rf"\s*,?\s*(?:for|of|from)\s+(?:the\s+)?(?:skill\s+)?(?P<skill>{skill_names})"
     )
+    # A live answer described a number after it: "efficiency -0.1, a decrease, and safety
+    # 0.8". The direction belongs to -0.1, so the 0.8 must not read it.
+    described_after = re.compile(
+        rf"\s*[,(]\s*(?:an?\s+)?{direction}\s*\)?(?=\s*(?:[,;.)]|$))"
+    )
     wrong: dict[tuple[str, str], set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
         delta_word = _DELTA_WORD.search(sentence)
@@ -838,8 +843,12 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
                 owner = found.group(0) if found else None
                 scope_start = found.end() if found else previous_end
             # Direction words count from the previous pair, so each change has its own.
+            unit_end = after.end() if after is not None else match.end()
+            described = described_after.match(sentence, unit_end)
             wording = sentence[max(previous_end, scope_start) : match.end()]
-            previous_end = after.end() if after is not None else match.end()
+            if described is not None:
+                wording = described.group(0)
+            previous_end = described.end() if described is not None else unit_end
             if owner is None:
                 continue
             # "gains 0.8 on safety and 0.1 on efficiency" states two changes with one verb.

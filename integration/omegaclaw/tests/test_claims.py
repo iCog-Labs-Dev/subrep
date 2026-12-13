@@ -844,6 +844,19 @@ DELTA_WORDING = [
         set(),
         id="weighted-contributions-are-not-deltas",
     ),
+    # From the live run: a direction written after a number describes that number only.
+    pytest.param(
+        "skill_safety has objective deltas efficiency -0.1, a decrease, and safety 0.8.",
+        set(),
+        id="decrease-after-its-number",
+    ),
+    pytest.param(
+        "skill_safety has an efficiency delta of -0.1 (a decrease), offsetting its safety delta of 0.8.",
+        set(),
+        id="bracketed-decrease-after-its-number",
+    ),
+    pytest.param("skill_safety has an efficiency delta of 0.1 (a decrease).", set(), id="decrease-signs-its-number"),
+    pytest.param("skill_safety has a safety delta of 0.8, a decrease.", {"DELTA_MISMATCH"}, id="decrease-for-a-positive-delta"),
 ]
 
 
