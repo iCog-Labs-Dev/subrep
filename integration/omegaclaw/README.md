@@ -447,7 +447,9 @@ guessed from the MeTTa layout and that do not exist: 22 responses cited such pat
 and 44 of the 45 paths address a keyed section by position
 (`explanation_evidence.skills.0.objective_deltas.efficiency`,
 `context.certificate_records.0.baseline_id`), often inside advisory concerns.
-Omega also read the empty value `Nil` as a skill named "nil" five times. JSON answers
+Five more MeTTa answers were rejected for writing "runner_up_skill_id is Nil": that
+is correct, since `Nil` is MeTTa's empty value, but the checks read "nil" as a skill
+name, a false alarm that only the MeTTa format triggers. JSON answers
 failed mostly on length (over 1,500 characters, four times) and on the false alarms
 above.
 
