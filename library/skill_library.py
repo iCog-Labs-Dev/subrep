@@ -16,6 +16,7 @@ from utils.cone_utils import validate_simplex_weights
 from utils.support_geometry import FEASIBILITY_TOLERANCE, greedy_support_function
 from certification.certificate_schema import Certificate
 from certification.cds_test import CDSGate
+from certification.cvar_test import CVaRGate
 from certification.pds_test import PDSGate
 
 logger = logging.getLogger(__name__)
@@ -119,6 +120,28 @@ def _compute_wx_worst_case(delta_n: np.ndarray, support_directions: np.ndarray, 
 
     return greedy_support_function(neg_delta_n, sv)
 
+def _cvar_under(
+    certificate: Certificate,
+    mdn_alpha: tuple[float, ...] | np.ndarray,
+    cvar_confidence: Optional[float] = None,
+) -> float:
+    """A CVAR certificate's CVaR value under `mdn_alpha`, from its own seed and sample count.
+
+    With the certificate's own `mdn_alpha` and tail level this gives exactly
+    the value it was issued with.
+    """
+    gate = CVaRGate(
+        confidence=float(certificate.cvar_confidence if cvar_confidence is None else cvar_confidence),
+        n_samples=int(certificate.cvar_samples),
+    )
+    return gate.get_cvar(
+        certificate.delta_r,
+        np.asarray(certificate.delta_n, dtype=np.float64),
+        np.asarray(mdn_alpha, dtype=np.float64),
+        seed=int(certificate.cvar_seed),
+    )
+
+
 # _build_wx_weight_set was removed here. It reconstructed the two vertices of a
 # two-objective W_x, and existed only to hand a WeightSet to the admission gates.
 # Certificate re-verification now evaluates the support function directly via
@@ -160,6 +183,16 @@ class SkillLibrary:
 
         # 2. Mathematical Check (The "Chain of Safety")
         # We re-verify the certificate's math at the library entry point.
+        if certificate.gate_type == "CVAR":
+            # Recompute the CVaR value from the certificate's own evidence:
+            # it must come out exactly as issued, and non-negative.
+            value = _cvar_under(certificate, certificate.mdn_alpha)
+            if value != float(certificate.cvar_value) or value < 0.0:
+                return False
+            return self._store_entry(
+                skill_id, certificate, policy, weight_region_type, certification_context,
+                mdn_alpha, wx_support_directions, wx_support_values,
+            )
         if certificate.gate_type == "CDS":
             gate = CDSGate()
         elif certificate.gate_type == "PDS":
@@ -193,6 +226,22 @@ class SkillLibrary:
             if not gate.admit(certificate.delta_r, delta_n_vec, None):
                 return False
 
+        return self._store_entry(
+            skill_id, certificate, policy, weight_region_type, certification_context,
+            mdn_alpha, wx_support_directions, wx_support_values,
+        )
+
+    def _store_entry(
+        self,
+        skill_id: str,
+        certificate: Certificate,
+        policy: Callable,
+        weight_region_type: str,
+        certification_context: Optional[tuple[float, ...]],
+        mdn_alpha: Optional[tuple[float, ...]],
+        wx_support_directions: Optional[tuple[tuple[float, ...], ...]],
+        wx_support_values: Optional[tuple[float, ...]],
+    ) -> bool:
         entry = SkillEntry(
             skill_id=skill_id,
             gate_type=certificate.gate_type,
@@ -252,7 +301,7 @@ class SkillLibrary:
 
         admissible = []
         for entry in self._skills.values():
-            if entry.weight_region_type == MDN_WX:
+            if entry.weight_region_type == MDN_WX or entry.gate_type == "CVAR":
                 continue
             if len(entry.delta_n) != w.size:
                 continue
@@ -274,8 +323,17 @@ class SkillLibrary:
         current_weight: np.ndarray,
         support_directions: Optional[np.ndarray] = None,
         support_values: Optional[np.ndarray] = None,
+        mdn_alpha: Optional[np.ndarray] = None,
+        cvar_confidence: Optional[float] = None,
     ) -> List[SkillEntry]:
-        """Return skills admissible under the current MDN weight and W_x region."""
+        """Return skills admissible under the current MDN weight and W_x region.
+
+        A CVAR skill holds under an MDN distribution, so it needs the current
+        one, `mdn_alpha` (and optionally the current tail level): it is
+        admissible when its CVaR under that distribution, from its own seed, is
+        >= 0. Without `mdn_alpha` a CVAR skill raises, as an MDN_WX skill does
+        without support values.
+        """
         w = np.asarray(current_weight, dtype=np.float64).reshape(-1)
         if not validate_simplex_weights(w):
             raise ValueError(
@@ -297,6 +355,17 @@ class SkillLibrary:
 
         admissible: list[SkillEntry] = []
         for entry in self._skills.values():
+            if entry.gate_type == "CVAR":
+                if mdn_alpha is None:
+                    raise ValueError(
+                        f"CVAR skill '{entry.skill_id}' requires the current mdn_alpha for runtime admissibility, but it was not provided."
+                    )
+                if len(entry.delta_n) != w.size:
+                    continue
+                if _cvar_under(entry.certificate, mdn_alpha, cvar_confidence) >= 0.0:
+                    admissible.append(entry)
+                continue
+
             if entry.weight_region_type == FULL_SIMPLEX:
                 # Globally certified
                 admissible.append(entry)

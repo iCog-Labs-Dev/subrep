@@ -95,7 +95,8 @@ def _decide(model: Any, governor: Any, observation: np.ndarray, start: tuple,
 
     baseline_stats, records = start
     controller = MdnConditionedController(
-        governor, mdn_pipeline(model, mode="mdn", cvar_samples=int(settings["cvar_samples"])), mdn=model,
+        governor, mdn_pipeline(model, mode="mdn", cvar_samples=int(settings["cvar_samples"]),
+                               cvar_seed=int(settings["torch_seed"])), mdn=model,
         fallback_pipeline=direct_pipeline(model, cvar_samples=int(settings["cvar_samples"])),
         seed=int(settings["torch_seed"]), epsilon_scale=lunar_lander_epsilon_scale())
     record = controller.step(

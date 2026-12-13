@@ -174,9 +174,16 @@ def test_the_admitting_gate_is_recorded():
     assert pds_only.metadata["gate_verdicts"] == {"pds": True, "cvar": False}
     assert neither.metadata["gate_verdicts"] == {"pds": False, "cvar": False}
     assert [r.is_certified for r in (both, cvar_only, pds_only, neither)] == [True, True, True, False]
-    assert cvar_only.admission_margin == pytest.approx(-1.0), "a CVaR-only admission keeps its PDS margin"
     stored = pipeline.get_certification_result(context=KEY, skill_id="cvar_only")
     assert dict(stored.gate_verdicts) == {"pds": False, "cvar": True}
+    # A CVaR-only admission reports its CVaR value as the margin and keeps
+    # the failing PDS margin as evidence.
+    assert stored.admission_route == "CVAR"
+    assert cvar_only.admission_margin == pytest.approx(stored.cvar_value) and stored.cvar_value >= 0.0
+    assert stored.base_margin == pytest.approx(-1.0)
+    assert cvar_only.metadata["admission_route"] == "CVAR"
+    assert both.metadata["admission_route"] == "PDS" and pds_only.metadata["admission_route"] == "PDS"
+    assert "admission_route" not in neither.metadata
 
     # Reused from the store on the next call, with the same verdicts.
     (again,) = _certify(pipeline, [_candidate("cvar_only", *TRADEOFF)], mdn_context=on_safety)
@@ -222,3 +229,126 @@ def test_certify_skill_takes_the_mdn_context_too():
     assert result.is_certified is True
     assert dict(result.gate_verdicts) == {"pds": True}
     assert result.weight_region_type == "MDN_WX"
+
+
+# ---------------------------------------------------------------------------
+# Full-simplex checks hold on every call. Without the option, a context seen
+# before is checked against the weights already certified there; with it, the
+# base gate always checks every weighting.
+# ---------------------------------------------------------------------------
+
+GOOD = ("good", 1.0, (0.5, 0.5))
+FUEL_HEAVY = np.array([0.9, 0.1], dtype=np.float32)
+
+
+def _full(**options) -> RuntimeCertificationPipeline:
+    return _pipeline(pds_over_full_simplex=True, **options)
+
+
+def _certify_at(pipeline, candidates, weights=FUEL_HEAVY, mdn_context=None):
+    torch.manual_seed(0)
+    return pipeline.certify_candidate_skills(
+        context=KEY, candidate_skills=list(candidates), baseline_stats={},
+        weights_used=weights, mdn_context=mdn_context,
+    )
+
+
+def test_the_default_still_uses_the_recorded_weights():
+    """Today's behaviour, kept as the default: the second call checks only the recorded weight."""
+    pipeline = _pipeline()
+    first = _certify_at(pipeline, [_candidate(*GOOD), _candidate("tradeoff", *TRADEOFF)])
+    assert [r.is_certified for r in first] == [True, False]
+    (second,) = _certify_at(pipeline, [_candidate("tradeoff", *TRADEOFF)])
+    assert second.is_certified is True
+
+
+def test_full_simplex_checks_ignore_recorded_weights_on_repeated_calls():
+    pipeline = _full()
+    first = _certify_at(pipeline, [_candidate(*GOOD), _candidate("tradeoff", *TRADEOFF)])
+    assert [r.is_certified for r in first] == [True, False]
+    for _ in range(3):
+        (again,) = _certify_at(pipeline, [_candidate("tradeoff", *TRADEOFF)])
+        assert again.is_certified is False, "same outcomes, same budget: still rejected"
+
+
+def test_full_simplex_checks_ignore_recorded_weights_within_a_batch():
+    pipeline = _full()
+    _certify_at(pipeline, [_candidate(*GOOD)])
+    records = _certify_at(pipeline, [_candidate("good_2", 1.0, (0.4, 0.4)), _candidate("tradeoff", *TRADEOFF)])
+    assert [r.is_certified for r in records] == [True, False]
+
+
+def test_full_simplex_recheck_after_a_budget_change():
+    pipeline = _full()
+    (first,) = _certify_at(pipeline, [_candidate("near", 0.0, (0.2, -0.3), epsilon=0.5)])
+    assert first.is_certified is True
+    _certify_at(pipeline, [_candidate(*GOOD)])  # records another weight for this start
+    (rechecked,) = _certify_at(pipeline, [_candidate("near", 0.0, (0.2, -0.3), epsilon=0.25)])
+    assert rechecked.is_certified is False
+    assert rechecked.admission_margin == pytest.approx(0.0 - 0.3 + 0.25)
+
+
+def test_the_single_skill_path_checks_the_full_simplex_too():
+    pipeline = _full()
+    stats = {"baseline_payoff": 0.0, "baseline_motives": np.array([0.0, 0.0], dtype=np.float32)}
+    kwargs = dict(context=KEY, baseline_stats=stats, weights_used=FUEL_HEAVY, epsilon=0.0)
+    assert pipeline.certify_skill(skill_id="good", skill_payoff=1.0,
+                                  skill_motives=np.array([0.5, 0.5], dtype=np.float32), **kwargs).is_certified
+    result = pipeline.certify_skill(skill_id="tradeoff", skill_payoff=0.0,
+                                    skill_motives=np.array([1.0, -1.0], dtype=np.float32), **kwargs)
+    assert result.is_certified is False
+
+
+def test_full_simplex_and_mdn_support_cannot_both_be_set():
+    with pytest.raises(ValueError, match="at most one"):
+        RuntimePipelineConfig(gate_type="PDS", pds_over_full_simplex=True, pds_over_mdn_support=True)
+
+
+# ---------------------------------------------------------------------------
+# A CVaR-only approval becomes a certificate that can be checked again.
+# ---------------------------------------------------------------------------
+
+ON_SAFETY = _mdn_input((1000.0, 1.0), (1.0, 1.0))
+
+
+def _cvar_approval(**options):
+    pipeline = _pipeline(use_cvar=True, record_gate_verdicts=True, cvar_seed=7, **options)
+    _certify_at(pipeline, [_candidate("tradeoff", *TRADEOFF)], mdn_context=ON_SAFETY)
+    return pipeline.get_certification_result(context=KEY, skill_id="tradeoff")
+
+
+def _certificate(result):
+    from certification.certificate_schema import Certificate
+    from utils.mdn_runtime_pipeline import certification_result_to_certificate_kwargs
+
+    return Certificate(**certification_result_to_certificate_kwargs(
+        result, timestamp="2026-12-13T00:00:00+00:00", seed=0, gamma=1.0, baseline_id="noop",
+        environment="test", episode_length=1, version="1",
+    ))
+
+
+def test_a_cvar_only_approval_records_its_route_and_evidence():
+    result = _cvar_approval()
+    assert result.is_certified and result.admission_route == "CVAR"
+    assert result.admission_margin == result.cvar_value >= 0.0
+    assert result.base_margin == pytest.approx(-1.0)
+    assert isinstance(result.cvar_seed, int) and result.cvar_samples == 1000
+    assert _cvar_approval().cvar_value == result.cvar_value, "the same seed gives the same value"
+
+
+def test_a_cvar_only_approval_becomes_a_certificate():
+    certificate = _certificate(_cvar_approval())
+    assert certificate.gate_type == "CVAR"
+    assert certificate.admission_margin == certificate.cvar_value >= 0.0
+    assert certificate.base_margin == pytest.approx(-1.0)
+    assert certificate.weight_region_type == "MDN_WX" and certificate.mdn_alpha == (1000.0, 1.0)
+
+
+def test_pds_certificates_are_unchanged_by_route_recording():
+    pipeline = _pipeline(use_cvar=True, record_gate_verdicts=True, cvar_seed=7)
+    _certify_at(pipeline, [_candidate(*GOOD)], mdn_context=ON_SAFETY)
+    result = pipeline.get_certification_result(context=KEY, skill_id="good")
+    assert result.admission_route == "PDS"
+    certificate = _certificate(result)
+    assert certificate.gate_type == "PDS" and certificate.cvar_value is None
+    assert not {"cvar_value", "cvar_seed"} & set(certificate.to_dict())

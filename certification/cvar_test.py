@@ -24,15 +24,25 @@ class CVaRGate(AdmissionGate):
         self.confidence = float(confidence)
         self.n_samples = int(n_samples)
 
-    def admit(self, delta_r: Scalar, delta_n: np.ndarray, mdn_alpha: np.ndarray) -> bool:
+    def admit(
+        self, delta_r: Scalar, delta_n: np.ndarray, mdn_alpha: np.ndarray, seed: int | None = None
+    ) -> bool:
         self.validate_inputs(delta_r, delta_n)
-        cvar = self.get_cvar(delta_r, delta_n, mdn_alpha)
+        cvar = self.get_cvar(delta_r, delta_n, mdn_alpha, seed=seed)
         return cvar >= 0.0
 
     def get_gate_type(self) -> str:
         return "CVaR"
 
-    def get_cvar(self, delta_r: Scalar, delta_n: np.ndarray, mdn_alpha: np.ndarray) -> float:
+    def get_cvar(
+        self, delta_r: Scalar, delta_n: np.ndarray, mdn_alpha: np.ndarray, seed: int | None = None
+    ) -> float:
+        """The tail average of delta_r + w . delta_n over w ~ Dirichlet(mdn_alpha).
+
+        `seed`, when given, draws the samples from that seed without touching
+        the global torch RNG, so the same inputs and seed always give the same
+        value. Without it, the samples come from the global torch RNG.
+        """
         delta_r = float(delta_r)
         delta_n = np.asarray(delta_n, dtype=np.float32).reshape(-1)
         mdn_alpha = np.asarray(mdn_alpha, dtype=np.float32).reshape(-1)
@@ -48,7 +58,12 @@ class CVaRGate(AdmissionGate):
 
         alpha_tensor = torch.tensor(mdn_alpha, dtype=torch.float32)
         with torch.no_grad():
-            weight_samples = Dirichlet(alpha_tensor).sample((self.n_samples,)).cpu().numpy()
+            if seed is None:
+                weight_samples = Dirichlet(alpha_tensor).sample((self.n_samples,)).cpu().numpy()
+            else:
+                with torch.random.fork_rng(devices=[]):
+                    torch.manual_seed(int(seed))
+                    weight_samples = Dirichlet(alpha_tensor).sample((self.n_samples,)).cpu().numpy()
 
         values = delta_r + weight_samples @ delta_n
         var_threshold = np.quantile(values, self.confidence)

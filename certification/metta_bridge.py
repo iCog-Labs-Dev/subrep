@@ -8,7 +8,7 @@ from typing import Any
 
 from hyperon import E, S, ValueAtom, MeTTa, ExpressionAtom, SymbolAtom, GroundedAtom
 
-from certification.certificate_schema import Certificate
+from certification.certificate_schema import CVAR_EVIDENCE_FIELDS, Certificate
 
 
 BASE_CERTIFICATE_FIELDS = [
@@ -44,9 +44,12 @@ def cert_to_atom(cert: Certificate) -> ExpressionAtom:
     d = cert.to_dict()
     # Canonical shape:
     # (Certificate (field value) ... (delta_n (vec x y)) ...)
+    # A CVAR certificate also carries its CVaR evidence; other certificates
+    # keep exactly the fields they always had.
+    fields = CERTIFICATE_FIELDS + (list(CVAR_EVIDENCE_FIELDS) if cert.gate_type == "CVAR" else [])
     return E(
         S("Certificate"),
-        *[E(S(field), python_to_metta_value(d[field])) for field in CERTIFICATE_FIELDS],
+        *[E(S(field), python_to_metta_value(d[field])) for field in fields],
     )
 
 def atom_to_cert(atom: Any) -> Certificate:
@@ -77,7 +80,7 @@ def atom_to_cert(atom: Any) -> Certificate:
     # Enforce required fields while allowing old certificates to omit optional
     # MDN audit metadata. Extra fields still fail to avoid silent schema drift.
     required = set(BASE_CERTIFICATE_FIELDS)
-    optional = set(OPTIONAL_AUDIT_FIELDS)
+    optional = set(OPTIONAL_AUDIT_FIELDS) | set(CVAR_EVIDENCE_FIELDS)
     expected = required | optional
     actual = set(fields.keys())
     missing_required = sorted(required - actual)

@@ -15,7 +15,10 @@ The direct mapping (`MetaMoController`) stays the default. In this mode, per ste
    bridge, so a task failure never reaches a gate; then the pipeline with psi
    as the MDN's input. What the pipeline checks is set by `mdn_pipeline`:
    PDS over the MDN's region or over the full simplex, and CVaR over the full
-   distribution or not, admitted by either gate.
+   distribution or not, admitted by either gate. The full-simplex settings
+   check every weighting on every call, whatever weights the pipeline has
+   already recorded for that start. A skill CVaR alone admits is recorded with
+   the route CVAR and its CVaR evidence, so it converts into a certificate.
 5. The flown outcome goes back to MetaMo, which appraises it with its own
    weights, as in the direct mapping.
 
@@ -42,6 +45,7 @@ MDN_MODES = {
     "mdn_full_simplex": {"region": False, "cvar": True},
     # Selection by the MDN mean, PDS over the full simplex, no CVaR.
     "mdn_selection": {"region": False, "cvar": False},
+    # Each mode not over the MDN's region checks the full simplex on every call.
 }
 
 
@@ -51,12 +55,15 @@ def mdn_pipeline(
     mode: str,
     cvar_samples: int,
     num_objectives: Optional[int] = None,
+    cvar_seed: Optional[int] = None,
 ) -> Any:
     """The runtime pipeline for one MDN mode, around the conditioned model.
 
     The model is called with psi (`mdn_context=`); the certificate key stays
-    the observation. PDS is the base gate. Gate verdicts are recorded, so a
-    CVaR-only admission is told apart from a PDS one.
+    the observation. PDS is the base gate, over the MDN's region or over the
+    full simplex on every call. Gate verdicts and the admission route are
+    recorded, so a CVaR-only admission is told apart from a PDS one; with
+    `cvar_seed`, its CVaR value can be computed again exactly.
     """
     from utils.mdn_runtime_pipeline import RuntimeCertificationPipeline, RuntimePipelineConfig
     from utils.weight_set_store import WeightSetStore
@@ -74,13 +81,15 @@ def mdn_pipeline(
             cvar_samples=int(cvar_samples),
             train_support_after_certify=False,
             pds_over_mdn_support=settings["region"],
+            pds_over_full_simplex=not settings["region"],
             record_gate_verdicts=True,
+            cvar_seed=cvar_seed,
         ),
     )
 
 
 def direct_pipeline(mdn: ContextualMdnPriorities, *, cvar_samples: int) -> Any:
-    """The direct mapping's pipeline: PDS over the full simplex, no CVaR.
+    """The direct mapping's pipeline: PDS over the full simplex on every call, no CVaR.
 
     Used for refused steps. The model is never called: no gate here reads it.
     """
@@ -96,6 +105,7 @@ def direct_pipeline(mdn: ContextualMdnPriorities, *, cvar_samples: int) -> Any:
             cvar_samples=int(cvar_samples),
             train_support_after_certify=False,
             record_gate_verdicts=True,
+            pds_over_full_simplex=True,
         ),
     )
 

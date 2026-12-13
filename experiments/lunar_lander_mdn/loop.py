@@ -204,10 +204,17 @@ def fixed_signal(settings: Dict[str, Any]) -> GovernorSignal:
 
 
 def direct_controller(settings: Dict[str, Any], governor: Any) -> MetaMoController:
-    """The direct mapping, built as the finished evaluation builds its adaptive arm."""
+    """The direct mapping, built as the finished evaluation builds its adaptive arm.
+
+    One difference: its PDS gate checks the full simplex on every call, so a
+    start certified a second time is judged exactly as the first time.
+    """
+    from dataclasses import replace
+
     torch_seed = int(settings["torch_seed"])
     pipeline = lunar_demo.build_pipeline(seed=torch_seed, gates="pds",
                                          cvar_samples=int(settings["cvar_samples"]), mdn_path=None)
+    pipeline.config = replace(pipeline.config, pds_over_full_simplex=True)
     return MetaMoController(governor, pipeline, seed=torch_seed, epsilon_scale=lunar_lander_epsilon_scale())
 
 
@@ -228,7 +235,7 @@ def arm_controller(arm: str, settings: Dict[str, Any], mdn: Any = None) -> MetaM
     samples = int(settings["cvar_samples"])
     return MdnConditionedController(
         make_governor(settings),
-        mdn_pipeline(mdn, mode=arm, cvar_samples=samples),
+        mdn_pipeline(mdn, mode=arm, cvar_samples=samples, cvar_seed=torch_seed),
         mdn=mdn,
         fallback_pipeline=direct_pipeline(mdn, cvar_samples=samples),
         seed=torch_seed,
@@ -302,6 +309,7 @@ def run_sequence(
                 "admitted": bool(r.is_certified),
                 "task_failure": bool(scale.fails_task(r, baseline_stats)),
                 "gate_verdicts": (r.metadata or {}).get("gate_verdicts"),
+                "admission_route": (r.metadata or {}).get("admission_route"),
                 "held_out_delta_r": measured["delta_r"],
                 "held_out_delta_n": measured["delta_n"],
                 "held_out_result": measured["result"],

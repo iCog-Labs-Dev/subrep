@@ -244,3 +244,37 @@ def test_metamo_appraises_with_its_own_weights():
     mean = build_stimulus_values(outcome, weights=record.weights, payoff_scale=100.0, motive_scale=200.0)
     assert governor.last_stimulus == own
     assert own != mean, "the two weightings appraise this outcome differently"
+
+
+
+def test_repeated_starts_get_the_same_verdicts():
+    """A start seen before is judged exactly as the first time, in the selection mode and the fallback.
+
+    Each case selects with Safety-heavy weights (0.9, 0.1), which the pipeline
+    records for the start. The trade-off skill fails over the full simplex
+    (worst case -1) but would pass over that recorded weight alone (+0.8), so
+    without the full-simplex check it would be admitted from the second step on.
+    """
+    cases = (
+        ("mdn_selection", ScriptedMdn(alpha=(9.0, 1.0), support=(1.0, 1.0)), _governor()),
+        # Refused on every step (mean outside its region): the fallback runs, with MetaMo's weights.
+        ("mdn", ScriptedMdn(alpha=(1.0, 9.0), support=(1.0, 0.2)), _governor(_signal(weights=(0.9, 0.1)))),
+    )
+    for mode, mdn, governor in cases:
+        controller = _controller(mdn, governor, mode=mode)
+        candidates = [_candidate(*SAFETY_SKILL), _candidate(*TRADEOFF)]
+        _step(controller, candidates)
+        first = {r.skill_id: (r.is_certified, r.admission_margin) for r in controller.last_records}
+        assert first["tradeoff"][0] is False, mode
+        for _ in range(3):
+            _step(controller, candidates)
+            assert {r.skill_id: (r.is_certified, r.admission_margin) for r in controller.last_records} == first, mode
+
+
+def test_every_full_simplex_pipeline_checks_the_full_simplex_on_every_call():
+    mdn = ScriptedMdn(alpha=(5.0, 5.0), support=(1.0, 1.0))
+    settings = {mode: mdn_pipeline(mdn, mode=mode, cvar_samples=200).config for mode in MDN_MODES}
+    assert settings["mdn"].pds_over_mdn_support and not settings["mdn"].pds_over_full_simplex
+    assert settings["mdn_full_simplex"].pds_over_full_simplex
+    assert settings["mdn_selection"].pds_over_full_simplex
+    assert direct_pipeline(mdn, cvar_samples=200).config.pds_over_full_simplex
