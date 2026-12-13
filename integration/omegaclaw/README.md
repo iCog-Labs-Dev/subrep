@@ -234,10 +234,10 @@ were written for and no others:
   item.
 - **A time is skipped only when quoted exactly** as the request holds it. Written any
   other way ("13:29 UTC"), its digits are read as numbers and may be flagged.
-- **Known false alarm.** A negation more than four words before the claim is not
-  seen: "so no gate, score, or certificate outcome described here is real" is flagged
-  as calling synthetic evidence real. The one exception is a denied "presented as" or
-  "used as", which the context rule invites.
+- **Synthetic evidence called real:** a negation anywhere earlier in the clause covers
+  the claim ("so no gate, score, or certificate outcome described here is real"), unless
+  "so", "because", "since", "therefore", "thus" or "hence" comes between. A wrong claim
+  after an unrelated negation in the same clause, with none of those words, passes.
 
 A structured-claims design, in which SubRep checks each value Omega states against
 its evidence path, would close the first three; it is deferred.

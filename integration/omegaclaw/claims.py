@@ -241,7 +241,7 @@ _NUMBER_FREE_FIELDS = frozenset({"request_id", "created_at", "schema_version", "
 # and so does "rather than" or "instead of". A list ends with "or", "and" or "nor", so
 # "rather than synthetic, these are real-world results" is not one.
 _NEGATED_LIST = re.compile(
-    r"\b(not|never|nor|rather\s+than|instead\s+of)\s+"
+    r"\b(not|no|never|nor|rather\s+than|instead\s+of)\s+"
     r"([a-z-]+(?:\s*,\s*[a-z-]+)*\s*,?\s+(?:or|and|nor)\s+[a-z-]+)"
 )
 _PERCENT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
@@ -1041,21 +1041,26 @@ def _spread_negation(text: str) -> str:
     return _NEGATED_LIST.sub(spread, text)
 
 
-_PRESENTED_AS = re.compile(r"\b(?:presented|used|treated|described|counted|given)\s+as\s+$")
+# A connective starts a new claim: in "nothing was executed so these results are real"
+# the negation belongs to "executed", not to "real".
+_CONNECTIVE = frozenset({"so", "because", "since", "therefore", "thus", "hence"})
 
 
-def _denied_presentation(clause: str, start: int) -> bool:
-    """True for "no requirement or assumption is presented as measured evidence".
+def _negated_earlier(clause: str, start: int) -> bool:
+    """True when a negation earlier in the clause covers the claim at ``start``.
 
-    The prompt's context rule invites this sentence, and its negation sits before the
-    subject, beyond the guard window. Only a denial of "presented as" (or "used as")
-    reaches that far back, so "the gains are presented as measured evidence" still counts.
+    Live answers negate the subject, beyond the guard window: "no gate, score, or
+    certificate outcome described here is real", "no requirement or assumption is
+    presented as measured evidence".
     """
 
-    before = clause[:start]
-    if not _PRESENTED_AS.search(before):
-        return False
-    return any(word in _NEGATION_WORDS or word.endswith("n't") for word in re.findall(r"[a-z_']+", before))
+    negated = False
+    for word in re.findall(r"[a-z_']+", clause[:start]):
+        if word in _NEGATION_WORDS or word.endswith("n't"):
+            negated = True
+        elif word in _CONNECTIVE:
+            negated = False
+    return negated
 
 
 def _synthetic_not_disclosed(request: RecommendationRequest, text: str) -> list[Finding]:
@@ -1075,7 +1080,7 @@ def _evidence_label_claims(request: RecommendationRequest, text: str) -> list[Fi
             for clause in _clauses(sentence)
             for pattern in _REAL_EVIDENCE
             for match in _asserted(pattern, clause)
-            if not _denied_presentation(clause, match.start())
+            if not _negated_earlier(clause, match.start())
         }
     )
     if claims:

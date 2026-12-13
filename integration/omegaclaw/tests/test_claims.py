@@ -236,6 +236,18 @@ WRONG_EXPLANATIONS = [
         {"WRONG_EXCLUSION_STAGE"},
         id="negated-admission-then-gate-failure",
     ),
+    # From the live run: the negation sits more than four words before "is real".
+    pytest.param(
+        f"{RANKING} The evidence is synthetic, so no gate, score, or certificate outcome described "
+        "here is real.",
+        set(),
+        id="far-negation-of-real",
+    ),
+    pytest.param(
+        f"{RANKING} The evidence is synthetic. Nothing was executed so these results are real.",
+        {"SYNTHETIC_PRESENTED_AS_REAL"},
+        id="negation-of-another-verb-before-real",
+    ),
 ]
 
 
