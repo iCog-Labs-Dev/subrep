@@ -1066,6 +1066,30 @@ WRONG_SITUATION_CLAIMS = [
         "WEIGHT_MISMATCH",
         id="wrong-weights-beside-a-condition",
     ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_safety would be outscored by skill_efficiency.",
+        "ALTERNATIVE_UNCONDITIONAL",
+        id="passive-without-condition",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_safety would be outscored by skill_efficiency if the efficiency weight rose above 0.6.",
+        "ALTERNATIVE_CONDITION_MISMATCH",
+        id="passive-wrong-threshold",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} skill_efficiency would be a better pick.",
+        "ALTERNATIVE_UNCONDITIONAL",
+        id="better-pick",
+    ),
+    pytest.param(
+        "close_alternative",
+        f"{CLOSE} SubRep ought to go with skill_efficiency.",
+        "ALTERNATIVE_AS_DECISION",
+        id="ought-to-go-with",
+    ),
 ]
 
 
@@ -1142,6 +1166,14 @@ CORRECT_SITUATION_CLAIMS = [
         f"{CLOSE} The assumption that landing conditions match those under which the skills were "
         "certified is taken as true, not measured.",
         id="assumption-mentions-certification",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_safety would be outscored by skill_efficiency if the efficiency weight rose above 0.5.",
+        id="passive-with-condition",
+    ),
+    pytest.param(
+        f"{CLOSE} skill_efficiency is outscored by skill_safety at the current weights.",
+        id="passive-alternative-trails",
     ),
 ]
 

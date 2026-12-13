@@ -222,9 +222,9 @@ were written for and no others:
   word, then optionally a number. "If the efficiency weight rose above 0.5" is
   checked; "were efficiency to dominate" or a condition stated as a score passes
   unchecked. A condition with no number is checked for objective and direction only.
-- **Only active ranking words are read.** "skill_safety is outscored by
-  skill_efficiency", "a better pick" and "ought to go with skill_efficiency" pass
-  unchecked.
+- **Passive ranking is read only with "by" and a skill ID:** "skill_safety would be
+  outscored by skill_efficiency" is checked; "skill_safety loses out to the efficiency
+  skill" passes unchecked.
 - **Environment, baseline and version names in the certificate records** are not
   checked; only the seed, discount and episode length are.
 - **A context item is recognised by its ID** (`landing_conditions` or "landing
@@ -432,14 +432,15 @@ alternating the formats round by round so that provider drift affected both alik
 | Rejected on both attempts | 0 | 4 |
 | Timed out (300 s) | 2 | 1 |
 | Valid on the first attempt, as run | 13 | 5 |
-| Valid on the first attempt, current checks | 16 | 6 |
+| Valid on the first attempt, current checks | 18 | 6 |
 | Median latency, every request | 90 s | 90 s |
 | 95th percentile latency, every request | 301 s | 219 s |
 
-"Current checks" re-assesses the archived answers after three false alarms found in
-this run were fixed (a quoted certificate time read as numbers; a clause naming both
-context groups; the context rule repeated with its negation far back). The fixes made
-four rejected first attempts valid and no accepted answer invalid.
+"Current checks" re-assesses the archived answers after the false alarms this run and
+its review found were fixed: a quoted certificate time read as numbers, a clause naming
+both context groups, a negation far before "real" or "measured evidence", and "(a
+decrease)" read onto the next number. The fixes made six rejected first attempts valid
+and no accepted answer invalid.
 
 **Why the MeTTa answers fail.** Most first-attempt failures are evidence paths Omega
 guessed from the MeTTa layout and that do not exist: 22 responses cited such paths,
@@ -453,7 +454,7 @@ above.
 **Chosen format: JSON.** Both forms carry the same information (the MeTTa export
 round-trips to the JSON payload exactly), and Omega reads both as prompt text, so MeTTa
 gives Omega nothing it can query today. With MeTTa, Omega answered validly on the first
-attempt far less often (6 of 27 against 16 of 27), and four answers failed outright. JSON stays the default;
+attempt far less often (6 of 27 against 18 of 27), and four answers failed outright. JSON stays the default;
 `--evidence-format metta` remains for a later Omega that loads the request as atoms.
 
 **What the checks can miss.** The automated checks catch the wrong statements listed in

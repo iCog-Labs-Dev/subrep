@@ -1099,8 +1099,10 @@ def _evidence_label_claims(request: RecommendationRequest, text: str) -> list[Fi
 _ADVANTAGE = re.compile(
     r"\b(?:outscor\w*|overtak\w*|outrank\w*|surpass\w*|preferab\w*|"
     r"takes?\s+over|(?:score|rank)s?\s+(?:higher|above|ahead)(?!\s+(?:on|in|for)\b)|"
-    r"better\s+(?:choice|option)|would\s+(?:win|beat|lead))\b"
+    r"better\s+(?:choice|option|pick)|would\s+(?:win|beat|lead))\b"
 )
+# "skill_safety would be outscored by skill_efficiency": the skill after "by" ranks higher.
+_PASSIVE_BY = re.compile(r"\s+by\s+")
 _CONDITION_WORD = re.compile(r"\b(?:if|when|once|unless|provided|should\s+the)\b")
 _ABOVE_WORDS = (
     r"above|over|exceed\w*|more\s+than|greater\s+than|higher\s+than|at\s+least|beyond|"
@@ -1115,7 +1117,7 @@ _CONDITION_DIRECTION = re.compile(rf"\b(?:(?P<above>{_ABOVE_WORDS})|(?P<below>{_
 _CONDITION_NUMBER = re.compile(r"(?<![\w.])(?P<number>\d+(?:\.\d+)?|\.\d+)\s*(?P<percent>%)?")
 _AS_DECISION = (
     r"\b(?:should|must|ought\s+to)\s+(?:be\s+)?(?:used|use|chosen|choose|selected|select|"
-    r"preferred|prefer|switched\s+to|switch\s+to)\b",
+    r"preferred|prefer|switched\s+to|switch\s+to|go\s+with)\b",
     r"\b(?:switch\w*|chang\w*)\s+to\b",
     r"\buse\s+(?:it|this\s+skill)?\s*instead\b",
 )
@@ -1179,8 +1181,15 @@ def _alternative_claims(request: RecommendationRequest, text: str) -> list[Findi
         for advantage in _ADVANTAGE.finditer(sentence):
             if _negated(sentence, advantage.start()):
                 continue
-            before = [skill_id for start, skill_id in mentions if start < advantage.start()]
-            subject = before[-1] if before else None
+            claim_end = advantage.end()
+            by = _PASSIVE_BY.match(sentence, advantage.end())
+            agent = next((m for m in mentions if by is not None and m[0] == by.end()), None)
+            if agent is not None:
+                subject = agent[1]
+                claim_end = agent[0] + len(agent[1])
+            else:
+                before = [skill_id for start, skill_id in mentions if start < advantage.start()]
+                subject = before[-1] if before else None
             if subject is None or subject == selected:
                 continue
             if subject in excluded:
@@ -1200,7 +1209,7 @@ def _alternative_claims(request: RecommendationRequest, text: str) -> list[Findi
                 )
                 continue
             # "... would outscore X if ..." or "If ..., Y would outscore X".
-            condition = _CONDITION_WORD.search(sentence, advantage.end())
+            condition = _CONDITION_WORD.search(sentence, claim_end)
             condition_end = len(sentence)
             if condition is None:
                 leading = list(_CONDITION_WORD.finditer(sentence, 0, advantage.start()))
