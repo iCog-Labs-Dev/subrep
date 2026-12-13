@@ -18,13 +18,13 @@ commands are in `experiments/lunar_lander_mdn/README.md`.
 | | |
 |---|---|
 | Settings | `experiments/lunar_lander_mdn/frozen_settings.json`, committed before any of its starts was run (SHA-256 `3165026a…`); the run records it as frozen |
-| Code | commit `cca32cd`; MetaMo `4171b1d` |
+| Code | this branch, with the two certification fixes in §9; MetaMo `4171b1d` |
 | Checkpoint | `models/lunar_metamo_mdn.pth`, version 2.0, SHA-256 `d4f8efb3…` (checked at load); λ = 0.5, κ = 20 |
 | Starts | 300000–300299, used by no earlier run and by neither training nor validation; held-out flights from 310000–310299 |
 | Sequences | 30 independent sequences of 10 decisions. Each starts a fresh governor, pipeline and controller; feedback carries over within a sequence, never across. Arms are paired by sequence |
 | Candidates | 14 non-idle skills (`tradeoff`), the idle baseline, the task-failure guard first |
 | Modes | **held-out** (certify on s, fly from s + 10000; primary) and same-seed |
-| Runtime | 490 s, every flight from one episode cache |
+| Runtime | 308 s, every flight from one episode cache |
 
 **Arms**
 
@@ -35,6 +35,9 @@ commands are in `experiments/lunar_lander_mdn/README.md`.
 | `mdn_full_simplex` | the MDN's mean | PDS over the full simplex, or CVaR |
 | `mdn_selection` | the MDN's mean | PDS over the full simplex |
 | `fixed` | MetaMo's starting weights, held | PDS over the full simplex |
+
+"Over the full simplex" holds on every call: these arms, and the fallback the MDN arms use on a
+refused step, check every weighting even on a start the pipeline has certified before.
 
 **Rule, fixed before the run.** Only two comparisons carry a verdict: `mdn` against `direct`
 (primary) and `mdn` against `mdn_full_simplex` (secondary), held-out, on landed rate and mean flown
@@ -71,12 +74,14 @@ less. 11 of the 30 sequences flew a different skill on at least one step.
 | Arm | PDS only | CVaR only | Both | Guard rejections |
 |---|---|---|---|---|
 | `direct` | 1,442 | — | — | 1,934 |
-| `mdn` | 1 | 242 | 1,469 | 1,934 |
-| `mdn_full_simplex` | 0 | 265 | 1,446 | 1,934 |
+| `mdn` | 1 | 244 | 1,469 | 1,934 |
+| `mdn_full_simplex` | 0 | 267 | 1,446 | 1,934 |
 | `mdn_selection` | 1,446 | — | — | 1,934 |
 
-**How the CVaR-only admissions did on the unseen start** (`mdn`): of 242, 104 landed, 129 timed
-out and 9 crashed. Selection rarely picked them: 3 times, and all 3 landed.
+**How the CVaR-only admissions did on the unseen start** (`mdn`): of 244, 107 landed, 128 timed
+out and 9 crashed. Selection rarely picked them: 3 times, and all 3 landed. Each is recorded with
+the route `CVAR`, its CVaR value as its margin and the evidence to compute that value again, so it
+converts into a `CVAR` certificate (`certification/README.md`).
 
 **Selection changes against `direct`:** `mdn` 23 steps in 11 sequences; `mdn_selection` 19 steps in
 10 sequences; `fixed` 44 steps in 22 sequences.
@@ -113,7 +118,7 @@ both modes. The learned region is close to the whole simplex (support about (1.0
 LunarLander the landing skills' picks hold up on unseen starts under almost every weighting, and the
 region is trained from exactly that. PDS over the region passed 1,470 skills against 1,446 over the
 full simplex, but CVaR admitted all but one of the extra 24 anyway, so the two arms' admitted sets
-differ by one skill (1,712 against 1,711), and that skill was never selected.
+differ by one skill (1,714 against 1,713), and that skill was never selected.
 
 ## 6. Same-seed mode (descriptive)
 
@@ -146,7 +151,7 @@ that start; the selection stays `ppo_deterministic` throughout.
 
 - **One run, 30 sequences.** The landing gain is 5 decisions in 300; its interval includes 0.
 - **The MDN mode is looser by design.** CVaR has no tolerance and does not move with ε. Its
-  admissions transfer poorly: 43 % of the CVaR-only admissions landed on the unseen start, and 53 %
+  admissions transfer poorly: 44 % of the CVaR-only admissions landed on the unseen start, and 52 %
   timed out. Selection by score kept almost all of them from flying; a different ranking or pool
   could fly more of them.
 - **The region constrains almost nothing here,** so the comparison with full-simplex PDS cannot show
@@ -160,7 +165,28 @@ that start; the selection stays `ppo_deterministic` throughout.
   halfway toward the weights whose picks held up.
 - Two objectives only; the bridge and the targets are dimension-generic but untested on m > 2.
 
-## 9. Reproduce
+## 9. The re-run after two certification fixes
+
+The comparison was first run with two gaps in the certification code, both now fixed, and then run
+again from the unchanged frozen settings and checkpoint:
+
+1. **Full-simplex checks on every call.** On a start it had certified before, the pipeline checked
+   PDS only against the weights skills had already been certified under there, so a rejected skill
+   could pass on a later call. The full-simplex arms and the fallback now check every weighting on
+   every call (`pds_over_full_simplex`). No pipeline in this run certifies a start twice, so this
+   changed no admission.
+2. **CVaR-only admissions recorded as such.** They were labelled PDS with a negative PDS margin, so
+   they could not become certificates. They are now recorded as `CVAR`, with their CVaR value as the
+   margin and the evidence to compute it again, and CVaR draws each candidate's samples from a
+   recorded seed (`cvar_seed`) so that value is reproducible.
+
+**What changed:** no selection, no flight and no result, in any arm or mode, so every verdict and
+every number in §2, §3 (except the admissions below), §4 and §6 is as before. The seeded CVaR
+samples moved a handful of CVaR verdicts that sit near 0: held-out, the `mdn` arm's CVaR-only
+admissions went from 242 to 244 (104 → 107 landed on the unseen start, 129 → 128 timed out, 9
+crashed in both) and `mdn_full_simplex`'s from 265 to 267. The numbers above are the re-run's.
+
+## 10. Reproduce
 
 In WSL, with the venv active and `SUBREP_METAMO_PATH` unset, after the training steps in
 `experiments/lunar_lander_mdn/README.md`:

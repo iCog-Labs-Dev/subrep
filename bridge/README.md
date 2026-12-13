@@ -496,8 +496,11 @@ contains the current step's outcome.
    admitted when **PDS over the MDN's region** passes (Δr + min over the region
    of w·Δn ≥ −tolerance, `pds_over_mdn_support`) **or CVaR** over the full
    Dirichlet passes (tail average ≥ 0 at MetaMo's tail level). Each record's
-   metadata says which gate admitted it (`gate_verdicts`); a CVaR-only
-   admission keeps its negative PDS margin.
+   metadata has every gate's verdict (`gate_verdicts`) and the admission
+   route (`admission_route`). A CVaR-only admission is recorded as `CVAR`: its
+   margin is its CVaR value, the failing PDS margin is kept as `base_margin`,
+   and its samples are drawn from a recorded seed, so it converts into a
+   `CVAR` certificate that the skill library can check again exactly.
 5. Selection: the best admitted Δr + w̄·Δn with w̄ the Dirichlet mean, which is
    the expected score under the distribution.
 6. The flown outcome goes back to MetaMo, appraised with MetaMo's own weights.
@@ -508,10 +511,19 @@ move with ε. The comparison measures the two effects apart: `mdn_full_simplex`
 is the same mode with full-simplex PDS, and `mdn_selection` selects by the mean
 with full-simplex PDS and no CVaR. The region never filters CVaR's samples.
 
+**Full simplex means every call.** Without `pds_over_full_simplex`, the
+pipeline checks a start it has seen before against the weights skills were
+already certified under there (the W_x store above), a smaller set, so a skill
+rejected once could pass on a later call with the same outcomes and budget.
+`mdn_full_simplex`, `mdn_selection`, the fallback on refused steps, and the
+experiment's `direct` and `fixed` arms set it, so every call checks every
+weighting. The demo's own pipeline keeps the store, as before.
+
 **Pipeline options** (`utils/mdn_runtime_pipeline.py`, all off by default):
-`mdn_context=` on the certify calls, `pds_over_mdn_support`, and
-`record_gate_verdicts`. With `mdn_context`, a stored certificate is also
-rechecked when the MDN's concentration or support for that input changes.
+`mdn_context=` on the certify calls, `pds_over_mdn_support`,
+`pds_over_full_simplex`, `record_gate_verdicts` and `cvar_seed`. With
+`mdn_context`, a stored certificate is also rechecked when the MDN's
+concentration or support for that input changes.
 
 **The checkpoint** is `models/lunar_metamo_mdn.pth`, version `2.0`, with its
 feature names, input normalisation, training settings, metrics, validation

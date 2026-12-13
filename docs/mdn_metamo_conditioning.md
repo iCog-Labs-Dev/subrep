@@ -126,7 +126,9 @@ two arms flew identically. The region's effect is measured, and on this environm
 - **The MDN mode is looser than the direct mapping by design.** CVaR is a second way in and has no
   tolerance. On the validation starts it admitted 82 skills that PDS rejected; on the unseen start
   41 of those landed, 7 crashed and 34 timed out. One was selected, and it landed. These numbers
-  are reported per arm in the comparison.
+  are reported per arm in the comparison. Each such admission is recorded as a `CVAR` certificate,
+  with its CVaR value as its margin and the evidence to compute that value again
+  (`certification/README.md`), and the full-simplex arms check every weighting on every call.
 - κ is a chosen setting, not learned; the selection rule is on validation data only.
 - The training targets use the cached counterfactual flights: full information, so no
   doubly-robust estimation.
