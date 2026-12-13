@@ -17,6 +17,19 @@ The integration belongs in SubRep because SubRep owns the safety boundary and mu
 validate the external explanation before anything downstream can use it. The
 Omega repository remains an independently runnable dependency.
 
+### From Selection to Explanation Only
+
+The first bridge (97b8a9c, 2026-09-23) let Omega choose: its prompt said "Choose only
+a skill listed in admitted_skills", and SubRep validated the choice. Three days later
+(b5e37db and a6bd0fb, 2026-09-26) the bridge became explanation-only: SubRep computes
+the selection or abstention before the request leaves the process, and Omega must
+echo it. The reason is ownership, not a measured failure: selection depends on the
+certificates, the risk budget and the exclusions, which SubRep owns and checks, so a
+model choice could at best repeat SubRep's and at worst contradict it. No experiment
+compared the two modes, so this README reports none. What Omega adds is the
+explanation, which the checks in [Validation](#validation) and the live trials in
+[Repeated Live Trials](#repeated-live-trials) measure.
+
 ## Safety Boundary
 
 ```text
@@ -49,9 +62,11 @@ are explanations whose claims contradict the request (see [Validation](#validati
 | `adapter.py` | Builds the prompt, parses output, validates it, and records failures |
 | `validation.py` | Format checks on a response, and the factual checks on it and its advisory concerns |
 | `claims.py` | Factual checks: compares what an explanation claims with the request |
+| `alternatives.py` | Weight conditions under which a lower-ranked certified skill would score higher |
+| `metta_export.py` | Writes the request as MeTTa text and reads it back |
 | `websocket_gateway.py` | Private server for Omega's existing WebSocket client channel |
 | `audit.py` | Append-only JSONL storage of complete inputs and outcomes |
-| `scenarios.py` | Eight predefined acceptance scenarios using synthetic evidence |
+| `scenarios.py` | Nine predefined acceptance scenarios using synthetic evidence |
 | `synthetic_backend.py` | Deterministic non-LLM backend used only for tests and review |
 | `demo.py` | Reproducible synthetic and live demo entry point |
 | `live_trials.sh` | Repeated live trials, each with a fresh Omega memory |
@@ -139,6 +154,14 @@ inside a list is `(record ...)`. Field names are the JSON keys, so an evidence p
 such as `subrep_decision.selected_score` names the same value in both forms. Keys must
 be identifiers (letters, digits, `_` or `-`), which is why context item IDs are too.
 
+Omega reads the MeTTa form as prompt text, exactly as it reads JSON; it does not add
+it to its atomspace or query it. Checked in `singularitynet/omegaclaw:latest`
+(digest `b819e71e…`): a channel message goes into the model prompt; the `metta` skill
+in `src/skills.metta` evaluates only an expression the model itself writes; and
+`IMPORT_KB_ON_START` loads files into a Chroma embedding memory, not the atomspace.
+`demo.py --evidence-format metta` and `EVIDENCE_FORMAT=metta` in `live_trials.sh` send
+the request this way; the response is JSON in both formats.
+
 ## Validation
 
 Every response is checked before it is accepted, and each problem is recorded as a
@@ -199,13 +222,26 @@ were written for and no others:
   word, then optionally a number. "If the efficiency weight rose above 0.5" is
   checked; "were efficiency to dominate" or a condition stated as a score passes
   unchecked. A condition with no number is checked for objective and direction only.
+- **Only active ranking words are read.** "skill_safety is outscored by
+  skill_efficiency", "a better pick" and "ought to go with skill_efficiency" pass
+  unchecked.
 - **Environment, baseline and version names in the certificate records** are not
   checked; only the seed, discount and episode length are.
 - **A context item is recognised by its ID** (`landing_conditions` or "landing
   conditions"). A requirement or assumption described in other words is not checked.
+  In a clause that names both groups ("the requirement ... and the assumption ..."),
+  only "measured" is checked, since the other group's label may belong to the other
+  item.
+- **A time is skipped only when quoted exactly** as the request holds it. Written any
+  other way ("13:29 UTC"), its digits are read as numbers and may be flagged.
 - **Known false alarm.** A direction word in brackets can be applied to the next
   number: "deltas of -0.1 on efficiency (a decrease) and 0.8 on safety" is flagged as a
-  wrong safety delta. The response is rejected and corrected on the retry.
+  wrong safety delta. The response is rejected and corrected on the retry. The
+  live format comparison hit this three times in 84 answers.
+- **Known false alarm.** A negation more than four words before the claim is not
+  seen: "so no gate, score, or certificate outcome described here is real" is flagged
+  as calling synthetic evidence real. The one exception is a denied "presented as" or
+  "used as", which the context rule invites.
 
 A structured-claims design, in which SubRep checks each value Omega states against
 its evidence path, would close the first three; it is deferred.
@@ -381,6 +417,73 @@ no; only the first is required) and `reviewer_notes` in `review.csv`, save it as
 python -m integration.omegaclaw.compare_runs --report <trial report> [--report ...] \
   --output <folder>/comparison.md --reviewed-csv <folder>/reviewed.csv
 ```
+
+## Evaluation: JSON Versus MeTTa Evidence
+
+On 2026-12-12 and 13, every scenario ran three times in each evidence format,
+alternating the formats round by round so that provider drift affected both alike.
+
+- **Setup:** `singularitynet/omegaclaw:latest` (digest `b819e71e…`), the SingularityNET
+  OpenAI-compatible endpoint, model `minimax/minimax-m3.1-flash`, `TIMEOUT=300`, one
+  retry after an invalid response, and a new Omega memory for every trial. Earlier runs
+  in this README used `minimax/minimax-m3`, which the endpoint no longer serves.
+- **Spoiled trials:** the host slept during three trials, which then recorded hours of
+  latency; they were rerun and replaced. 27 trials per format count below.
+
+| | JSON | MeTTa |
+|---|---:|---:|
+| Valid explanation in the end | 25 of 27 | 22 of 27 |
+| Rejected on both attempts | 0 | 4 |
+| Timed out (300 s) | 2 | 1 |
+| Valid on the first attempt, as run | 13 | 5 |
+| Valid on the first attempt, current checks | 16 | 6 |
+| Median latency, every request | 90 s | 90 s |
+| 95th percentile latency, every request | 301 s | 219 s |
+
+"Current checks" re-assesses the archived answers after three false alarms found in
+this run were fixed (a quoted certificate time read as numbers; a clause naming both
+context groups; the context rule repeated with its negation far back). The fixes made
+four rejected first attempts valid and no accepted answer invalid.
+
+**Why the MeTTa answers fail.** Most first-attempt failures are evidence paths Omega
+guessed from the MeTTa layout and that do not exist: 22 responses cited such paths,
+and 44 of the 45 paths address a keyed section by position
+(`explanation_evidence.skills.0.objective_deltas.efficiency`,
+`context.certificate_records.0.baseline_id`), often inside advisory concerns.
+Omega also read the empty value `Nil` as a skill named "nil" five times. JSON answers
+failed mostly on length (over 1,500 characters, four times) and on the false alarms
+above.
+
+**Chosen format: JSON.** Both forms carry the same information (the MeTTa export
+round-trips to the JSON payload exactly), and Omega reads both as prompt text, so MeTTa
+gives Omega nothing it can query today. With MeTTa, Omega answered validly on the first
+attempt far less often (6 of 27 against 16 of 27), and four answers failed outright. JSON stays the default;
+`--evidence-format metta` remains for a later Omega that loads the request as atoms.
+
+**What the checks can miss.** The automated checks catch the wrong statements listed in
+[Validation](#validation) and no others: see
+[Known Limitations of the Checks](#known-limitations-of-the-checks). Whether an
+explanation is complete, clear and more useful than SubRep's raw record is judged by a
+person, in the `reviewer_*` columns of the review sheet.
+
+**To repeat it**, from the SubRep root with Docker running:
+
+```bash
+export OPENAIAPI_API_KEY='your-provider-key'
+for round in 1 2 3; do for fmt in json metta; do
+  PY=.venv/Scripts/python PROVIDER=OpenAIAPI OPENAIAPI_URL='https://your-endpoint/v1/' \
+    MODEL=minimax/minimax-m3.1-flash IMAGE=singularitynet/omegaclaw:latest TRIALS=1 \
+    EVIDENCE_FORMAT=$fmt OUT=../omegaclaw-runs/${fmt}_r$round \
+    bash integration/omegaclaw/live_trials.sh
+done; done
+python -m integration.omegaclaw.compare_runs $(printf -- '--report %s ' ../omegaclaw-runs/*/*_trial1.json) \
+  --output ../omegaclaw-runs/comparison.md --review-csv ../omegaclaw-runs/review.csv
+```
+
+Keep `OUT` relative: the script turns off Git Bash path conversion, so an absolute
+`/c/...` path is written under `C:\c\`. Keep the host awake for the whole run. The
+run reports, audit trail and review sheet behind the table above are kept outside the
+repository, like all generated data.
 
 ## Tests
 
