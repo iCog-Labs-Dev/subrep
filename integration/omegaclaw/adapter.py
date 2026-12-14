@@ -350,15 +350,44 @@ def _exclusion_rules(request: RecommendationRequest) -> str:
 
 
 def _context_rule(request: RecommendationRequest) -> str:
-    """Name the three kinds of context, so none is passed off as another."""
+    """Name the three kinds of context, so none is passed off as another.
 
+    An empty group is called empty, and its rule is left out: live answers repeated the
+    rule for each group ("context.assumptions are stated assumptions") even when it held
+    nothing, which describes context SubRep never supplied.
+    """
+
+    if any(skill.provenance is not None for skill in request.admitted_skills):
+        records = (
+            "context.certificate_records is the certification record of each admitted "
+            "skill (environment, baseline_id, episode_length, seed, gamma, timestamp, "
+            "version), written by SubRep when it certified the skill."
+        )
+    else:
+        records = "context.certificate_records is empty: no certification record was supplied."
+    if request.user_requirements:
+        requirements = "context.user_requirements were stated by the user."
+    else:
+        requirements = (
+            "context.user_requirements is empty: there are no user requirements, so do not "
+            "describe any."
+        )
+    if request.assumptions:
+        assumptions = (
+            "context.assumptions are taken as true but neither measured nor required: call "
+            "them assumptions."
+        )
+    else:
+        assumptions = (
+            "context.assumptions is empty: there are no assumptions, so do not describe any."
+        )
+    measured = (
+        " Never present a user requirement or an assumption as measured evidence."
+        if request.user_requirements or request.assumptions
+        else ""
+    )
     return (
-        "CONTEXT: context.certificate_records is the certification record of each "
-        "admitted skill (environment, baseline_id, episode_length, seed, gamma, "
-        "timestamp, version), written by SubRep when it certified the skill. "
-        "context.user_requirements were stated by the user. context.assumptions are taken "
-        "as true but neither measured nor required: call them assumptions. Never present "
-        "a user requirement or an assumption as measured evidence. The request holds no "
+        f"CONTEXT: {records} {requirements} {assumptions}{measured} The request holds no "
         "earlier decisions, so do not describe any.\n"
     )
 

@@ -16,6 +16,7 @@ from integration.omegaclaw.audit import JsonlAuditStore
 from integration.omegaclaw.websocket_gateway import OmegaGatewayError, OmegaGatewayTimeout
 from integration.omegaclaw.contracts import (
     AUDIT_SCHEMA_VERSION,
+    CertificateProvenance,
     CertifiedWeightRegion,
     EXCLUSION_STAGES,
     INTEGRATION_MODE,
@@ -1102,13 +1103,47 @@ def test_prompt_states_the_same_length_limit_as_the_check():
     assert f"under {MAX_EXPLANATION_CHARS} characters" in build_recommendation_prompt(_request())
 
 
+def _request_with_context() -> RecommendationRequest:
+    provenance = CertificateProvenance(
+        environment="MO-LunarLander-v3",
+        baseline_id="idle",
+        episode_length=200,
+        seed=7,
+        gamma=0.99,
+        timestamp="2026-12-01T00:00:00+00:00",
+        version="1.0",
+    )
+    request = _request()
+    skill = dataclasses.replace(request.admitted_skills[0], provenance=provenance)
+    return dataclasses.replace(
+        request,
+        admitted_skills=(skill,),
+        user_requirements={"fuel_limit": "land with at least 20% fuel left"},
+        assumptions={"wind": "calm"},
+    )
+
+
 def test_prompt_names_the_three_kinds_of_context():
-    instructions = _instructions(build_recommendation_prompt(_request()))
+    instructions = _instructions(build_recommendation_prompt(_request_with_context()))
 
     assert "context.certificate_records is the certification record" in instructions
     assert "context.user_requirements were stated by the user" in instructions
+    assert "context.assumptions are taken as true" in instructions
     assert "Never present a user requirement or an assumption as measured evidence" in instructions
     assert "holds no earlier decisions" in instructions
+    assert "is empty" not in instructions
+
+
+def test_prompt_says_which_context_groups_are_empty():
+    # Live answers repeated the rule for each group and so described empty groups as filled.
+    instructions = _instructions(build_recommendation_prompt(_request()))
+
+    assert "context.certificate_records is empty" in instructions
+    assert "context.user_requirements is empty: there are no user requirements" in instructions
+    assert "context.assumptions is empty: there are no assumptions" in instructions
+    assert "were stated by the user" not in instructions
+    assert "are taken as true" not in instructions
+    assert "Never present a user requirement" not in instructions
 
 
 def test_an_unknown_evidence_format_is_refused():
