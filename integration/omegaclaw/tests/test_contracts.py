@@ -234,6 +234,7 @@ def test_bracket_indexes_in_advisory_evidence_refs_are_stored_dotted():
         ("abstained", "SubRep abstained.", True),
         ("invalid_response", None, False),
         ("backend_error", None, False),
+        ("request_error", None, False),
     ],
 )
 def test_outcome_states_whether_an_explanation_is_available(status, explanation, available):
@@ -250,6 +251,7 @@ def test_outcome_states_whether_an_explanation_is_available(status, explanation,
         ("abstained", None),
         ("invalid_response", "text that was rejected"),
         ("backend_error", "text with no answer behind it"),
+        ("request_error", "text for a request that was never sent"),
     ],
 )
 def test_outcome_rejects_an_explanation_that_contradicts_its_status(status, explanation):

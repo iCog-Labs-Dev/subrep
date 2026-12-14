@@ -254,6 +254,7 @@ says whether an explanation came with it:
 | `accepted` / `abstained` | Omega's explanation passed every check | `true` | Omega's text |
 | `invalid_response` | Every attempt failed the checks | `false` | `None` |
 | `backend_error` | Omega could not be reached or did not answer | `false` | `None` |
+| `request_error` | SubRep could not write its evidence into the prompt, so Omega was not asked | `false` | `None` |
 
 - An invalid response gets one correction prompt (`invalid_response_retries`).
 - A transport error, such as a dropped connection, is retried once with the same

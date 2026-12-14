@@ -39,6 +39,8 @@ VALID_OUTCOME_STATUSES = {
     "abstained",
     "invalid_response",
     "backend_error",
+    # SubRep could not turn its own evidence into a prompt, so Omega was never asked.
+    "request_error",
 }
 # The statuses whose outcome carries an accepted Omega explanation.
 EXPLAINED_OUTCOME_STATUSES = {"accepted", "abstained"}

@@ -375,10 +375,13 @@ def _remaining_errors_section(
         outcomes = [result["outcome"] for result in run["results"]]
         invalid = sum(outcome["status"] == "invalid_response" for outcome in outcomes)
         backend = sum(outcome["status"] == "backend_error" for outcome in outcomes)
+        unsent = sum(outcome["status"] == "request_error" for outcome in outcomes)
         summary = run["summary"]
         lines.append(
             f"- {run['run_label']}: {invalid} request(s) ended invalid after the retry and "
-            f"{backend} with a backend error. Format findings: "
+            f"{backend} with a backend error"
+            + (f", and {unsent} could not be sent (request error)" if unsent else "")
+            + ". Format findings: "
             f"{_counts((summary.get('format') or {}).get('finding_counts'))}. Factual "
             f"findings: {_counts((summary.get('factual') or {}).get('finding_counts'))}."
         )

@@ -170,6 +170,19 @@ def test_summary_of_only_backend_errors_has_no_rates():
     assert summary["factual"]["no_errors_detected_rate"] is None
 
 
+def test_a_request_that_could_not_be_sent_is_counted_not_dropped():
+    from integration.omegaclaw.compare_runs import _remaining_errors_section
+
+    results = [_result("a", status="request_error"), _result("b", _attempt("valid", []))]
+    summary = summarize(results)
+    run = {"run_label": "run", "results": results, "summary": summary}
+
+    lines = _remaining_errors_section([run], [], {})
+
+    assert summary["valid_outcome_rate"] == 1 / 2
+    assert any("1 could not be sent (request error)" in line for line in lines)
+
+
 def test_demo_repeats_each_scenario(tmp_path):
     report_path = tmp_path / "repeat.json"
     exit_code = demo_main(

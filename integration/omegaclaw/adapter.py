@@ -73,8 +73,11 @@ class OmegaRecommendationAdapter:
         with the same prompt; a timeout is not, since waiting again rarely helps.
         """
 
-        prompt = build_recommendation_prompt(request, self.evidence_format)
         attempts: list[dict] = []
+        try:
+            prompt = build_recommendation_prompt(request, self.evidence_format)
+        except Exception as exc:  # noqa: BLE001 - a failed export must not lose the decision
+            return self._request_error(request, attempts, exc)
         raw_response: str | None = None
         invalid_left = self.invalid_response_retries
         backend_left = self.backend_error_retries
@@ -125,9 +128,12 @@ class OmegaRecommendationAdapter:
                 )
             if invalid_left > 0:
                 invalid_left -= 1
-                prompt = build_correction_prompt(
-                    request, assessment.error or "invalid response", self.evidence_format
-                )
+                try:
+                    prompt = build_correction_prompt(
+                        request, assessment.error or "invalid response", self.evidence_format
+                    )
+                except Exception as exc:  # noqa: BLE001 - a failed export must not lose the decision
+                    return self._request_error(request, attempts, exc)
                 continue
             return self._finish(
                 request,
@@ -136,6 +142,14 @@ class OmegaRecommendationAdapter:
                 error=assessment.error,
                 raw_response=raw_response,
             )
+
+    def _request_error(
+        self, request: RecommendationRequest, attempts: list[dict], exc: Exception
+    ) -> RecommendationOutcome:
+        """SubRep could not write its evidence into a prompt; Omega is not asked again."""
+
+        error = f"SubRep could not prepare the evidence for Omega: {type(exc).__name__}: {exc}"
+        return self._finish(request, "request_error", attempts, error=error)
 
     def _finish(
         self, request: RecommendationRequest, status: str, attempts: list[dict], **fields: Any

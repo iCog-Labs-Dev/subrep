@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime, timezone
 
@@ -222,6 +223,73 @@ def test_a_timeout_is_recorded_and_not_retried(tmp_path):
     assert "Omega did not answer" in outcome.error
     assert len(outcome.attempts) == 1
     assert json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]["status"] == "backend_error"
+
+
+def test_a_task_context_key_with_a_space_reaches_omega_as_metta(tmp_path):
+    class RecordingBackend(StaticBackend):
+        def __init__(self, response):
+            super().__init__(response=response)
+            self.prompts: list[str] = []
+
+        def complete(self, prompt, request_id, timeout_seconds):
+            self.prompts.append(prompt)
+            return super().complete(prompt, request_id, timeout_seconds)
+
+    backend = RecordingBackend(response=_response())
+    request = dataclasses.replace(_request(), task_context={"recent history": ["landed"]})
+    adapter = OmegaRecommendationAdapter(
+        backend, JsonlAuditStore(tmp_path / "audit.jsonl"), evidence_format="metta"
+    )
+
+    outcome = adapter.recommend(request)
+
+    assert outcome.status == "accepted"
+    assert '("recent history" (list "landed"))' in backend.prompts[0]
+
+
+@pytest.mark.parametrize("evidence_format", ["json", "metta"])
+def test_an_export_failure_returns_the_decision_without_an_explanation(
+    tmp_path, monkeypatch, evidence_format
+):
+    def fail(*_args, **_kwargs):
+        raise ValueError("cannot export this value")
+
+    target = "request_to_metta" if evidence_format == "metta" else "_display"
+    monkeypatch.setattr(f"integration.omegaclaw.adapter.{target}", fail)
+    backend = StaticBackend(response=_response())
+    audit_path = tmp_path / "audit.jsonl"
+    adapter = OmegaRecommendationAdapter(
+        backend, JsonlAuditStore(audit_path), evidence_format=evidence_format
+    )
+
+    outcome = adapter.recommend(_request())
+
+    assert outcome.status == "request_error"
+    assert outcome.explanation_available is False
+    assert outcome.explanation is None
+    assert outcome.selected_skill_id == "safe_skill"
+    assert outcome.subrep_decision["selected_skill_id"] == "safe_skill"
+    assert "cannot export this value" in outcome.error
+    assert outcome.attempts == ()
+    saved = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert saved["outcome"]["status"] == "request_error"
+
+
+def test_a_failure_to_build_the_correction_prompt_keeps_the_first_attempt(tmp_path, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise ValueError("cannot export this value")
+
+    monkeypatch.setattr("integration.omegaclaw.adapter.build_correction_prompt", fail)
+    adapter = OmegaRecommendationAdapter(
+        StaticBackend(response=_response(selected_skill_id="excluded_skill")),
+        JsonlAuditStore(tmp_path / "audit.jsonl"),
+    )
+
+    outcome = adapter.recommend(_request())
+
+    assert outcome.status == "request_error"
+    assert outcome.selected_skill_id == "safe_skill"
+    assert [attempt["status"] for attempt in outcome.attempts] == ["invalid_response"]
 
 
 def test_a_transport_error_is_retried_once_with_the_same_prompt(tmp_path):
