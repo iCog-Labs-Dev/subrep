@@ -183,6 +183,22 @@ def test_uncovered_weight_region_is_reported_as_runtime_inadmissible(tmp_path):
     assert "not a certification failure" in exclusion.stage_description
 
 
+def test_a_regional_skill_carries_its_certified_region(tmp_path):
+    library = SkillLibrary()
+    _add_wx_skill(library, "regional", 0.1, (0.6, -0.4), (0.8, 0.7))
+
+    request = _build(_service(tmp_path), library, support_values=(0.8, 0.7))
+
+    (skill,) = request.admitted_skills
+    certificate = library.get_skill("regional").certificate
+    assert skill.weight_region.wx_support_values == certificate.wx_support_values
+    assert skill.weight_region.wx_support_directions == certificate.wx_support_directions
+    assert skill.weight_region.mdn_alpha == certificate.mdn_alpha
+    assert skill.weight_region.certification_context == certificate.certification_context
+    evidence = request.to_dict()["audit_only_certificate_evidence"]["skills"]["regional"]
+    assert evidence["wx_support_values"] == [0.8, 0.7]
+
+
 def test_wrong_objective_count_is_not_reported_as_runtime_inadmissible(tmp_path):
     library = SkillLibrary()
     _add_wx_skill(library, "three_objectives", 0.5, (0.2, 0.2, 0.2), (1.0, 1.0, 1.0))

@@ -9,6 +9,7 @@ from integration.omegaclaw.contracts import (
     EXCLUSION_STAGES,
     AdvisoryConcern,
     CertificateProvenance,
+    CertifiedWeightRegion,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -353,3 +354,87 @@ def test_request_accepts_any_string_key():
     request = _request(task_context={"recent history": [{"a.b": 1, "": None}]})
 
     assert request.to_dict()["task_context"] == {"recent history": [{"a.b": 1, "": None}]}
+
+
+def _region(**changes) -> CertifiedWeightRegion:
+    values = {
+        "certification_context": (0.25, -1.5, 3.0),
+        "mdn_alpha": (2.0, 6.0),
+        "wx_support_directions": ((1.0, 0.0), (0.0, 1.0)),
+        "wx_support_values": (0.7, 0.6),
+    }
+    values.update(changes)
+    return CertifiedWeightRegion(**values)
+
+
+def test_a_regional_certificate_sends_its_region_as_audit_only_evidence():
+    skill = _skill(weight_region_type="MDN_WX", weight_region=_region())
+
+    evidence = _request(skill).to_dict()["audit_only_certificate_evidence"]["skills"]["safe_skill"]
+
+    assert evidence["weight_region_type"] == "MDN_WX"
+    assert evidence["certification_context"] == [0.25, -1.5, 3.0]
+    assert evidence["mdn_alpha"] == [2.0, 6.0]
+    assert evidence["wx_support_directions"] == [[1.0, 0.0], [0.0, 1.0]]
+    assert evidence["wx_support_values"] == [0.7, 0.6]
+
+
+def test_a_full_simplex_certificate_sends_no_region_fields():
+    evidence = _request().to_dict()["audit_only_certificate_evidence"]["skills"]["safe_skill"]
+
+    assert set(evidence) == {
+        "gate_type", "certificate_admission_margin", "epsilon", "weight_region_type"
+    }
+
+
+def test_a_region_accepts_numpy_values():
+    import numpy as np
+
+    region = _region(
+        mdn_alpha=np.asarray([2.0, 6.0], dtype=np.float32),
+        wx_support_directions=np.eye(2),
+        wx_support_values=np.asarray([0.7, 0.6]),
+    )
+
+    assert region.wx_support_directions == ((1.0, 0.0), (0.0, 1.0))
+    assert all(type(value) is float for value in region.mdn_alpha)
+
+
+def test_a_regional_certificate_without_its_region_is_refused():
+    with pytest.raises(ValueError, match="MDN_WX skill 'safe_skill' needs its weight_region"):
+        _skill(weight_region_type="MDN_WX")
+
+
+def test_a_full_simplex_certificate_with_a_region_is_refused():
+    with pytest.raises(ValueError, match="FULL_SIMPLEX skill 'safe_skill' cannot have a weight_region"):
+        _skill(weight_region=_region())
+
+
+def test_a_region_for_another_number_of_objectives_is_refused():
+    region = _region(
+        mdn_alpha=(1.0, 1.0, 1.0),
+        wx_support_directions=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        wx_support_values=(0.5, 0.5, 0.5),
+    )
+    with pytest.raises(ValueError, match="3 objectives but 'safe_skill' has 2"):
+        _skill(weight_region_type="MDN_WX", weight_region=region)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"certification_context": ()}, "certification_context must not be empty", id="no-context"),
+        pytest.param({"certification_context": (float("nan"),)}, "certification_context must be finite", id="nan-context"),
+        pytest.param({"mdn_alpha": (0.0, 1.0)}, "mdn_alpha must be positive", id="zero-alpha"),
+        pytest.param({"mdn_alpha": (1.0,)}, "mdn_alpha has 1 values", id="short-alpha"),
+        pytest.param({"wx_support_values": (1.2, 0.5)}, r"wx_support_values must be in \[0, 1\]", id="bound-above-one"),
+        pytest.param({"wx_support_values": (0.3, 0.3)}, "sum to at least 1", id="empty-region"),
+        pytest.param({"wx_support_directions": ((1.0, 0.0),)}, "wx_support_directions must be 2 rows", id="missing-row"),
+        pytest.param({"wx_support_directions": ((1.0, 0.0), (0.0, float("inf")))}, "wx_support_directions must be finite", id="inf-direction"),
+        pytest.param({"wx_support_values": ("0.7", 0.6)}, "wx_support_values must be finite numbers", id="string-value"),
+        pytest.param({"certification_context": None}, "certification_context must be finite numbers", id="missing-context"),
+    ],
+)
+def test_a_malformed_region_is_refused(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _region(**changes)

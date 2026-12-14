@@ -7,6 +7,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from math import isclose, isfinite
+from numbers import Real
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -252,6 +253,76 @@ class CertificateProvenance:
         object.__setattr__(self, "timestamp", timestamp)
 
 
+def _finite_numbers(values: Any, field_name: str) -> tuple[float, ...]:
+    """A sequence of real numbers (numpy included), never a string or a mapping."""
+
+    try:
+        if isinstance(values, (str, bytes, Mapping)):
+            raise TypeError
+        items = tuple(values)
+    except TypeError:
+        items = None
+    if items is None or not all(
+        isinstance(value, Real) and not isinstance(value, bool) for value in items
+    ):
+        raise ValueError(f"{field_name} must be finite numbers, got {values!r}")
+    numbers = tuple(float(value) for value in items)
+    if not numbers:
+        raise ValueError(f"{field_name} must not be empty")
+    if not all(isfinite(value) for value in numbers):
+        raise ValueError(f"{field_name} must be finite, got {numbers}")
+    return numbers
+
+
+@dataclass(frozen=True)
+class CertifiedWeightRegion:
+    """The weight region an MDN_WX certificate was issued for, copied from the certificate.
+
+    The gates certify the skill for every weight vector w on the simplex with
+    w_i <= wx_support_values[i], objectives in objective_order. An explanation needs it to
+    say where the certificate holds; it never affects ranking.
+    """
+
+    certification_context: tuple[float, ...]
+    mdn_alpha: tuple[float, ...]
+    wx_support_directions: tuple[tuple[float, ...], ...]
+    wx_support_values: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        context = _finite_numbers(self.certification_context, "certification_context")
+        values = _finite_numbers(self.wx_support_values, "wx_support_values")
+        alpha = _finite_numbers(self.mdn_alpha, "mdn_alpha")
+        size = len(values)
+        if not all(0.0 <= value <= 1.0 for value in values):
+            raise ValueError(f"wx_support_values must be in [0, 1], got {values}")
+        if sum(values) < 1.0 - 1e-9:
+            raise ValueError(
+                f"wx_support_values must sum to at least 1, or the region is empty, got {values}"
+            )
+        if len(alpha) != size:
+            raise ValueError(f"mdn_alpha has {len(alpha)} values but the region has {size} objectives")
+        if not all(value > 0.0 for value in alpha):
+            raise ValueError(f"mdn_alpha must be positive, got {alpha}")
+        rows = tuple(self.wx_support_directions)
+        if len(rows) != size:
+            raise ValueError(f"wx_support_directions must be {size} rows of {size}, got {len(rows)} rows")
+        directions = tuple(_finite_numbers(row, "wx_support_directions") for row in rows)
+        if any(len(row) != size for row in directions):
+            raise ValueError(f"wx_support_directions must be {size} rows of {size}")
+        object.__setattr__(self, "certification_context", context)
+        object.__setattr__(self, "mdn_alpha", alpha)
+        object.__setattr__(self, "wx_support_directions", directions)
+        object.__setattr__(self, "wx_support_values", values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "certification_context": list(self.certification_context),
+            "mdn_alpha": list(self.mdn_alpha),
+            "wx_support_directions": [list(row) for row in self.wx_support_directions],
+            "wx_support_values": list(self.wx_support_values),
+        }
+
+
 @dataclass(frozen=True)
 class SkillEvidence:
     """SubRep-owned evidence for one locally admitted recommendation option."""
@@ -266,6 +337,7 @@ class SkillEvidence:
     weight_region_type: str
     evidence_label: str = "OBSERVED"
     provenance: CertificateProvenance | None = None
+    weight_region: CertifiedWeightRegion | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "skill_id", _non_empty(self.skill_id, "skill_id"))
@@ -305,11 +377,28 @@ class SkillEvidence:
         if not deltas:
             raise ValueError("objective_deltas must not be empty")
         object.__setattr__(self, "objective_deltas", MappingProxyType(deltas))
+        self._check_weight_region()
 
         label = _non_empty(self.evidence_label, "evidence_label").upper()
         if label not in VALID_EVIDENCE_LABELS:
             raise ValueError(f"evidence_label must be one of {VALID_EVIDENCE_LABELS}")
         object.__setattr__(self, "evidence_label", label)
+
+    def _check_weight_region(self) -> None:
+        """An MDN_WX certificate holds only on its region, so its evidence must carry it."""
+
+        region = self.weight_region
+        if region is not None and not isinstance(region, CertifiedWeightRegion):
+            raise ValueError("weight_region must be a CertifiedWeightRegion or None")
+        if self.weight_region_type == "MDN_WX" and region is None:
+            raise ValueError(f"MDN_WX skill {self.skill_id!r} needs its weight_region")
+        if self.weight_region_type == "FULL_SIMPLEX" and region is not None:
+            raise ValueError(f"FULL_SIMPLEX skill {self.skill_id!r} cannot have a weight_region")
+        if region is not None and len(region.wx_support_values) != len(self.objective_deltas):
+            raise ValueError(
+                f"weight_region has {len(region.wx_support_values)} objectives but "
+                f"{self.skill_id!r} has {len(self.objective_deltas)}"
+            )
 
 
 @dataclass(frozen=True)
@@ -622,6 +711,7 @@ class RecommendationRequest:
                         "certificate_admission_margin": skill.admission_margin,
                         "epsilon": skill.epsilon,
                         "weight_region_type": skill.weight_region_type,
+                        **(skill.weight_region.to_dict() if skill.weight_region else {}),
                     }
                     for skill in self.admitted_skills
                 },

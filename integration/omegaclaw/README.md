@@ -84,7 +84,11 @@ Each request contains:
 - the authoritative `subrep_decision`, including the selected and runner-up scores,
 - admitted skill IDs and final scores for auditability,
 - explanation evidence containing weights and objective deltas,
-- audit-only certificate evidence that cannot affect ranking,
+- audit-only certificate evidence that cannot affect ranking. For an `MDN_WX`
+  certificate it also carries the certified region, copied from the certificate:
+  `wx_support_values` (the largest weight each objective may have, in
+  `objective_order`), `wx_support_directions`, `mdn_alpha` and the
+  `certification_context` the region was predicted from,
 - explicit exclusions and SubRep-owned reason codes,
 - an evidence label, either `OBSERVED` or `SYNTHETIC`,
 - `context`, in three groups that are never mixed:

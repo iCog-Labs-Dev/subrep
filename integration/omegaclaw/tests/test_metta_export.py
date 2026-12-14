@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
+from integration.omegaclaw.contracts import CertifiedWeightRegion
 from integration.omegaclaw.metta_export import ROOT_SYMBOL, metta_to_payload, request_to_metta
 from integration.omegaclaw.scenarios import predefined_scenarios
 from integration.omegaclaw.service import SubRepOmegaRecommendationService
@@ -41,6 +44,29 @@ def test_metta_keeps_the_facts_an_explanation_rests_on(request_):
     assert [item["stage"] for item in back["exclusions"]] == [item["stage"] for item in payload["exclusions"]]
     assert back["certified_alternatives"] == payload["certified_alternatives"]
     assert back["context"] == payload["context"]
+
+
+def test_metta_carries_the_region_of_a_regional_certificate():
+    request = _requests()[0].values[0]
+    selected, *others = request.admitted_skills
+    regional = dataclasses.replace(
+        selected,
+        weight_region_type="MDN_WX",
+        weight_region=CertifiedWeightRegion(
+            certification_context=(0.25, -1.5),
+            mdn_alpha=(2.0, 6.0),
+            wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+            wx_support_values=(0.7, 0.6),
+        ),
+    )
+    payload = dataclasses.replace(request, admitted_skills=(regional, *others)).to_dict()
+
+    text = request_to_metta(payload)
+    back = metta_to_payload(text)
+
+    assert back == payload
+    assert "(wx_support_values (list 0.7 0.6))" in text
+    assert "(certification_context (list 0.25 -1.5))" in text
 
 
 def test_metta_text_names_each_top_level_field():

@@ -16,6 +16,7 @@ from integration.omegaclaw.audit import JsonlAuditStore
 from integration.omegaclaw.websocket_gateway import OmegaGatewayError, OmegaGatewayTimeout
 from integration.omegaclaw.contracts import (
     AUDIT_SCHEMA_VERSION,
+    CertifiedWeightRegion,
     EXCLUSION_STAGES,
     INTEGRATION_MODE,
     MAX_EXPLANATION_CHARS,
@@ -810,6 +811,28 @@ def test_prompt_states_how_weights_deltas_and_objective_order_are_described():
     assert "Give each weight only to its own objective" in instructions
     assert "each objective delta only to its own skill and objective, with its sign" in instructions
     assert "priority comes from objective_weights alone" in instructions
+
+
+def test_prompt_explains_a_certified_region_only_when_one_is_sent():
+    regional = dataclasses.replace(
+        _request().admitted_skills[0],
+        weight_region_type="MDN_WX",
+        weight_region=CertifiedWeightRegion(
+            certification_context=(0.1,),
+            mdn_alpha=(2.0, 1.0),
+            wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+            wx_support_values=(0.8, 0.4),
+        ),
+    )
+    request = dataclasses.replace(_request(), admitted_skills=(regional,))
+
+    with_region = _instructions(build_recommendation_prompt(request))
+    without_region = _instructions(build_recommendation_prompt(_request()))
+
+    assert "wx_support_values" in with_region
+    assert "largest weight" in with_region
+    assert "'" not in with_region
+    assert "wx_support_values" not in without_region
 
 
 def test_prompt_instructions_avoid_text_that_omega_rewrites():

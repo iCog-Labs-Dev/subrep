@@ -17,6 +17,7 @@ from .contracts import (
     CERTIFICATION_STAGE,
     OPERATOR_STAGE,
     CertificateProvenance,
+    CertifiedWeightRegion,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -254,6 +255,20 @@ def _skill_evidence(
         weight_region_type=entry.weight_region_type,
         evidence_label=evidence_label,
         provenance=_provenance(entry.certificate),
+        weight_region=_weight_region(entry.certificate),
+    )
+
+
+def _weight_region(certificate: Certificate) -> CertifiedWeightRegion | None:
+    """Copy the region an MDN_WX certificate holds on; a FULL_SIMPLEX one has none."""
+
+    if certificate.weight_region_type != "MDN_WX":
+        return None
+    return CertifiedWeightRegion(
+        certification_context=certificate.certification_context,
+        mdn_alpha=certificate.mdn_alpha,
+        wx_support_directions=certificate.wx_support_directions,
+        wx_support_values=certificate.wx_support_values,
     )
 
 
