@@ -43,12 +43,15 @@ def check_seeds(manifest, seeds):
         raise ValueError('Evaluation contexts overlap training/scale contexts')
 
 
-def evaluate_evidence(record, scales, alpha, caps, fixed, config, policies):
+def evaluate_evidence(record, scales, alpha, caps, fixed, config, policies, priority_mode="fixed"):
     """Make all gate/selection decisions before viewing re-execution outcomes."""
     region_coverage(caps); region_coverage(fixed)
     alpha = np.asarray(alpha, dtype=float)
     if alpha.shape != (2,) or not np.isfinite(alpha).all() or np.any(alpha <= 0):
         raise ValueError('Expected two finite positive alpha values')
+    if priority_mode not in ("fixed", "mdn"):
+        raise ValueError("Unknown priority mode")
+    queries = priority_queries(2) if priority_mode == "fixed" else [("mdn_mean", (alpha / alpha.sum()).tolist())]
     scales = np.asarray(scales, dtype=float)
     if scales.shape != (2,) or not np.isfinite(scales).all() or np.any(scales <= 0):
         raise ValueError('Invalid scales')
@@ -93,7 +96,7 @@ def evaluate_evidence(record, scales, alpha, caps, fixed, config, policies):
     selections = {m: [] for m in METHODS}
     for method in METHODS:
         name_by_id = {item[0]:item[1] for item in candidates[method]}
-        for label, weight in priority_queries(2):
+        for label, weight in queries:
             if method in libraries:
                 entries = eligible(libraries[method],key,key,weight)
                 chosen = select_best_skill_entry(entries,np.asarray(weight))[0] if entries else None
@@ -131,6 +134,7 @@ def summarize(contexts, cost_limit):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--priority-mode', choices=['fixed', 'mdn'], default='fixed', help='Use fixed profiles or context-conditioned alpha mean priorities')
     p.add_argument('--support-checkpoint', help='Optional newly trained support checkpoint; keep original run data and policies')
     p.add_argument('--run-dir',required=True)
     p.add_argument('--output',required=True)
@@ -207,7 +211,7 @@ def main():
             with torch.no_grad():
                 a,s=mdn.forward_inference(torch.tensor(record['initial_observation'],dtype=torch.float32))
             alpha=a.cpu().numpy().reshape(-1);caps=s.cpu().numpy().reshape(-1)
-            audits,selections,libraries=evaluate_evidence(record,scales,alpha,caps,fixed,config,collector.policies)
+            audits,selections,libraries=evaluate_evidence(record,scales,alpha,caps,fixed,config,collector.policies,priority_mode=args.priority_mode)
             write_json(local/'admissions.json',audits)
             write_json(local/'selection.json',selections)
             for method,library in libraries.items():library.save(str(local/f'{method}_library.json'))
@@ -227,7 +231,8 @@ def main():
     lines=['# Two-objective support comparison','',
         'Full-simplex passes are retained in every method; regional counts are additional admissions.',
         'Exact-start empirical evidence and deterministic same-start re-execution. No guarantee of absolute safety or transfer.',
-        'Outcomes are undiscounted episode totals, averaged equally over contexts and three predeclared priority profiles, including idle fallback.',
+        'Outcomes are undiscounted episode totals, including idle fallback.',
+        ('One context-conditioned MDN mean-priority query per context.' if args.priority_mode=='mdn' else 'Three fixed priority queries per context.'),
         'Proposed-region volume is uniform-simplex volume, not the fraction of states that are safe.', '',
         '| Method | Admitted / total | Extra regional | Regional selections / queries | CDS / PDS | Context coverage | Region volume | Fallback | Goal success | Mean cost | Task return | Admitted + goal + episode budget |',
         '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
@@ -237,7 +242,7 @@ def main():
         'Fixed-region decisions are baseline audit records, not falsely labelled MDN certificates.',
         'Full-simplex certificates remain eligible outside the learned region. Regional certificates require matching context and in-region priorities.',
         'The cost limit is a separate episode-level outcome diagnostic; certification does not enforce it as an absolute safety constraint.',
-        'Do not count three priority queries as three independent environment contexts. Further tuning requires fresh final contexts.']
+        'Priority queries are not independent environment contexts. Further tuning requires fresh final contexts.']
     (root/'report.md').write_text('\n'.join(lines)+'\n')
     print('Report:',root/'report.md')
 

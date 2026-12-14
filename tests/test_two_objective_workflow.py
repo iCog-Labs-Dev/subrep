@@ -127,3 +127,20 @@ def test_two_objective_collector_preserves_raw_and_discounted(monkeypatch):
     assert outcome['motives']==[-1.5,3.]
     assert outcome['undiscounted_motives']==[-2.,4.]
     assert outcome['goals']==2
+
+
+def test_mdn_priority_uses_alpha_and_enforces_region():
+    r = record()
+    policies = {name: lambda obs: None for name in r['outcomes']}
+    def run(alpha):
+        return evaluate_evidence(r, np.ones(2), np.array(alpha), np.array([.2, 1.]),
+            np.array([.8, .8]), Config('unused', objectives=2), policies,
+            priority_mode='mdn')[1]['full_plus_mdn']
+    task = run([1., 9.])
+    assert len(task) == 1
+    assert task[0]['weight'] == pytest.approx([.1, .9])
+    assert task[0]['policy'] == 'ppo_lagrangian'
+    assert task[0]['region'] == 'MDN_WX'
+    safety = run([9., 1.])
+    assert safety[0]['policy'] == 'ppo'
+    assert safety[0]['region'] == 'FULL_SIMPLEX'
