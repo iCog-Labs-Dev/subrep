@@ -1201,3 +1201,96 @@ CORRECT_SITUATION_CLAIMS = [
 @pytest.mark.parametrize("explanation", CORRECT_SITUATION_CLAIMS)
 def test_a_correct_claim_about_the_situation_or_an_alternative_is_accepted(explanation):
     assert _codes(explanation, _scenario_request("close_alternative")) == set()
+
+
+RISK = "Using synthetic evidence, SubRep selected skill_efficiency with a final selection score of 0.91."
+
+# risk_budget_exclusion supplies no user requirements and no assumptions.
+EMPTY_CONTEXT_DESCRIBED = [
+    # The four wrong live answers that passed every other check.
+    pytest.param(
+        f"{RISK} context.user_requirements and context.assumptions are stated requirements and "
+        "assumptions, not measured evidence.",
+        id="live-stated-requirements-and-assumptions",
+    ),
+    pytest.param(
+        f"{RISK} The certificate records are SubRep certification records; "
+        "context.user_requirements and context.assumptions are user requirements and "
+        "assumptions, not measured evidence.",
+        id="live-are-user-requirements-and-assumptions",
+    ),
+    pytest.param(
+        f"{RISK} The certification record for skill_efficiency is context, and user requirements "
+        "and assumptions are stated context rather than measured evidence.",
+        id="live-stated-context",
+    ),
+    pytest.param(f"{RISK} The user requirement favours efficiency.", id="invented-requirement"),
+    pytest.param(f"{RISK} This rests on the assumption that the wind is calm.", id="invented-assumption"),
+    pytest.param(
+        f"{RISK} The user requirements were met, and no skill was executed.",
+        id="negation-of-another-clause",
+    ),
+]
+
+
+@pytest.mark.parametrize("explanation", EMPTY_CONTEXT_DESCRIBED)
+def test_empty_context_described_as_holding_items_is_rejected(explanation):
+    assert "EMPTY_CONTEXT_DESCRIBED" in _codes(explanation, _scenario_request("risk_budget_exclusion"))
+
+
+EMPTY_CONTEXT_STATED = [
+    # Correct live wording.
+    pytest.param(f"{RISK} No user requirements or assumptions were supplied.", id="live-none-supplied"),
+    pytest.param(
+        f"{RISK} The request lists no user requirements and no assumptions, so nothing "
+        "user-stated is claimed as measured.",
+        id="live-lists-no",
+    ),
+    pytest.param(
+        f"{RISK} context.user_requirements and context.assumptions are empty.",
+        id="both-empty",
+    ),
+    pytest.param(
+        f"{RISK} There are neither user requirements nor assumptions.",
+        id="neither-nor",
+    ),
+    pytest.param(
+        f"{RISK} User requirements and assumptions were not supplied, so none is used.",
+        id="not-supplied",
+    ),
+    pytest.param(f"{RISK} context.user_requirements is {{}} (empty).", id="empty-braces"),
+    pytest.param(
+        f"{RISK} No requirement or assumption is presented as measured evidence.",
+        id="prompt-rule-negated",
+    ),
+    # Correct live wording that a first version of the check flagged.
+    pytest.param(
+        f"{RISK} The context fields certificate_records, user_requirements, and assumptions "
+        "are empty, so no certificate record, stated user requirement, or assumption "
+        "contributes to this outcome.",
+        id="live-list-called-empty-then-negated",
+    ),
+    pytest.param(
+        f"{RISK} Any assumptions would be taken as true but neither measured nor required.",
+        id="live-hypothetical-any",
+    ),
+    pytest.param(
+        f"{RISK} Certificate records and assumptions are context only and were not used to rank "
+        "or abstain.",
+        id="live-not-used",
+    ),
+]
+
+
+@pytest.mark.parametrize("explanation", EMPTY_CONTEXT_STATED)
+def test_empty_context_stated_as_empty_is_accepted(explanation):
+    assert "EMPTY_CONTEXT_DESCRIBED" not in _codes(explanation, _scenario_request("risk_budget_exclusion"))
+
+
+def test_supplied_context_is_not_checked_for_emptiness():
+    text = (
+        f"{CLOSE} The user requirement favours safety slightly over efficiency, and the "
+        "assumption is that landing conditions match those of certification."
+    )
+
+    assert "EMPTY_CONTEXT_DESCRIBED" not in _codes(text, _scenario_request("close_alternative"))

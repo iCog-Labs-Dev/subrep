@@ -198,7 +198,11 @@ finding with a category:
     certificate record (`CERTIFICATE_RECORD_MISMATCH`);
   - a user requirement called measured or assumed, or an assumption called measured
     or required (`CONTEXT_LABEL_MISMATCH`);
-  - an earlier decision, which the request never holds (`PAST_DECISION_CLAIM`).
+  - an earlier decision, which the request never holds (`PAST_DECISION_CLAIM`);
+  - an empty `user_requirements` or `assumptions` group described as holding items,
+    as in "context.assumptions are stated assumptions" (`EMPTY_CONTEXT_DESCRIBED`).
+    Saying it is empty, denying it ("no user requirements") or making it hypothetical
+    ("any assumption") is accepted.
 - An advisory concern must also cite the evidence that supports its code.
 
 A rejected response gets one correction prompt that quotes its findings. The factual
@@ -239,6 +243,12 @@ were written for and no others:
   In a clause that names both groups ("the requirement ... and the assumption ..."),
   only "measured" is checked, since the other group's label may belong to the other
   item.
+- **An empty context group is recognised by its name** ("user requirements",
+  "stated requirements", "assumptions"). A negation earlier in the same part of the
+  sentence covers it, so "no skill ran, and the user requirements were met" passes.
+- **Objective order read as priority passes.** "objective_order lists safety first, so
+  safety dominates" is not flagged; the prompt tells Omega that priority comes from
+  the weights alone.
 - **A time is skipped only when quoted exactly** as the request holds it. Written any
   other way ("13:29 UTC"), its digits are read as numbers and may be flagged.
 - **Synthetic evidence called real:** a negation anywhere earlier in the clause covers
@@ -440,7 +450,7 @@ alternating the formats round by round so that provider drift affected both alik
 | Rejected on both attempts | 0 | 4 |
 | Timed out (300 s) | 2 | 1 |
 | Valid on the first attempt, as run | 13 | 5 |
-| Valid on the first attempt, current checks | 18 | 8 |
+| Valid on the first attempt, current checks | 17 | 8 |
 | Median latency, every request | 90 s | 90 s |
 | 95th percentile latency, every request | 301 s | 219 s |
 
@@ -448,7 +458,9 @@ alternating the formats round by round so that provider drift affected both alik
 its review found were fixed: a quoted certificate time read as numbers, a clause naming
 both context groups, a negation far before "real" or "measured evidence", "(a
 decrease)" read onto the next number, and MeTTa's `Nil` read as a skill name. The fixes
-made eight rejected first attempts and one retry valid, and no accepted answer invalid.
+made eight rejected first attempts and one retry valid. The review then found answers
+describing empty context groups as filled, and `EMPTY_CONTEXT_DESCRIBED` was added: it
+rejects exactly the five such answers, three of which had been accepted, and no other.
 
 **Why the MeTTa answers fail.** Most first-attempt failures are evidence paths Omega
 guessed from the MeTTa layout and that do not exist: 22 responses cited such paths,
@@ -466,7 +478,7 @@ above.
 **Chosen format: JSON.** Both forms carry the same information (the MeTTa export
 round-trips to the JSON payload exactly), and Omega reads both as prompt text, so MeTTa
 gives Omega nothing it can query today. With MeTTa, Omega answered validly on the first
-attempt far less often (8 of 27 against 18 of 27), and four answers failed outright. JSON stays the default;
+attempt far less often (8 of 27 against 17 of 27), and four answers failed outright. JSON stays the default;
 `--evidence-format metta` remains for a later Omega that loads the request as atoms.
 
 **What the checks can miss.** The automated checks catch the wrong statements listed in
@@ -495,8 +507,9 @@ the decision faster from it than from the request JSON.
   or exclusion stage. The six wrong ones misdescribe the situation: five describe the
   empty `user_requirements` and `assumptions` as if they held stated items, and one says
   `objective_order` makes safety dominant, when priority comes from the weights. Four
-  of the six passed every check and were accepted, two per format: these are the
-  errors the checks miss.
+  of the six passed every check of the run and were accepted, two per format. The
+  `EMPTY_CONTEXT_DESCRIBED` check added after the review now rejects three of them;
+  the `objective_order` one is still missed.
 - **Completeness.** Four retries leave deltas out: two omit the runner-up's, and two
   (both MeTTa) give none. Those two are also the only answers judged no more useful
   than the raw record.

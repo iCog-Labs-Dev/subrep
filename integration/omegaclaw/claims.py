@@ -360,6 +360,7 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_alternative_claims(request, text))
     findings.extend(_certificate_record_claims(request, text))
     findings.extend(_context_label_claims(request, text))
+    findings.extend(_empty_context_claims(request, text))
     findings.extend(_past_decision_claims(text))
     return findings
 
@@ -1389,6 +1390,73 @@ def _context_label_claims(request: RecommendationRequest, text: str) -> list[Fin
                             )
                             break
     return findings
+
+
+# How an explanation names each context group; "requirement-style data" is not a mention.
+_CONTEXT_GROUP_MENTIONS = {
+    "user_requirements": re.compile(
+        r"(?<![\w.])(?:context\.)?user[_ ]requirements?\b|\bstated requirements?\b"
+    ),
+    "assumptions": re.compile(r"(?<![\w.])(?:context\.)?assumptions?\b"),
+}
+# Words after a mention that say the group is empty ("are empty", "were not supplied"),
+# or that it was not used, which says nothing about what it holds.
+_EMPTY_WORDING = re.compile(
+    r"\b(?:empty|none|nil|null|absent|blank|missing)\b|\{\s*\}"
+    r"|\b(?:is|are|was|were)\s+(?:not|never)\s+(?:supplied|provided|given|stated|set|"
+    r"included|listed|present|used|presented|treated|counted|relied)\b"
+)
+# A mention after "any" or "if" is hypothetical: "any assumption would be taken as true".
+_HYPOTHETICAL = re.compile(r"\b(?:any|if)\b")
+# Where the words around a mention stop counting for it. Commas do not, so a list
+# "certificate_records, user_requirements, and assumptions are empty" reaches "empty",
+# and "no certificate record, stated user requirement, or assumption" keeps its "no".
+_SEGMENT_BOUNDARY = re.compile(
+    r"[;:()]|\b(?:so|because|since|but|while|whereas|therefore|thus|hence)\b"
+)
+
+
+def _empty_context_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """An empty context group must not be described as holding items.
+
+    Live answers called empty groups "stated requirements and assumptions". A mention is
+    accepted when the words before it deny it ("no user requirements", "neither ... nor")
+    or make it hypothetical ("any assumption"), or the words after it call it empty
+    ("are empty", "were not supplied") or unused. The clause splitter is not used, because
+    it splits "requirements and assumptions are empty" at the "and".
+    """
+
+    findings: list[Finding] = []
+    for group, mention in _CONTEXT_GROUP_MENTIONS.items():
+        if getattr(request, group):
+            continue
+        for sentence in _SENTENCE_BREAK.split(text):
+            described = next(
+                (match for match in mention.finditer(sentence) if not _said_empty(sentence, match)),
+                None,
+            )
+            if described is not None:
+                findings.append(
+                    _finding(
+                        "EMPTY_CONTEXT_DESCRIBED",
+                        f"explanation describes {described.group(0)!r}, but SubRep supplied "
+                        f"no {group.replace('_', ' ')}",
+                    )
+                )
+                break
+    return findings
+
+
+def _said_empty(sentence: str, match: re.Match[str]) -> bool:
+    starts = [found.end() for found in _SEGMENT_BOUNDARY.finditer(sentence, 0, match.start())]
+    before = sentence[starts[-1] if starts else 0 : match.start()]
+    end = _SEGMENT_BOUNDARY.search(sentence, match.end())
+    after = sentence[match.end() : end.start() if end else len(sentence)]
+    return (
+        _negated_earlier(before, len(before))
+        or bool(_HYPOTHETICAL.search(before))
+        or bool(_EMPTY_WORDING.search(after))
+    )
 
 
 def _past_decision_claims(text: str) -> list[Finding]:
