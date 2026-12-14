@@ -529,6 +529,25 @@ the decision faster from it than from the request JSON.
   states the decision and why in plain words, with the numbers that support it, which
   the raw record leaves the reader to work out.
 
+**Check after the prompt fixes.** The review led to two prompt changes: the prompt now
+says which context groups are empty, and asks for about 1,000 characters. One JSON
+round of the nine scenarios was then run with the same model and image (2026-12-14).
+Four trials lost to a Docker DNS failure, which stopped Omega's proxy from resolving
+its API hosts, were rerun.
+
+| | Format run, JSON (27) | Prompt check, JSON (9) |
+|---|---:|---:|
+| Valid explanation in the end | 25 | 9 |
+| Valid on the first attempt, as run | 13 | 7 |
+| First attempts over 1,500 characters | 4 of 25 | 1 of 9 |
+| Median first-attempt length | 1,353 | 1,201 |
+| Median latency | 90 s | 66 s |
+| Explanations reviewed correct | 23 of 25 | 9 of 9 |
+
+None of the nine describes an empty context group as filled; three of these scenarios
+drew that error before. Nine trials are too few to measure a rate, so the first-attempt
+and length figures show the direction only. The review was again done by Claude.
+
 **To repeat it**, from the SubRep root with Docker running:
 
 ```bash
