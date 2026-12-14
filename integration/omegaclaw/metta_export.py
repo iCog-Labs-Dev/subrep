@@ -14,7 +14,9 @@ A mapping is a field whose contents are fields; a list is ``(list ...)``, and a 
 inside a list is ``(record ...)``. Scalars are strings in double quotes, integers, floats
 (always written with a point or exponent, so 1.0 stays a float), ``True``, ``False`` and
 ``Nil`` for null. A field name is the JSON key, so a JSON evidence path such as
-``subrep_decision.selected_score`` names the same value in both forms.
+``subrep_decision.selected_score`` names the same value in both forms. A key that is not
+a plain symbol (``"recent history"``, ``"list"``) is written as a quoted string, so every
+key the JSON form accepts is accepted here too.
 """
 
 from __future__ import annotations
@@ -55,14 +57,12 @@ def metta_to_payload(text: str) -> dict[str, Any]:
 
 
 def _field(key: Any, value: Any) -> str:
-    if not isinstance(key, str) or not _KEY.fullmatch(key) or key in _RESERVED:
-        raise ValueError(
-            f"key {key!r} cannot be a MeTTa field name: use letters, digits, _ or -, "
-            "starting with a letter or _, and not list, record, True, False or Nil"
-        )
+    if not isinstance(key, str):
+        raise ValueError(f"key {key!r} cannot be a MeTTa field name: field names must be strings")
+    name = key if _KEY.fullmatch(key) and key not in _RESERVED else _value(key)
     if isinstance(value, Mapping):
-        return "(" + " ".join([key, *(_field(k, v) for k, v in value.items())]) + ")"
-    return f"({key} {_value(value)})"
+        return "(" + " ".join([name, *(_field(k, v) for k, v in value.items())]) + ")"
+    return f"({name} {_value(value)})"
 
 
 def _value(value: Any) -> str:
@@ -125,9 +125,10 @@ def _parse(tokens: list[tuple[str, str]], position: int) -> tuple[Any, int]:
 def _fields(items: list[Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for item in items:
-        if not isinstance(item, list) or not item or item[0][0] != "atom":
+        if not _is_field(item):
             raise ValueError("expected a (name value) field")
-        key = item[0][1]
+        kind, text = item[0]
+        key = _unquote(text) if kind == "string" else text
         if key in result:
             raise ValueError(f"field {key!r} appears twice")
         result[key] = _field_value(item[1:])
@@ -141,12 +142,10 @@ def _field_value(rest: list[Any]) -> Any:
 
 
 def _is_field(node: Any) -> bool:
-    return (
-        isinstance(node, list)
-        and bool(node)
-        and node[0][0] == "atom"
-        and node[0][1] not in _RESERVED
-    )
+    if not isinstance(node, list) or not node or not isinstance(node[0], tuple):
+        return False
+    kind, text = node[0]
+    return kind == "string" or (kind == "atom" and text not in _RESERVED)
 
 
 def _read_value(node: Any) -> Any:
@@ -157,7 +156,7 @@ def _read_value(node: Any) -> Any:
         raise ValueError("expected a value, a (list ...) or a field")
     kind, text = node
     if kind == "string":
-        return re.sub(r"\\(.)", lambda match: _ESCAPES.get(match.group(1), match.group(1)), text[1:-1])
+        return _unquote(text)
     if text == "Nil":
         return None
     if text in {"True", "False"}:
@@ -166,6 +165,10 @@ def _read_value(node: Any) -> Any:
         return float(text) if any(mark in text for mark in ".eE") else int(text)
     except ValueError as exc:
         raise ValueError(f"unexpected symbol {text!r} where a value belongs") from exc
+
+
+def _unquote(text: str) -> str:
+    return re.sub(r"\\(.)", lambda match: _ESCAPES.get(match.group(1), match.group(1)), text[1:-1])
 
 
 def _read_item(node: Any) -> Any:

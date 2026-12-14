@@ -151,8 +151,9 @@ every scenario, and a test checks that hyperon parses it as one expression.
 
 A mapping is a field whose contents are fields, a list is `(list ...)`, and a mapping
 inside a list is `(record ...)`. Field names are the JSON keys, so an evidence path
-such as `subrep_decision.selected_score` names the same value in both forms. Keys must
-be identifiers (letters, digits, `_` or `-`), which is why context item IDs are too.
+such as `subrep_decision.selected_score` names the same value in both forms. A key that
+is not a plain symbol, such as `recent history` in `task_context`, is written as a quoted
+string, `("recent history" ...)`, so every key the JSON form accepts is exported too.
 
 Omega reads the MeTTa form as prompt text, exactly as it reads JSON; it does not add
 it to its atomspace or query it. Checked in `singularitynet/omegaclaw:latest`

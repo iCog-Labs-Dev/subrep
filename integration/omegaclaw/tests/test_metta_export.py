@@ -76,10 +76,26 @@ def test_every_kind_of_value_survives_the_round_trip(value):
     assert type(back["field"]) is type(value)
 
 
-@pytest.mark.parametrize("key", ["a.b", "with space", "list", "record", "1st", ""])
-def test_a_key_that_cannot_be_a_field_name_is_refused(key):
+@pytest.mark.parametrize(
+    "key", ["recent history", "a.b", "list", "record", "Nil", "1st", "", 'say "hi"', "café"]
+)
+def test_any_json_key_survives_the_round_trip(key):
+    payload = {"task_context": {key: {key: [{key: 1}]}}, key: "x"}
+
+    assert metta_to_payload(request_to_metta(payload)) == payload
+
+
+def test_a_plain_key_stays_a_symbol_and_another_key_is_quoted():
+    text = request_to_metta({"task_context": {"recent history": 1, "recent_history": 2}})
+
+    assert '("recent history" 1)' in text
+    assert "(recent_history 2)" in text
+
+
+@pytest.mark.parametrize("key", [1, None, ("a",)])
+def test_a_key_that_is_not_a_string_is_refused(key):
     with pytest.raises(ValueError, match="cannot be a MeTTa field name"):
-        request_to_metta({key: 1})
+        request_to_metta({"task_context": {key: 1}})
 
 
 @pytest.mark.parametrize(
@@ -95,7 +111,9 @@ def test_hyperon_reads_the_export_as_one_expression():
     hyperon = pytest.importorskip("hyperon")
     request = _requests()[-1].values[0]
 
-    atoms = hyperon.MeTTa().parse_all(request_to_metta(request.to_dict()))
+    payload = request.to_dict()
+    payload["task_context"] = {**payload["task_context"], "recent history": [1, 2]}
+    atoms = hyperon.MeTTa().parse_all(request_to_metta(payload))
 
     assert len(atoms) == 1
     assert str(atoms[0].get_children()[0]) == ROOT_SYMBOL

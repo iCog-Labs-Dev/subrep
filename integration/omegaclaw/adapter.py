@@ -291,7 +291,8 @@ def _request_block(request: RecommendationRequest, evidence_format: str) -> str:
         body = " ".join(request_to_metta(payload).split("\n"))
         return (
             "SUBREP_REQUEST_METTA is the request written in MeTTa: each (name value) is a "
-            "field, (list ...) is a list, and (record ...) is one item of a list. An "
+            "field, a name in double quotes is a field name like any other, (list ...) is "
+            "a list, and (record ...) is one item of a list. An "
             "evidence path is the field names from the top joined by dots, with list "
             "positions as numbers, for example subrep_decision.selected_score or "
             "exclusions.0.stage.\n"
