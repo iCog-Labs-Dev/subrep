@@ -143,10 +143,25 @@ def _context_item_id(item_id: Any, group: str) -> str:
 
 
 def _json_safe(value: Any, field_name: str) -> None:
+    _string_keys(value, field_name)
     try:
         json.dumps(value, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field_name} must be JSON serializable") from exc
+
+
+def _string_keys(value: Any, path: str) -> None:
+    """JSON would turn a key 1 into "1", merging it with a "1" already there, and MeTTa
+    cannot name a field 1, so only string keys keep the two forms and the audit equal."""
+
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{path} keys must be strings, got {key!r}")
+            _string_keys(child, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            _string_keys(child, f"{path}.{index}")
 
 
 def _freeze_json(value: Any) -> Any:

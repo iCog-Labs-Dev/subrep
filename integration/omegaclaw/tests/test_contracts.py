@@ -330,3 +330,26 @@ def test_request_rejects_invalid_context(changes, message):
 def test_provenance_rejects_invalid_values(changes, message):
     with pytest.raises(ValueError, match=message):
         _provenance(**changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "path"),
+    [
+        pytest.param({"task_context": {1: "a"}}, "task_context", id="int-key"),
+        pytest.param({"task_context": {1: "a", "b": 2}}, "task_context", id="mixed-keys"),
+        pytest.param({"task_context": {"a": [{None: 1}]}}, r"task_context\.a\.0", id="nested-null-key"),
+        pytest.param({"user_requirements": {"fuel": {2: "x"}}}, r"user_requirements\.fuel", id="requirement"),
+        pytest.param({"assumptions": {"wind": {1.5: "x"}}}, r"assumptions\.wind", id="assumption"),
+    ],
+)
+def test_request_rejects_keys_that_are_not_strings(changes, path):
+    # JSON would turn 1 into "1" (and two such keys into one), MeTTa cannot name a field 1,
+    # and mixed keys cannot be sorted for the prompt or the audit, so the request refuses them.
+    with pytest.raises(ValueError, match=rf"{path} keys must be strings"):
+        _request(**changes)
+
+
+def test_request_accepts_any_string_key():
+    request = _request(task_context={"recent history": [{"a.b": 1, "": None}]})
+
+    assert request.to_dict()["task_context"] == {"recent history": [{"a.b": 1, "": None}]}

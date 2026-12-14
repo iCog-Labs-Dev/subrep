@@ -154,6 +154,8 @@ inside a list is `(record ...)`. Field names are the JSON keys, so an evidence p
 such as `subrep_decision.selected_score` names the same value in both forms. A key that
 is not a plain symbol, such as `recent history` in `task_context`, is written as a quoted
 string, `("recent history" ...)`, so every key the JSON form accepts is exported too.
+The request refuses keys that are not strings, such as `1`: JSON would quietly turn
+`1` into `"1"`, and MeTTa cannot name a field `1`.
 
 Omega reads the MeTTa form as prompt text, exactly as it reads JSON; it does not add
 it to its atomspace or query it. Checked in `singularitynet/omegaclaw:latest`
