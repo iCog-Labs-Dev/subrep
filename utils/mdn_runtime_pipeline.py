@@ -194,10 +194,13 @@ class RuntimePipelineConfig:
       region the MDN predicts, W_x = {w in the simplex : w_i <= s_i}, instead
       of the full simplex or the stored weight set. The result records the
       region as its W_x support values. Needs `gate_type` PDS.
-    * `record_gate_verdicts`: each result records every gate's own verdict, so
-      a skill admitted by CVaR alone is told apart from one PDS admitted. It
-      also records the admission route; a CVaR-only admission then carries its
-      CVaR value as its margin and converts into a CVAR certificate.
+    * `record_gate_verdicts`: each record's metadata carries every gate's own
+      verdict and the admission route.
+
+    Whenever CVaR runs (`use_cvar`), each result records its admission route:
+    a CVaR-only admission is labelled CVAR, carries its CVaR value as its
+    margin, the base gate's margin, and the seed and sample count that
+    reproduce the value, so it always converts into a CVAR certificate.
 
     Two more, also off by default:
 
@@ -206,9 +209,10 @@ class RuntimePipelineConfig:
       were already certified under there (the stored W_x), which is a smaller
       set, so a skill rejected once can pass on a later call.
     * `cvar_seed`: CVaR draws each candidate's samples from a seed derived from
-      this value, the context and the skill id, so its value can be computed
-      again exactly (for example by the skill library). Without it, CVaR draws
-      from the global torch RNG, as before.
+      this value, the context and the skill id. Without it, each candidate's
+      seed is drawn from the global torch RNG and recorded. Either way the
+      CVaR value can be computed again exactly (for example by the skill
+      library).
     """
 
     gate_type: str = "CDS"
@@ -825,20 +829,33 @@ class RuntimeCertificationPipeline:
         return self.weight_store.get_weight_set(context)
 
     def _cvar_seed_for(self, context_key: tuple, skill_id: str) -> Optional[int]:
-        """The seed for one candidate's CVaR samples, or None to use the global RNG."""
-        if self.config.cvar_seed is None:
+        """The seed for one candidate's CVaR samples; None when CVaR does not run.
+
+        With `cvar_seed`, the seed is derived from it, the context and the skill
+        id, so the same setup always draws the same samples. Without it, a seed
+        is drawn from the global torch RNG, so runs still follow the caller's
+        torch seeding, and the seed is recorded with the approval. Either way
+        every CVaR value can be computed again from its evidence.
+        """
+        if not self.config.use_cvar:
             return None
+        if self.config.cvar_seed is None:
+            import torch
+
+            return int(torch.randint(0, 0x7FFFFFFF, (1,)).item())
         text = f"{int(self.config.cvar_seed)}|{context_key!r}|{skill_id}"
         return int(hashlib.sha256(text.encode("utf-8")).hexdigest()[:8], 16) & 0x7FFFFFFF
 
     def _route_fields(self, base_margin: float, admitted: bool) -> tuple[float, dict[str, Any]]:
         """The margin to report and the route fields, from the latest gate run.
 
-        Without `record_gate_verdicts` nothing changes. With it, a CVaR-only
-        admission reports its CVaR value as the margin and keeps the base
-        gate's own margin as `base_margin`.
+        The route is recorded whenever CVaR runs, and with
+        `record_gate_verdicts`. A CVaR-only admission then reports its CVaR
+        value as the margin, keeps the base gate's own margin as
+        `base_margin`, and carries the seed and sample count that reproduce
+        its value. Otherwise nothing changes.
         """
-        if not self.config.record_gate_verdicts:
+        if not (self.config.record_gate_verdicts or self.config.use_cvar):
             return float(base_margin), {}
         route = self._last_route if admitted else None
         if route != "CVAR":

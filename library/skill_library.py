@@ -399,6 +399,10 @@ class SkillLibrary:
         """Return the number of skills in the library."""
         return len(self._skills)
 
+    def has_cvar_skills(self) -> bool:
+        """Whether any stored skill holds a CVAR certificate, so selection needs the current risk level."""
+        return any(entry.gate_type == "CVAR" for entry in self._skills.values())
+
     def register_policy(self, skill_id: str, policy: Callable) -> bool:
         """ Attach a policy to a skill that was loaded from disk. """
         entry = self._skills.get(skill_id)
@@ -433,7 +437,21 @@ class SkillLibrary:
         with open(filepath, "r") as f:
             data = json.load(f)
 
-        self._skills = {
+        skills = {
             sid: SkillEntry.from_dict(entry_data)
             for sid, entry_data in data["skills"].items()
         }
+        # A CVAR skill is checked again on reload, exactly as on entry: its
+        # CVaR value, recomputed from its own evidence, must match and be >= 0.
+        # A file that no longer holds is refused rather than loaded.
+        for sid, entry in skills.items():
+            if entry.gate_type != "CVAR":
+                continue
+            certificate = entry.certificate
+            value = _cvar_under(certificate, certificate.mdn_alpha)
+            if value != float(certificate.cvar_value) or value < 0.0:
+                raise ValueError(
+                    f"CVaR skill '{sid}' in {filepath} fails its recheck: its evidence gives "
+                    f"CVaR {value!r}, the certificate says {certificate.cvar_value!r}"
+                )
+        self._skills = skills
