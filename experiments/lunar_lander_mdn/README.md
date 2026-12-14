@@ -1,7 +1,7 @@
 # MetaMo-conditioned MDN on MO-LunarLander
 
 Trains a Motive Decomposition Network on MetaMo's state, and compares the
-direct MetaMo mapping (the default) with the optional MDN mode
+direct MetaMo mapping with the MDN mode, which is now the LunarLander demo's default
 (`bridge/mdn_controller.py`). The design is in `docs/mdn_metamo_conditioning.md`.
 
 | File | Role |

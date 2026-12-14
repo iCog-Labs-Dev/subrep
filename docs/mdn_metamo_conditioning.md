@@ -4,7 +4,11 @@ Until now MetaMo's weights went straight into SubRep's selection (the **direct m
 Motive Decomposition Network saw only the lander's 8-number observation, was trained on a
 hand-written schedule, and fed side reports. This note describes an MDN that reads MetaMo's
 motivational state, how it is trained from MetaMo's weights and measured outcomes, and the optional
-mode in which SubRep decides with it. The direct mapping stays the default.
+mode in which SubRep decides with it. After the comparison was reviewed, this mode became the
+integration's default on MO-LunarLander (`demo/run_lunar_lander_metamo.py`; `--mode direct` runs
+the direct mapping). It needs this checkpoint, `models/lunar_metamo_mdn.pth`, and the setup it was
+trained with: the epsilon scale on, the task risk and the training appraisal scales (§3). A missing
+or incompatible checkpoint stops the run; it never falls back silently.
 
 The code is in `bridge/mdn_context.py`, `bridge/mdn_priorities.py`, `bridge/mdn_controller.py` and
 `experiments/lunar_lander_mdn/`; how one step runs is in `bridge/README.md` ("The optional MDN

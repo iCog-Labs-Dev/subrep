@@ -241,7 +241,7 @@ in `tests/test_lunar_lander_rollout.py`;
 | `controller.py` | no | per-step orchestration, torch seeding |
 | `mdn_context.py` | no | ψ: the observation plus the governor's named state, checked |
 | `mdn_priorities.py` | no | the MetaMo-conditioned MDN, its checks and its version `2.0` checkpoint |
-| `mdn_controller.py` | no | optional: the MDN mode (see [The optional MDN mode](#the-optional-mdn-mode)) |
+| `mdn_controller.py` | no | the MDN mode, the integration default (see [The MDN mode (default)](#the-mdn-mode-default)), and `build_metamo_controller` for either mode |
 | `_loader.py` | path only | locates the MetaMo checkout |
 | `governor.py` | **yes — only here** | `MetaMoGovernor` (and its named `context_features()`), plus `FakeGovernor` |
 
@@ -463,13 +463,40 @@ or CVaR is in use, whether w_t is inside (`w_t_inside_mdn_region`). A step
 outside the region changes no verdict: the configured gates decide as they
 would anyway.
 
-## The optional MDN mode
+## The MDN mode (default)
 
-The direct mapping above is the default and stays so until the comparison has
-been reviewed. `mdn_controller.py` adds a second mode, where SubRep decides with
-the distribution of an MDN conditioned on MetaMo's state. MetaMo still owns the
-motivational update and both risk budgets; SubRep still owns certification and
-the final selection.
+SubRep decides with the distribution of an MDN conditioned on MetaMo's state.
+After the comparison was reviewed this became the integration's default, wherever
+a trained conditioned MDN exists: on MO-LunarLander,
+`demo/run_lunar_lander_metamo.py` runs it unless given `--mode direct`. The
+comparison itself found no measurable difference from the direct mapping
+(`docs/lunar_lander_mdn_comparison.md`). The direct mapping above stays
+available:
+- `--mode direct` on the demo;
+- `build_metamo_controller(mode="direct", pipeline=...)` in code.
+
+The Minecraft-stub demo stays on the direct mapping, because no conditioned MDN
+exists for its six objectives. MetaMo still owns the motivational update and both
+risk budgets; SubRep still owns certification and the final selection.
+
+**What the MDN mode needs:**
+- a MetaMo-conditioned MDN checkpoint, by default `models/lunar_metamo_mdn.pth`
+  (`--mdn-checkpoint`): version `2.0`, Safety/Fuel, and the governor's 28 inputs;
+- the setup it was trained with: MetaMo's governor, the epsilon scale on, the
+  task risk, and the training appraisal scales (read from the checkpoint's
+  training settings unless `--appraisal-scales` is given).
+
+**What it refuses:**
+- a missing or incompatible checkpoint stops the run with a usage error naming
+  `--mode direct`. The mode never falls back silently, so a run that says it
+  used the MDN mode always did;
+- options that contradict the mode are refused the same way: `--governor
+  fixed`, `--epsilon-scale off`, `--risk motive`, `--gates`/`--cvar`, and the
+  observation-only `--mdn` side report.
+
+**Inside the mode,** a step whose prediction is refused (point 3 below) runs as
+the direct mapping. It is shown in the `ref` column and counted in the run
+summary.
 
 **The MDN's input, ψ** (`mdn_context.py`): the start observation, then
 MetaMo's goals and modulators in MetaMo's order, then the last outcome as MetaMo
@@ -500,7 +527,9 @@ contains the current step's outcome.
    route (`admission_route`). A CVaR-only admission is recorded as `CVAR`: its
    margin is its CVaR value, the failing PDS margin is kept as `base_margin`,
    and its samples are drawn from a recorded seed, so it converts into a
-   `CVAR` certificate that the skill library can check again exactly.
+   `CVAR` certificate that the skill library can check again exactly. This
+   holds in any pipeline that runs CVaR: without a configured `cvar_seed`, each
+   candidate's seed is drawn from the global torch RNG and recorded.
 5. Selection: the best admitted Δr + w̄·Δn with w̄ the Dirichlet mean, which is
    the expected score under the distribution.
 6. The flown outcome goes back to MetaMo, appraised with MetaMo's own weights.
@@ -524,6 +553,16 @@ weighting. The demo's own pipeline keeps the store, as before.
 `pds_over_full_simplex`, `record_gate_verdicts` and `cvar_seed`. With
 `mdn_context`, a stored certificate is also rechecked when the MDN's
 concentration or support for that input changes.
+
+**Reusing stored CVaR skills.** A `CVAR` skill in the skill library holds
+under an MDN distribution, so the MDN selectors
+(`MDNRuntimeSelector.select_from_library`, `SkillSelector.select_by_mdn`) pass
+the current distribution and `cvar_tail_level`, the current risk level, into
+`query_admissible()`. The skill is reused only while its CVaR under them is
+still >= 0. A library holding a CVaR skill needs `cvar_tail_level`; without it
+the selectors raise rather than judge the skill at the level it was certified
+under. `SkillLibrary.load()` rechecks every CVaR skill from its stored evidence
+and refuses a file that no longer holds.
 
 **The checkpoint** is `models/lunar_metamo_mdn.pth`, version `2.0`, with its
 feature names, input normalisation, training settings, metrics, validation

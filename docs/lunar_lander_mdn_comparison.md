@@ -2,13 +2,18 @@
 
 **Question.** Does SubRep decide better on MO-LunarLander when it uses the distribution of an MDN
 conditioned on MetaMo's state (the MDN mode) than when it uses MetaMo's weights directly (the
-direct mapping, today's default)?
+direct mapping, the default when this comparison was run)?
 
 **Answer on this run.** No measurable difference in either landing or fuel use. The MDN mode landed
 on 5 more of 300 held-out decisions (271 against 266). Three of those came from the one thing it
 can do that the direct mapping cannot: admit, through CVaR, a skill on a start where PDS admitted
-nothing, so the loop did not fall back to the idle baseline and crash. The default stays the
-direct mapping until these results are reviewed.
+nothing, so the loop did not fall back to the idle baseline and crash.
+
+**The default since review.** The comparison was run with the direct mapping as the default, and
+it was to stay so until these results were reviewed. After review, the MDN mode was made the
+integration's default on MO-LunarLander (`demo/run_lunar_lander_metamo.py`; `--mode direct` keeps
+the direct mapping). That was a decision taken on review: the comparison itself found no measurable
+difference.
 
 The mode, its inputs and its training are described in `docs/mdn_metamo_conditioning.md`; the
 commands are in `experiments/lunar_lander_mdn/README.md`.
@@ -30,7 +35,7 @@ commands are in `experiments/lunar_lander_mdn/README.md`.
 
 | Arm | Weights | Admission after the guard |
 |---|---|---|
-| `direct` (default) | MetaMo's | PDS over the full simplex |
+| `direct` (the default when this ran) | MetaMo's | PDS over the full simplex |
 | `mdn` | the MDN's Dirichlet mean | PDS over the MDN's region, or CVaR over its distribution |
 | `mdn_full_simplex` | the MDN's mean | PDS over the full simplex, or CVaR |
 | `mdn_selection` | the MDN's mean | PDS over the full simplex |
@@ -185,6 +190,11 @@ every number in §2, §3 (except the admissions below), §4 and §6 is as before
 samples moved a handful of CVaR verdicts that sit near 0: held-out, the `mdn` arm's CVaR-only
 admissions went from 242 to 244 (104 → 107 landed on the unseen start, 129 → 128 timed out, 9
 crashed in both) and `mdn_full_simplex`'s from 265 to 267. The numbers above are the re-run's.
+
+The run was repeated once more after three later changes, again from the unchanged settings and
+checkpoint: stored CVaR skills reused by the MDN selectors only under the current distribution and
+risk level, a recorded seed for every CVaR approval, and the MDN mode as the demo's default. Every
+decision, in every arm and mode, came out identical.
 
 ## 10. Reproduce
 

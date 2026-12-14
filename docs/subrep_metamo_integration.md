@@ -24,8 +24,10 @@ Relevant code:
 - `bridge/` — all coupling logic
 - `external/metamo/` — MetaMo, a pinned git submodule (never edited)
 - `env/minecraft_stub.py` — 6-objective stand-in environment
-- `demo/run_metamo_pipeline.py` — runnable end-to-end demo
-- `demo/run_lunar_lander_metamo.py` — the same loop on MO-LunarLander
+- `demo/run_lunar_lander_metamo.py`: the loop on MO-LunarLander, the entry point that runs the
+  integration's default, the MDN mode (`--mode direct` for the direct mapping)
+- `demo/run_metamo_pipeline.py`: the loop on the 6-objective stand-in, with the direct mapping (no
+  conditioned MDN exists for its objectives)
 - `experiments/lunar_lander_adaptive/` — the frozen, held-out evaluation of adaptive against fixed
   settings; results in `docs/lunar_lander_adaptive_evaluation.md`
 - `tests/test_bridge_*.py`, `tests/test_minecraft_stub.py`
@@ -373,8 +375,8 @@ receives starts to depend on Δn again.
 episode per decision step (step *k* uses seed `seed + k`):
 
 ```bash
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates ppo
-python demo/run_lunar_lander_metamo.py --steps 10 --candidates ci      # no PPO checkpoint needed
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates ppo
+python demo/run_lunar_lander_metamo.py --mode direct --steps 10 --candidates ci      # no PPO checkpoint needed
 ```
 
 | Option | Meaning |
@@ -461,7 +463,7 @@ commit and point the loader at it:
 ```bash
 git -C external/metamo archive ceb108e | (mkdir -p /tmp/metamo_ceb108e && tar -x -C /tmp/metamo_ceb108e)
 SUBREP_METAMO_PATH=/tmp/metamo_ceb108e \
-  python demo/run_lunar_lander_metamo.py --steps 16 --candidates ppo
+  python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates ppo
 ```
 
 ### ε in LunarLander units
@@ -490,7 +492,7 @@ admitted under a tolerance of 11.8. The scale is off by default, and with it
 off the demo's output and JSON carry no scale fields.
 
 ```bash
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on --verbose
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on --verbose
 ```
 
 ### Feeding MetaMo the task danger
@@ -580,8 +582,8 @@ The same runs with each risk (seeds 1–16, MetaMo `4171b1d`):
 earlier behaviour.
 
 ```bash
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates ppo --risk task
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on --risk task --verbose
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates ppo --risk task
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on --risk task --verbose
 ```
 
 ### How far priorities have to move
@@ -656,8 +658,8 @@ frozen:
 python experiments/epsilon_scale/collect.py
 python experiments/priorities/switch_weights.py
 python experiments/priorities/reachable_weights.py
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on --governor fixed
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on --governor fixed --weights 0.8,0.2
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on --governor fixed
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on --governor fixed --weights 0.8,0.2
 ```
 
 ### Trained MDN and CVaR
@@ -738,7 +740,7 @@ models/lunar_mdn.pth`):
 
 ```bash
 python experiments/mdn_cvar/compare_gates.py
-python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on \
+python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on \
     --mdn models/lunar_mdn.pth --gates cvar --risk task
 ```
 
@@ -784,16 +786,22 @@ run alone.
 `docs/lunar_lander_adaptive_evaluation.md` has the full results, what limits them, and the
 commands that reproduce them.
 
-### The MetaMo-conditioned MDN (optional mode)
+### The MetaMo-conditioned MDN (the default mode)
 
-An optional mode lets SubRep decide with the distribution of an MDN conditioned on MetaMo's
-state: its input is the start observation, MetaMo's goals and modulators, and the last feedback.
-MetaMo keeps the risk budgets, and the direct mapping stays the default.
+SubRep decides with the distribution of an MDN conditioned on MetaMo's state: its input is the
+start observation, MetaMo's goals and modulators, and the last feedback. MetaMo keeps the risk
+budgets. After review, this is the integration's default wherever a trained conditioned MDN exists:
+`python demo/run_lunar_lander_metamo.py` runs it, and `--mode direct` runs the direct mapping.
+
+The MDN mode needs `models/lunar_metamo_mdn.pth` (or `--mdn-checkpoint`). A missing or incompatible
+checkpoint stops the run with an error naming `--mode direct`. A step whose prediction is refused
+runs as the direct mapping and is recorded. The finished evaluations pin `--mode direct`, so they
+reproduce as before.
 - **Selection:** by the Dirichlet mean.
 - **Admission:** after the task-failure guard, PDS over the MDN's predicted region or CVaR over
   its distribution.
 
-`bridge/README.md` ("The optional MDN mode") describes one step, and
+`bridge/README.md` ("The MDN mode (default)") describes one step, and
 `docs/mdn_metamo_conditioning.md` the training targets, the data and the checkpoint.
 
 **The frozen comparison:** 30 independent sequences on starts no earlier run used, held-out. It

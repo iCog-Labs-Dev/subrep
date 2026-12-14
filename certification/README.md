@@ -48,7 +48,11 @@ given seed without touching the global torch RNG. `SkillLibrary.add_skill`
 recomputes a `CVAR` certificate's value from its own evidence and refuses it
 unless the value comes out exactly as issued and >= 0.
 `SkillLibrary.query_admissible` admits a `CVAR` skill only under the current
-distribution (`mdn_alpha=`), when its CVaR there is >= 0. The per-weight
+distribution (`mdn_alpha=`) and risk level (`cvar_confidence=`), when its CVaR
+there is >= 0; the MDN selectors pass both. `SkillLibrary.load()` rechecks every
+`CVAR` skill the same way as `add_skill`, and refuses a file that no longer
+holds. Every CVaR approval records its seed: derived from `cvar_seed` when the
+pipeline sets one, otherwise drawn from the global torch RNG and saved. The per-weight
 queries (`query_by_weights` in the library and the MeTTa store) leave `CVAR`
 certificates out, because they are not a claim about one weight vector.
 
