@@ -278,3 +278,20 @@ def test_every_full_simplex_pipeline_checks_the_full_simplex_on_every_call():
     assert settings["mdn_full_simplex"].pds_over_full_simplex
     assert settings["mdn_selection"].pds_over_full_simplex
     assert direct_pipeline(mdn, cvar_samples=200).config.pds_over_full_simplex
+
+
+def test_build_metamo_controller():
+    from bridge.mdn_controller import build_metamo_controller
+
+    mdn = ScriptedMdn(alpha=(5.0, 5.0), support=(1.0, 1.0))
+    direct = build_metamo_controller(_governor(), mode="direct", pipeline=direct_pipeline(mdn, cvar_samples=200))
+    assert type(direct) is MetaMoController
+    conditioned = build_metamo_controller(_governor(), mode="mdn", mdn=mdn, cvar_samples=200, seed=3)
+    assert isinstance(conditioned, MdnConditionedController)
+    assert conditioned.pipeline.config.cvar_seed == 3 and conditioned.fallback_pipeline.config.pds_over_full_simplex
+    with pytest.raises(ValueError, match="needs a MetaMo-conditioned MDN"):
+        build_metamo_controller(_governor(), mode="mdn")
+    with pytest.raises(ValueError, match="needs a pipeline"):
+        build_metamo_controller(_governor(), mode="direct")
+    with pytest.raises(ValueError, match="mode must be one of"):
+        build_metamo_controller(_governor(), mode="other")

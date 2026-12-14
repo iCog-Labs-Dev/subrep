@@ -304,7 +304,8 @@ def live(units: Dict[str, float]) -> Dict[str, Any]:
         picks = {}
         for c in CONVENTIONS:
             path = LIVE_DIR / f"live_{name}_{c}.json"
-            argv = LIVE_BASE + extra + ["--json-out", str(path)]
+            # The direct mapping, as this re-check measured it.
+            argv = ["--mode", "direct"] + LIVE_BASE + extra + ["--json-out", str(path)]
             with contextlib.redirect_stdout(io.StringIO()):
                 with (counted_once(units[c]) if c == "once" else contextlib.nullcontext()):
                     code = lunar_demo.main(argv)

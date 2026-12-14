@@ -51,7 +51,7 @@ def cache(tmp_path_factory) -> EpisodeCache:
 def run_main(argv: List[str], json_path: Path) -> Tuple[str, Dict[str, Any]]:
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
-        assert lunar_demo.main([*argv, "--json-out", str(json_path)]) == 0
+        assert lunar_demo.main(["--mode", "direct", *argv, "--json-out", str(json_path)]) == 0
     printed = "\n".join(line for line in buffer.getvalue().splitlines() if not line.startswith("saved:"))
     return printed, json.loads(json_path.read_text(encoding="utf-8"))
 

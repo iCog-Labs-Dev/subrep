@@ -158,7 +158,7 @@ def live() -> Dict[str, Any]:
         for gates in GATES:
             name = f"{risk}_{gates}"
             path = OUT_DIR / f"live_{name}.json"
-            argv = ["--steps", str(LIVE_STEPS), "--seed", str(LIVE_SEED), "--candidates", "tradeoff",
+            argv = ["--mode", "direct", "--steps", str(LIVE_STEPS), "--seed", str(LIVE_SEED), "--candidates", "tradeoff",
                     "--epsilon-scale", "on", "--mdn", str(TRAINED), "--gates", gates,
                     "--json-out", str(path)]
             if risk == "task":

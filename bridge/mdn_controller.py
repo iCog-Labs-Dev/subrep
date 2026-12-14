@@ -110,6 +110,48 @@ def direct_pipeline(mdn: ContextualMdnPriorities, *, cvar_samples: int) -> Any:
     )
 
 
+CONTROLLER_MODES = ("mdn", "direct")
+
+
+def build_metamo_controller(
+    governor: Any,
+    *,
+    mode: str,
+    mdn: Optional[ContextualMdnPriorities] = None,
+    pipeline: Any = None,
+    cvar_samples: int = 1000,
+    seed: int = 42,
+    epsilon_scale: Any = None,
+) -> MetaMoController:
+    """The MetaMo controller for one mode: the MDN mode (the default) or the direct mapping.
+
+    * `mode="mdn"`: an `MdnConditionedController` around `mdn`, with the MDN
+      mode's pipeline (PDS over the MDN's region or CVaR, CVaR samples seeded
+      from `seed`) and the direct-mapping fallback pipeline. Needs `mdn`.
+    * `mode="direct"`: the plain `MetaMoController` around `pipeline`, with
+      MetaMo's weights used as they are. Needs `pipeline`.
+    """
+    if mode not in CONTROLLER_MODES:
+        raise ValueError(f"mode must be one of {CONTROLLER_MODES}, got {mode!r}")
+    if mode == "direct":
+        if pipeline is None:
+            raise ValueError("the direct mapping needs a pipeline")
+        return MetaMoController(governor, pipeline, seed=seed, epsilon_scale=epsilon_scale)
+    if mdn is None:
+        raise ValueError(
+            "the MDN mode needs a MetaMo-conditioned MDN (bridge/mdn_priorities.py); "
+            "use mode='direct' for the direct mapping"
+        )
+    return MdnConditionedController(
+        governor,
+        mdn_pipeline(mdn, mode="mdn", cvar_samples=cvar_samples, cvar_seed=seed),
+        mdn=mdn,
+        fallback_pipeline=direct_pipeline(mdn, cvar_samples=cvar_samples),
+        seed=seed,
+        epsilon_scale=epsilon_scale,
+    )
+
+
 class MdnConditionedController(MetaMoController):
     """`MetaMoController` with the weights, and the MDN's input, from a MetaMo-conditioned MDN.
 
