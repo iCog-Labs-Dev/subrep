@@ -7,8 +7,8 @@ already-computed outcomes into those existing modules and reports what
 comes back.
 
 The generator trains on `data/raw` (single-policy, `ppo_deterministic`
-rollouts) only. `data/raw_mixed` reuses one starting context across
-multiple policies and is out of scope for this model -- see
+rollouts) only, and `data/raw_mixed` (multi-policy) reuses one starting context across
+multiple policies -- see
 `generator/README.md`.
 
 ## 1. Collect training data
@@ -131,7 +131,31 @@ python -m generator.evaluate_generator_report --model-path models/generator.pt -
 | `generator/dataset_split.py` | Computes and persists the train/val/test file assignment |
 | `generator/train_generator.py` | Trains on train split, selects best checkpoint via val split |
 | `generator/evaluate_generator_mse.py` | Test-split MSE per feature, vs. mean-outcome baseline |
-| `generator/evaluate_generator_report.py` | CDS/PDS admission, rejection reasons, baseline comparison, on held-out seeds |
+| `generator/evaluate_generator_report.py` | CDS or PDS admission, rejection reasons, baseline comparison, on held-out seeds |
 | `generator/compare_dataset_sizes.py` | Test MSE across multiple training-data sizes, fixed val/test |
 | `generator/skill_generator.py` | Model definition (unchanged) |
 | `certification/*`, `baseline/*` | Reused as-is; not modified |
+
+
+## Multi-policy extension (separate from the single-policy pipeline above)
+
+The legacy commands and `data/raw` workflow above are unchanged. The policy-conditioned extension uses `data/raw_mixed` and a separate context-level split manifest; each starting context contains outcomes for all nine known candidate policies.
+
+```bash
+python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
+python -m generator.multi_policy_pipeline train --data-dir data/raw_mixed --epochs 50
+python -m generator.multi_policy_pipeline evaluate --data-dir data/raw_mixed
+python -m generator.multi_policy_pipeline sizes --data-dir data/raw_mixed --sizes 100 300 500 --epochs 50
+python -m generator.tune_motive_weights --data-dir data/raw_mixed --fixed-top-k 3 --grid-step 0.1
+python -m generator.evaluate_candidate_filter --data-dir data/raw_mixed --k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
+python -m generator.evaluate_generator_report --multi-policy --data-dir data/raw_mixed
+python -u -m data_collector.run_filtered_candidates --model-path models/multi_policy_generator.pt --pilot-checkpoint models/pilot_ppo.pt --contexts 20 --top-k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
+```
+
+The outputs are, respectively: `data/raw_mixed/*.npz`; `models/multi_policy_generator.pt`, `models/observation_only_baseline.pt`, and `data/mixed_split_manifest.json`; `reports/multi_policy/prediction_metrics.json`; `reports/multi_policy/dataset_size_metrics.json`; `reports/multi_policy/motive_weights.json`; `reports/multi_policy/filter_metrics.json` and `reports/multi_policy/results_summary.md`; `reports/multi_policy/generator_evaluation_report.json`; and `reports/multi_policy/live_filter.json`.
+
+Training creates a context-disjoint train/validation/test split, then trains the policy-conditioned and observation-only comparison models. The conditioned model standardizes payoff, Safety, and Fuel targets before calculating training loss and forces the `noop` policy's Fuel prediction to zero. Evaluation reports held-out overall and per-policy metrics; the size comparison fixes validation and test contexts while varying complete training contexts.
+
+Offline and live filtering require exactly one weight source. Use `--equal-weights` for equal Safety/Fuel weights, or `--ranking-config reports/multi_policy/motive_weights.json` after the optional validation-tuned weight experiment. Supplying neither option or both options is an argument error. The offline filter uses previously measured outcomes; the live filter executes only the selected candidates and measures an idle baseline directly. CDS/PDS admission is always applied to measured rollouts, not generator predictions.
+
+See [`MULTI_POLICY_GENERATOR.md`](MULTI_POLICY_GENERATOR.md) for detailed command usage, configurable paths, and interpretation.
