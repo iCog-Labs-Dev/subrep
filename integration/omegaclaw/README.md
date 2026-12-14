@@ -472,8 +472,40 @@ attempt far less often (8 of 27 against 18 of 27), and four answers failed outri
 **What the checks can miss.** The automated checks catch the wrong statements listed in
 [Validation](#validation) and no others: see
 [Known Limitations of the Checks](#known-limitations-of-the-checks). Whether an
-explanation is complete, clear and more useful than SubRep's raw record is judged by a
-person, in the `reviewer_*` columns of the review sheet.
+explanation is correct, complete, clear and more useful than SubRep's raw record is
+judged in the `reviewer_*` columns of the review sheet.
+
+**Review of the explanations.** Every attempt that produced an explanation, 84 in all
+(37 JSON, 47 MeTTa; the three timeouts produced none), was read against its request.
+The review was done by Claude, an AI model, at the author's request, not by a person.
+An explanation counts as correct if it agrees with SubRep's decision, evidence and
+context; complete if it gives the decision, the scores, the weights, each admitted
+skill's deltas and every exclusion with its stage; clear if it reads easily within
+1,500 characters; and more useful than the raw record if an operator would understand
+the decision faster from it than from the request JSON.
+
+| | JSON, accepted (25) | MeTTa, accepted (22) | Every attempt (84) |
+|---|---:|---:|---:|
+| Correct | 23 | 20 | 78 |
+| Complete | 23 | 20 | 80 |
+| Clear | 24 | 22 | 75 |
+| More useful than the raw record | 25 | 20 | 82 |
+
+- **Accuracy.** No explanation misstated a selection, score, weight, delta, threshold
+  or exclusion stage. The six wrong ones misdescribe the situation: five describe the
+  empty `user_requirements` and `assumptions` as if they held stated items, and one says
+  `objective_order` makes safety dominant, when priority comes from the weights. Four
+  of the six passed every check and were accepted, two per format: these are the
+  errors the checks miss.
+- **Completeness.** Four retries leave deltas out: two omit the runner-up's, and two
+  (both MeTTa) give none. Those two are also the only answers judged no more useful
+  than the raw record.
+- **Clarity.** Seven of the nine unclear answers are over the 1,500-character limit,
+  and the checks rejected them; one repeats itself, and one is mostly a list of field
+  paths.
+- **Usefulness.** Every accepted JSON answer, and 20 of 22 accepted MeTTa answers,
+  states the decision and why in plain words, with the numbers that support it, which
+  the raw record leaves the reader to work out.
 
 **To repeat it**, from the SubRep root with Docker running:
 
@@ -488,6 +520,10 @@ done; done
 python -m integration.omegaclaw.compare_runs $(printf -- '--report %s ' ../omegaclaw-runs/*/*_trial1.json) \
   --output ../omegaclaw-runs/comparison.md --review-csv ../omegaclaw-runs/review.csv
 ```
+
+Fill in the `reviewer_*` columns of `review.csv`, save it as `reviewed.csv`, and run
+`compare_runs` again with `--reviewed-csv ../omegaclaw-runs/reviewed.csv` to merge the
+review into the report.
 
 Keep `OUT` relative: the script turns off Git Bash path conversion, so an absolute
 `/c/...` path is written under `C:\c\`. Keep the host awake for the whole run. The
