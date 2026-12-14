@@ -1,8 +1,9 @@
 # Data Artifacts
 
-The repo uses two generated data formats:
+The repo uses several generated data formats:
 
 - raw rollout records for the `SkillGenerator`,
+- policy-conditioned candidate records for the multi-policy `SkillGenerator`,
 - same-context candidate-set records for MDN training and evaluation.
 
 Generated datasets are ignored by git and should be regenerated locally unless
@@ -48,6 +49,51 @@ read back the same split rather than recomputing it. See
 `docs/GENERATOR_TRAINING_PIPELINE.md` for the full training/evaluation
 sequence.
 
+## Multi-policy Candidate Records
+
+Default path:
+
+```text
+data/raw_mixed/*.npz
+```
+
+Collect one measured rollout from each of the nine registered policies for
+1000 shared starting contexts:
+
+```bash
+python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
+```
+
+`--episodes` counts starting contexts, not total rollout files. This collection
+produces 9000 `.npz` files for 1000 contexts with complete collection coverage.
+Use a fresh `data/raw_mixed` directory because the collector refuses to overwrite
+an existing rollout file.
+
+Per-file schema:
+
+| Key | Shape | Description |
+|---|---:|---|
+| `obs` | `(8,)` | Initial MO-LunarLander observation |
+| `payoff` | scalar | Discounted scalar payoff |
+| `motives` | `(2,)` | Discounted `[Safety, Fuel]` motive returns |
+| `skill_id` | scalar/string | Candidate policy identifier |
+| `policy_id` | scalar/int | Stable policy ID used by the conditioned model |
+| `context_seed` | scalar/int | Shared reset seed |
+| `collector_seed` | scalar/int | Collection seed |
+| `policy_checkpoint` | scalar/string | Pilot checkpoint path |
+| `checkpoint_sha256` | scalar/string | Pilot checkpoint provenance |
+| `gamma` | scalar/float | Discount factor |
+| `step_count` | scalar/int | Executed step count |
+| `stop_reason` | scalar/string | Episode stop reason |
+| `terminated` | scalar/bool | Whether the episode ended naturally |
+| `behavior_probability` | scalar/float, optional | Behavior-policy probability |
+
+The multi-policy training pipeline uses these records to save
+`models/multi_policy_generator.pt`, `models/observation_only_baseline.pt`, and
+the context-disjoint train/validation/test assignment in
+`data/mixed_split_manifest.json`. Keep the corrected `[Safety, Fuel]` outcome
+mapping consistent across collection and training.
+
 ## Candidate-Set Records
 
 Default paths:
@@ -63,17 +109,13 @@ multiple candidate outcomes from the same starting context.
 Collect training candidate sets:
 
 ```bash
-
-```bash
 python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 10000 --prefix seed10000
 python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 11000 --prefix seed11000
 python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 12000 --prefix seed12000
 ```
-```
 
 Collect held-out candidate sets:
 
-```
 ```bash
 python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 3000 --prefix seed3000
 python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 4000 --prefix seed4000
