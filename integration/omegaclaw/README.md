@@ -136,7 +136,10 @@ List items use dotted indexes (`exclusions.0.stage`); the bracket form
 `exclusions[0].stage` is accepted and stored dotted. Optional advisory concerns are
 non-binding, restricted to the codes defined in `contracts.py`, and must cite
 evidence relevant to that specific concern. The explanation is at most 1,500
-characters (`MAX_EXPLANATION_CHARS`). One invalid response may be retried; all
+characters (`MAX_EXPLANATION_CHARS`). The prompt asks for about 1,000
+(`EXPLANATION_TARGET_CHARS`), because the model overshoots the number it is given: in
+the live run every over-long answer had been asked for "under 1500". One invalid
+response may be retried; all
 attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
 
 ## MeTTa Export

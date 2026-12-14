@@ -8,6 +8,7 @@ import pytest
 
 from integration.omegaclaw.adapter import (
     EXCLUSION_STAGE_RULES,
+    EXPLANATION_TARGET_CHARS,
     OmegaRecommendationAdapter,
     build_correction_prompt,
     build_recommendation_prompt,
@@ -1100,7 +1101,14 @@ def test_explanation_over_the_length_limit_is_rejected(tmp_path):
 
 def test_prompt_states_the_same_length_limit_as_the_check():
     assert MAX_EXPLANATION_CHARS == 1500
-    assert f"under {MAX_EXPLANATION_CHARS} characters" in build_recommendation_prompt(_request())
+    prompt = build_recommendation_prompt(_request())
+    assert f"over {MAX_EXPLANATION_CHARS} characters is rejected" in prompt
+
+
+def test_prompt_asks_for_a_length_well_under_the_limit():
+    # The model overshoots the number it is given, so it is asked for less than the limit.
+    assert EXPLANATION_TARGET_CHARS <= MAX_EXPLANATION_CHARS * 0.7
+    assert f"about {EXPLANATION_TARGET_CHARS} characters" in build_recommendation_prompt(_request())
 
 
 def _request_with_context() -> RecommendationRequest:

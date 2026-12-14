@@ -28,6 +28,10 @@ from .validation import ResponseAssessment, assess_raw_response
 
 # How the request is written into the prompt; the response is JSON either way.
 VALID_EVIDENCE_FORMATS = ("json", "metta")
+# The length the prompt asks for, well under the limit the check enforces: in the live
+# format run every over-long answer (1527 to 1673 characters) had been asked for "under
+# 1500", so the model overshoots the number it is given.
+EXPLANATION_TARGET_CHARS = 1000
 
 
 class RecommendationBackend(Protocol):
@@ -283,7 +287,8 @@ def build_recommendation_prompt(request: RecommendationRequest, evidence_format:
         "of objects shaped exactly as {\"code\": \"ALLOWED_CODE\", \"message\": "
         "\"short concern\", \"evidence_refs\": [\"exact.leaf.path\"]}; never return "
         "bare code strings. (10) Return mode and selection_basis exactly as required, and "
-        f"keep the explanation under {MAX_EXPLANATION_CHARS} characters. In the Omega internal command "
+        f"keep the explanation to about {EXPLANATION_TARGET_CHARS} characters; an explanation "
+        f"over {MAX_EXPLANATION_CHARS} characters is rejected. In the Omega internal command "
         "protocol, invoke only the channel send action, exactly once, with the response "
         "JSON as its message: output one line that starts with the word send, then a "
         "space, then the whole response JSON on that same line, as in send {\"schema_version\": "
