@@ -37,6 +37,7 @@ class MDNTrainerConfig:
     entropy_beta: float = 0.01
     gradient_clip_norm: float = 1.0
     batch_size: int = 16
+    alpha_only: bool = False
 
 
 class TrainingCallback(Protocol):
@@ -55,10 +56,16 @@ class MDNTrainer:
     ) -> None:
         self.model = model
         self.config = config or MDNTrainerConfig()
+        if getattr(model, 'alpha_training_protected', False) and not self.config.alpha_only:
+            raise ValueError('Protected alpha checkpoint: use alpha-only training or restart auxiliary training from its earlier checkpoint')
+        if self.config.alpha_only:
+            for name, parameter in model.named_parameters():
+                parameter.requires_grad_(name.startswith('distribution_head.'))
+                parameter.grad = None
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model.to(self.device)
         self.optimizer = torch.optim.AdamW(
-            self.model.parameters(),
+            [p for p in self.model.parameters() if p.requires_grad],
             lr=self.config.learning_rate,
             weight_decay=self.config.weight_decay,
         )
@@ -66,6 +73,7 @@ class MDNTrainer:
         self._context_baselines: dict[tuple[float, ...], float] = {}
         self.callback = callback
         self._step_count = 0
+        self._shuffle_rng = random.Random(self.config.random_seed)
 
     @staticmethod
     def _get_context_key(context: tuple[float, ...]) -> tuple[float, ...]:
@@ -92,7 +100,7 @@ class MDNTrainer:
         if record.actual_motives is None:
             raise ValueError("training_step requires actual_motives in the decision record")
 
-        self.model.train()
+        self.model.train(not self.config.alpha_only)
         self.optimizer.zero_grad(set_to_none=True)
 
         context = torch.tensor(record.context, dtype=torch.float32, device=self.device)
@@ -151,14 +159,14 @@ class MDNTrainer:
         records_list = list(records)
         if not records_list:
             raise ValueError("train_records requires at least one decision record")
-        random.shuffle(records_list)
+        self._shuffle_rng.shuffle(records_list)
 
         all_metrics: list[dict[str, float]] = []
         batch_size = self.config.batch_size
 
         for index in range(0, len(records_list), batch_size):
             batch = records_list[index : index + batch_size]
-            self.model.train()
+            self.model.train(not self.config.alpha_only)
             self.optimizer.zero_grad(set_to_none=True)
 
             batch_loss = torch.tensor(0.0, device=self.device)
@@ -258,6 +266,8 @@ class MDNTrainer:
                 "config": self.config.__dict__,
                 "running_baseline": self.running_baseline,
                 "context_baselines": self._context_baselines,
+                "shuffle_rng_state": self._shuffle_rng.getstate(),
+                "training_protection": {"freeze_trunk": self.config.alpha_only, "alpha_trained_last": self.config.alpha_only},
             },
             checkpoint_path,
         )
@@ -281,6 +291,8 @@ class MDNTrainer:
         trainer.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         trainer.running_baseline = checkpoint.get("running_baseline")
         trainer._context_baselines = checkpoint.get("context_baselines", {})
+        if "shuffle_rng_state" in checkpoint:
+            trainer._shuffle_rng.setstate(checkpoint["shuffle_rng_state"])
         return trainer
 
 

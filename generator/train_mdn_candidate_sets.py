@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,19 @@ import torch
 
 from baseline.idle_policy import IdlePolicy
 from generator.mdn import MotiveDecompositionNetwork
-from generator.mdn_auxiliary_trainer import AuxiliaryTrainingRecord, MDNAuxiliaryTrainer, MDNAuxiliaryTrainerConfig
+from generator.mdn_auxiliary_trainer import (
+    AuxiliaryTrainingRecord,
+    MDNAuxiliaryTrainer,
+    MDNAuxiliaryTrainerConfig,
+)
 from generator.mdn_trainer import MDNTrainer, MDNTrainerConfig
 from generator.train_mdn import (
     build_auxiliary_records_from_prepared_candidate_outcomes,
     build_records_from_prepared_candidate_outcomes,
 )
-from utils.mdn_data_adapter import candidate_set_directory_to_prepared_candidate_outcomes
+from utils.mdn_data_adapter import (
+    candidate_set_directory_to_prepared_candidate_outcomes,
+)
 
 
 def compute_idle_baseline_stats(
@@ -56,8 +63,15 @@ def train_mdn_from_candidate_set_directory(
     huber_delta: float = 1.0,
     calibrate_auxiliary_q: bool = False,
     baseline_candidate_id: str | None = None,
+    auxiliary_epochs: int = 50,
+    legacy_policy_first: bool = False,
 ) -> dict[str, object]:
-    """Load candidate-set files and train one shared MDN through policy + auxiliary phases."""
+    """Load candidate sets and train auxiliary features before alpha by default."""
+    if auxiliary_epochs < 1:
+        raise ValueError('auxiliary_epochs must be positive')
+    random.seed(seed)
+    torch.manual_seed(seed)
+    np.random.seed(seed)
     outcomes = candidate_set_directory_to_prepared_candidate_outcomes(
         data_dir,
         pattern=pattern,
@@ -106,15 +120,17 @@ def train_mdn_from_candidate_set_directory(
         num_skills=skill_id_bucket_count,
     )
 
-    policy_trainer = MDNTrainer(
-        model,
-        config=MDNTrainerConfig(
-            random_seed=seed,
-            checkpoint_path=policy_checkpoint_path,
-        ),
-        device=device,
-    )
-    policy_metrics = policy_trainer.train_records(decision_records)
+    if legacy_policy_first:
+        policy_trainer = MDNTrainer(
+            model,
+            config=MDNTrainerConfig(
+                random_seed=seed,
+                alpha_only=not legacy_policy_first,
+                checkpoint_path=policy_checkpoint_path,
+            ),
+            device=device,
+        )
+        policy_metrics = policy_trainer.train_records(decision_records)
 
     auxiliary_trainer = MDNAuxiliaryTrainer(
         model,
@@ -123,6 +139,7 @@ def train_mdn_from_candidate_set_directory(
             random_seed=seed,
             use_ips=use_ips,
             use_doubly_robust=use_doubly_robust,
+            max_epochs=auxiliary_epochs,
             q_loss=q_loss,
             huber_delta=huber_delta,
         ),
@@ -134,6 +151,18 @@ def train_mdn_from_candidate_set_directory(
         auxiliary_metrics = auxiliary_trainer.train_records(auxiliary_records)
 
     _restore_model_state(model, auxiliary_checkpoint_path, device=device)
+    if not legacy_policy_first:
+        policy_trainer = MDNTrainer(
+            model,
+            config=MDNTrainerConfig(
+                random_seed=seed,
+                alpha_only=not legacy_policy_first,
+                checkpoint_path=policy_checkpoint_path,
+            ),
+            device=device,
+        )
+        policy_metrics = policy_trainer.train_records(decision_records)
+
     q_calibration = None
     if calibrate_auxiliary_q:
         q_calibration = compute_auxiliary_q_calibration(
@@ -150,8 +179,8 @@ def train_mdn_from_candidate_set_directory(
     if q_calibration is not None:
         _attach_auxiliary_q_calibration(auxiliary_checkpoint_path, q_calibration)
 
-    # Save the shared model after both phases so either checkpoint can restore
-    # the same trained alpha, support, gate, and Q heads.
+    # The policy checkpoint contains the final alpha. The auxiliary checkpoint
+    # deliberately preserves the pre-alpha model for future feature training.
     policy_checkpoint = policy_trainer.save_checkpoint(policy_checkpoint_path)
     if target_normalization is not None:
         _attach_auxiliary_target_normalization(
@@ -326,6 +355,7 @@ def _restore_model_state(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train MDN from candidate-set data files.")
+    parser.add_argument("--auxiliary-epochs", type=int, default=50)
     parser.add_argument("--data-dir", type=str, default="data/mdn_candidate_sets")
     parser.add_argument("--pattern", type=str, default="*.npz")
     parser.add_argument("--baseline-candidate-id", default=None, help="Use this candidate from each context as its measured baseline")
@@ -335,6 +365,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--policy-checkpoint", type=str, default="models/mdn_policy_best.pth")
     parser.add_argument("--auxiliary-checkpoint", type=str, default="models/mdn_auxiliary_best.pth")
+    parser.add_argument("--legacy-policy-first", action="store_true",
+                        help="Reproduce historical shared-network training order; not recommended")
     parser.add_argument("--use-ips", action="store_true")
     parser.add_argument("--use-doubly-robust", action="store_true")
     parser.add_argument("--no-normalize-auxiliary-targets", action="store_true")
@@ -347,6 +379,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     result = train_mdn_from_candidate_set_directory(
+        auxiliary_epochs=args.auxiliary_epochs,
         data_dir=args.data_dir,
         pattern=args.pattern,
         baseline_candidate_id=args.baseline_candidate_id,
@@ -362,6 +395,7 @@ def main() -> None:
         q_loss=args.q_loss,
         huber_delta=args.huber_delta,
         calibrate_auxiliary_q=args.calibrate_auxiliary_q,
+        legacy_policy_first=args.legacy_policy_first,
     )
 
     print("MDN Candidate-Set Training Complete")
