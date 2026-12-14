@@ -361,6 +361,7 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_certificate_record_claims(request, text))
     findings.extend(_context_label_claims(request, text))
     findings.extend(_empty_context_claims(request, text))
+    findings.extend(_objective_order_claims(text))
     findings.extend(_past_decision_claims(text))
     return findings
 
@@ -1457,6 +1458,51 @@ def _said_empty(sentence: str, match: re.Match[str]) -> bool:
         or bool(_HYPOTHETICAL.search(before))
         or bool(_EMPTY_WORDING.search(after))
     )
+
+
+_ORDER_MENTION = re.compile(
+    r"objective[_ ]order|order of (?:the )?objectives|listed first|(?:is|are) listed before|"
+    r"comes? first"
+)
+_PRIORITY_WORD = re.compile(
+    r"\b(?:dominan\w*|priorit\w*|precedence|more important|most important|"
+    r"matters? (?:more|most)|primary)\b"
+)
+# Words that make one the cause of the other: "lists safety first, so safety dominates".
+_CAUSE_WORD = re.compile(
+    r"\b(?:so|therefore|thus|hence|because|since|means?|meaning|making|makes?|gives?|"
+    r"sets?|determines?|decides?|implies)\b"
+)
+_PRIORITY_FROM_WEIGHTS = re.compile(
+    r"\b(?:from|by)\s+(?:the\s+)?(?:objective[_ ])?weights\b|\bweights?\s+alone\b"
+)
+
+
+def _objective_order_claims(text: str) -> list[Finding]:
+    """objective_order only lists the objectives; priority comes from the weights.
+
+    A live answer wrote "objective_order lists safety before efficiency, so safety carries
+    the dominant weight". A sentence is flagged when an order and a priority word are
+    joined by a cause word, unless the priority is denied or traced to the weights.
+    """
+
+    for sentence in _SENTENCE_BREAK.split(text):
+        order = _ORDER_MENTION.search(sentence)
+        priority = _PRIORITY_WORD.search(sentence)
+        if order is None or priority is None or _PRIORITY_FROM_WEIGHTS.search(sentence):
+            continue
+        if _negated(sentence, priority.start()) or _negated(sentence, order.start()):
+            continue
+        first, second = sorted((order, priority), key=lambda match: match.start())
+        if _CAUSE_WORD.search(sentence, first.end(), second.start()):
+            return [
+                _finding(
+                    "OBJECTIVE_ORDER_AS_PRIORITY",
+                    "explanation gives the objective order as the priority, but priority "
+                    "comes from objective_weights alone",
+                )
+            ]
+    return []
 
 
 def _past_decision_claims(text: str) -> list[Finding]:

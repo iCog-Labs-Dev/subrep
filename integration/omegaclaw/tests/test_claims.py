@@ -1294,3 +1294,63 @@ def test_supplied_context_is_not_checked_for_emptiness():
     )
 
     assert "EMPTY_CONTEXT_DESCRIBED" not in _codes(text, _scenario_request("close_alternative"))
+
+
+ORDER_AS_PRIORITY = [
+    # The wrong live answer that passed every check.
+    pytest.param(
+        f"{RANKING} Objective weights are safety 0.8 and efficiency 0.2, and objective_order "
+        "lists safety before efficiency, so safety carries the dominant weight.",
+        id="live-so-dominant",
+    ),
+    pytest.param(
+        f"{RANKING} Safety takes priority because it comes first in objective_order.",
+        id="priority-because-first",
+    ),
+    pytest.param(
+        f"{RANKING} The objective order makes safety the most important objective.",
+        id="order-makes-most-important",
+    ),
+    pytest.param(
+        f"{RANKING} Safety is listed first, which means it is prioritised.",
+        id="listed-first-means-prioritised",
+    ),
+]
+
+
+@pytest.mark.parametrize("explanation", ORDER_AS_PRIORITY)
+def test_objective_order_given_as_the_priority_is_rejected(explanation):
+    assert "OBJECTIVE_ORDER_AS_PRIORITY" in _codes(explanation, _request())
+
+
+ORDER_NOT_PRIORITY = [
+    # Correct live wording.
+    pytest.param(
+        f"{RANKING} Objective weights are safety 0.8 and efficiency 0.2; objective_order lists "
+        "safety then efficiency, but priority comes from objective_weights alone.",
+        id="live-priority-from-weights",
+    ),
+    pytest.param(
+        f"{RANKING} Objective weights were safety 0.8 and efficiency 0.2, consistent with "
+        "objective_order [safety, efficiency].",
+        id="live-consistent-with-order",
+    ),
+    pytest.param(
+        f"{RANKING} objective_order only lists the objectives; safety dominates because its "
+        "weight is 0.8.",
+        id="dominance-from-weight-in-next-sentence",
+    ),
+    pytest.param(
+        f"{RANKING} objective_order lists safety first, and safety also has the dominant weight of 0.8.",
+        id="order-and-weight-side-by-side",
+    ),
+    pytest.param(
+        f"{RANKING} The objective order does not set priority, so safety leads only by its weight.",
+        id="order-denied",
+    ),
+]
+
+
+@pytest.mark.parametrize("explanation", ORDER_NOT_PRIORITY)
+def test_objective_order_described_correctly_is_accepted(explanation):
+    assert "OBJECTIVE_ORDER_AS_PRIORITY" not in _codes(explanation, _request())
