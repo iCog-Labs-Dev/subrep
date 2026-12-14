@@ -61,6 +61,7 @@ class MDNTrainer:
         if self.config.alpha_only:
             for name, parameter in model.named_parameters():
                 parameter.requires_grad_(name.startswith('distribution_head.'))
+                parameter.grad = None
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model.to(self.device)
         self.optimizer = torch.optim.AdamW(
@@ -72,6 +73,7 @@ class MDNTrainer:
         self._context_baselines: dict[tuple[float, ...], float] = {}
         self.callback = callback
         self._step_count = 0
+        self._shuffle_rng = random.Random(self.config.random_seed)
 
     @staticmethod
     def _get_context_key(context: tuple[float, ...]) -> tuple[float, ...]:
@@ -157,7 +159,7 @@ class MDNTrainer:
         records_list = list(records)
         if not records_list:
             raise ValueError("train_records requires at least one decision record")
-        random.shuffle(records_list)
+        self._shuffle_rng.shuffle(records_list)
 
         all_metrics: list[dict[str, float]] = []
         batch_size = self.config.batch_size
@@ -264,6 +266,7 @@ class MDNTrainer:
                 "config": self.config.__dict__,
                 "running_baseline": self.running_baseline,
                 "context_baselines": self._context_baselines,
+                "shuffle_rng_state": self._shuffle_rng.getstate(),
                 "training_protection": {"freeze_trunk": self.config.alpha_only, "alpha_trained_last": self.config.alpha_only},
             },
             checkpoint_path,
@@ -288,6 +291,8 @@ class MDNTrainer:
         trainer.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
         trainer.running_baseline = checkpoint.get("running_baseline")
         trainer._context_baselines = checkpoint.get("context_baselines", {})
+        if "shuffle_rng_state" in checkpoint:
+            trainer._shuffle_rng.setstate(checkpoint["shuffle_rng_state"])
         return trainer
 
 

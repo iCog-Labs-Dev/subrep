@@ -79,4 +79,15 @@ def test_train_mdn_from_candidate_set_directory_runs_and_saves_checkpoints(tmp_p
     assert evaluation["contexts_evaluated"] == 1
     assert evaluation["q_target_normalization_enabled"] == 1
     assert evaluation["q_calibration_enabled"] == 1
-    assert all(np.isfinite(value) for value in evaluation.values())
+    # Idle diagnostics are unavailable when no baseline candidate ID is supplied.
+    unavailable_metrics = {
+        "idle_selected_contexts",
+        "idle_selection_rate",
+        "nonidle_certified_records",
+        "contexts_with_nonidle_certified",
+    }
+    for name, value in evaluation.items():
+        if name in unavailable_metrics:
+            assert np.isnan(value), name
+        else:
+            assert np.isfinite(value), name

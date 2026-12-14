@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import random
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -12,13 +13,19 @@ import torch
 
 from baseline.idle_policy import IdlePolicy
 from generator.mdn import MotiveDecompositionNetwork
-from generator.mdn_auxiliary_trainer import AuxiliaryTrainingRecord, MDNAuxiliaryTrainer, MDNAuxiliaryTrainerConfig
+from generator.mdn_auxiliary_trainer import (
+    AuxiliaryTrainingRecord,
+    MDNAuxiliaryTrainer,
+    MDNAuxiliaryTrainerConfig,
+)
 from generator.mdn_trainer import MDNTrainer, MDNTrainerConfig
 from generator.train_mdn import (
     build_auxiliary_records_from_prepared_candidate_outcomes,
     build_records_from_prepared_candidate_outcomes,
 )
-from utils.mdn_data_adapter import candidate_set_directory_to_prepared_candidate_outcomes
+from utils.mdn_data_adapter import (
+    candidate_set_directory_to_prepared_candidate_outcomes,
+)
 
 
 def compute_idle_baseline_stats(
@@ -62,6 +69,7 @@ def train_mdn_from_candidate_set_directory(
     """Load candidate sets and train auxiliary features before alpha by default."""
     if auxiliary_epochs < 1:
         raise ValueError('auxiliary_epochs must be positive')
+    random.seed(seed)
     torch.manual_seed(seed)
     np.random.seed(seed)
     outcomes = candidate_set_directory_to_prepared_candidate_outcomes(

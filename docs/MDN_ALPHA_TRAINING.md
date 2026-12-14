@@ -108,22 +108,29 @@ No new scales are fitted to evaluation data. If the supplied checkpoint has alre
 seen these contexts, these splits are development diagnostics, not independent
 held-out validation of the complete system.
 
-## Example: existing local two-objective dataset
+## Portable example: two objectives
 
-From the new worktree, use the existing core Python environment (no simulator needed):
+Run from the repository root in a Python environment with the project's core
+dependencies installed. No simulator is needed for saved-data training. Replace
+the example data/checkpoint paths and baseline ID with your own. The example
+uses a payoff divisor of 1; set it to the divisor used in your data pipeline.
+Motive divisors are read from embedded `objective_scales`; pass `--scales-file`
+when they are stored separately.
 
 ```bash
-cd /home/tarik/omegaclaw/subrep-mdn-alpha
-source /home/tarik/omegaclaw/subrep/.venv/bin/activate
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 
+DATA_DIR="data/my_candidate_sets"
+BASE_CHECKPOINT="models/my_support.pth"
+BASELINE_ID="idle"
+PAYOFF_SCALE="1.0"
 RUN="reports/mdn_alpha_$(date +%Y%m%d_%H%M%S)"
 python -m generator.train_mdn_alpha \
-  --data-dir /home/tarik/omegaclaw/subrep-two-objective/data/two_objective_mdn_20261208_131035/candidate_sets \
-  --base-checkpoint /home/tarik/omegaclaw/subrep-two-objective/data/two_objective_mdn_20261208_131035/support/support.pth \
-  --baseline-candidate-id zero_action \
-  --payoff-scale 0.614995075456895 \
+  --data-dir "$DATA_DIR" \
+  --base-checkpoint "$BASE_CHECKPOINT" \
+  --baseline-candidate-id "$BASELINE_ID" \
+  --payoff-scale "$PAYOFF_SCALE" \
   --utility-weights 0.5 0.5 \
   --utility-payoff-weight 1 \
   --epsilon 0.2 --epochs 100 --patience 15 \
@@ -159,10 +166,10 @@ Once a new, unused candidate-set collection exists, evaluate without updating:
 
 ```bash
 python -m generator.train_mdn_alpha \
-  --evaluate-only --data-dir /path/to/unused/candidate_sets \
+  --evaluate-only --data-dir data/my_unused_candidate_sets \
   --base-checkpoint "$RUN/alpha.pth" \
-  --baseline-candidate-id zero_action \
-  --payoff-scale 0.614995075456895 --utility-weights 0.5 0.5 \
+  --baseline-candidate-id "$BASELINE_ID" \
+  --payoff-scale "$PAYOFF_SCALE" --utility-weights 0.5 0.5 \
   --epsilon 0.2 --output-dir "${RUN}_fresh_evaluation"
 ```
 
@@ -191,3 +198,12 @@ when the eligible set itself varies. This experiment does not implement the
 paper's monotone convex-hull region expansion, PDS-CVaR, or Stage 5 MetaMo-trajectory
 regularization. Existing support regions are frozen during alpha training, which
 preserves their geometry but does not implement an online expansion rule.
+
+## Numerical defaults
+
+Named constants in `generator/train_mdn_alpha.py` document the region-membership
+tolerance (`1e-9`), minimum validation improvement (`1e-8`), gradient clipping
+norm (`1.0`), and focused baseline's leading weight (`0.8`; the remaining `0.2`
+is shared across other objectives). These retain the initial trainer's defaults.
+Certification epsilon remains a CLI option. Python, NumPy, and PyTorch seeds are
+set explicitly; cross-device bitwise reproducibility is not promised.

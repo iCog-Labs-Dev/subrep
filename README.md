@@ -494,15 +494,20 @@ weights at every training step and at inference — no penalty term or coefficie
 The construction is permutation-equivariant, so no objective is privileged by its index, and
 `slack_floor` prevents `W_x` collapsing to a single point.
 
-### Alpha training without shared-feature interference
+### MDN training order
 
-The candidate-set workflow now trains auxiliary features before its alpha-only
-step. `--legacy-policy-first` reproduces the previous training order.
-For outcome-based alpha training from a finalized auxiliary/support checkpoint,
-use `python -m generator.train_mdn_alpha --help`. This freezes all components
-except alpha, uses current-policy samples with explicit evaluation weights, and
-reports fixed-priority baselines. It does not promise better outcomes or more
-regional reuse. See [training instructions and data contract](docs/MDN_ALPHA_TRAINING.md).
+Candidate-set and probability-aware log workflows train auxiliary features first,
+restore the selected auxiliary checkpoint, and train alpha with the other
+parameters frozen. The final policy checkpoint preserves normalization metadata.
+The candidate-set `--legacy-policy-first` option retains the previous workflow
+for reproduction. See [training-order notes](docs/MDN_TRAINING_ORDER.md).
+
+### Optional outcome-based alpha training
+
+`python -m generator.train_mdn_alpha --help` trains only alpha from a finalized
+auxiliary/support checkpoint using measured candidate outcomes and explicit
+utility weights. It reports fixed-priority baselines and preserves frozen heads.
+See [data contract, portable commands, and limitations](docs/MDN_ALPHA_TRAINING.md).
 
 ### Optional margin-based support-head training
 
@@ -607,9 +612,3 @@ Vertex enumeration was retired because its cost grows combinatorially with M.
 - Add MetaMo integration for dynamic weight management and risk budgets.
 - Explore cross-paradigm skill sources through logic macros and evolutionary programs.
 - Expand benchmark comparisons against MORL baselines.
-<<<<<<< HEAD
-=======
-
-
-
->>>>>>> 6e90d658 ( document the workflow)
