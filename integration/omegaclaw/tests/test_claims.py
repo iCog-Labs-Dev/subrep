@@ -473,6 +473,26 @@ PASTED_DECISION_FIELDS = [
         set(),
         id="null-runner-up-when-there-is-none",
     ),
+    # MeTTa writes null as Nil, and live MeTTa answers copied it into the prose.
+    pytest.param(
+        f"{SELECTED} as the only admitted skill. runner_up_skill_id is Nil, meaning there "
+        "is no admitted runner-up.",
+        _single_request,
+        set(),
+        id="metta-nil-runner-up-when-there-is-none",
+    ),
+    pytest.param(
+        f"{SELECTED} as the only admitted skill; abstain is false and reason_code is Nil.",
+        _single_request,
+        set(),
+        id="metta-nil-reason-code-on-a-selection",
+    ),
+    pytest.param(
+        f"{RANKING} runner_up_skill_id is Nil.",
+        _request,
+        {"WRONG_SKILL_ROLE"},
+        id="metta-nil-runner-up-when-one-exists",
+    ),
     pytest.param(
         f"{RANKING} abstain: true.",
         _request,

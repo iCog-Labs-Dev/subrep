@@ -164,11 +164,12 @@ _DECISION_FIELD = re.compile(
     r"(?<![\w.])(?:subrep_decision\.)?(?P<field>selected_skill_id|runner_up_skill_id|abstain|"
     r"selected_score|runner_up_score|score_gap|reason_code)\b"
     r"[\"'\s\\]*(?P<separator>[:=]|\bis\b|\bwas\b|\bequals\b)(?P<before_value>[\"'\s\\]*)"
-    r"(?P<value>null|none|true|false|[-+]?(?:\d+\.\d+|\.\d+|\d+)|[a-z0-9][\w-]*)"
+    r"(?P<value>null|none|nil|true|false|[-+]?(?:\d+\.\d+|\.\d+|\d+)|[a-z0-9][\w-]*)"
 )
 _SKILL_ID_FIELDS = ("selected_skill_id", "runner_up_skill_id")
 _SCORE_FIELDS = ("selected_score", "runner_up_score", "score_gap")
-_NULL_WORDS = frozenset({"null", "none"})
+# Nil is how the MeTTa form writes null, and answers to it copy the word.
+_NULL_WORDS = frozenset({"null", "none", "nil"})
 # Any word can be a skill ID ("ghost", "unknown-skill"). A role sentence names one
 # where an ID stands, so every name found there is compared with the decision,
 # except ordinary words that also stand there: "was selected with score 0.82",
@@ -196,7 +197,7 @@ _NOT_A_SKILL_ID = frozenset(
     through throughout toward towards upon
     runner runner-up second-best best top first second third last highest lowest
     highest-scoring top-scoring lower-scoring higher-scoring next sole single final
-    eligible null status role rank ranking spot title standing
+    eligible null nil status role rank ranking spot title standing
     """.split()
 )
 # After "the runner-up" a verb can stand where a name could ("the runner-up trails by

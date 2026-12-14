@@ -440,15 +440,15 @@ alternating the formats round by round so that provider drift affected both alik
 | Rejected on both attempts | 0 | 4 |
 | Timed out (300 s) | 2 | 1 |
 | Valid on the first attempt, as run | 13 | 5 |
-| Valid on the first attempt, current checks | 18 | 6 |
+| Valid on the first attempt, current checks | 18 | 8 |
 | Median latency, every request | 90 s | 90 s |
 | 95th percentile latency, every request | 301 s | 219 s |
 
 "Current checks" re-assesses the archived answers after the false alarms this run and
 its review found were fixed: a quoted certificate time read as numbers, a clause naming
-both context groups, a negation far before "real" or "measured evidence", and "(a
-decrease)" read onto the next number. The fixes made six rejected first attempts valid
-and no accepted answer invalid.
+both context groups, a negation far before "real" or "measured evidence", "(a
+decrease)" read onto the next number, and MeTTa's `Nil` read as a skill name. The fixes
+made eight rejected first attempts and one retry valid, and no accepted answer invalid.
 
 **Why the MeTTa answers fail.** Most first-attempt failures are evidence paths Omega
 guessed from the MeTTa layout and that do not exist: 22 responses cited such paths,
@@ -457,14 +457,16 @@ and 44 of the 45 paths address a keyed section by position
 `context.certificate_records.0.baseline_id`), often inside advisory concerns.
 Five more MeTTa answers were rejected for writing "runner_up_skill_id is Nil": that
 is correct, since `Nil` is MeTTa's empty value, but the checks read "nil" as a skill
-name, a false alarm that only the MeTTa format triggers. JSON answers
+name, a false alarm that only the MeTTa format triggers. The checks now read `Nil` as
+null; three of those five answers are valid under them, and the other two also fail
+another check. JSON answers
 failed mostly on length (over 1,500 characters, four times) and on the false alarms
 above.
 
 **Chosen format: JSON.** Both forms carry the same information (the MeTTa export
 round-trips to the JSON payload exactly), and Omega reads both as prompt text, so MeTTa
 gives Omega nothing it can query today. With MeTTa, Omega answered validly on the first
-attempt far less often (6 of 27 against 18 of 27), and four answers failed outright. JSON stays the default;
+attempt far less often (8 of 27 against 18 of 27), and four answers failed outright. JSON stays the default;
 `--evidence-format metta` remains for a later Omega that loads the request as atoms.
 
 **What the checks can miss.** The automated checks catch the wrong statements listed in
