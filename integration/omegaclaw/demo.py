@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter
 
-from .adapter import OmegaRecommendationAdapter
+from .adapter import VALID_EVIDENCE_FORMATS, OmegaRecommendationAdapter
 from .audit import JsonlAuditStore
 from .contracts import FACTUAL_FINDING, FORMAT_FINDING
 from .scenarios import predefined_scenarios
@@ -47,6 +47,12 @@ def _parser() -> argparse.ArgumentParser:
         "--omega-image",
         default=None,
         help="Omega image name or digest, recorded in the report for reproduction.",
+    )
+    parser.add_argument(
+        "--evidence-format",
+        choices=VALID_EVIDENCE_FORMATS,
+        default="json",
+        help="How the request is written into the prompt: JSON or MeTTa text.",
     )
     parser.add_argument(
         "--scenario",
@@ -107,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         "scenario_names": args.scenario,
         "repeat": args.repeat,
         "first_trial": args.first_trial,
+        "evidence_format": args.evidence_format,
     }
 
     if args.backend == "synthetic":
@@ -153,11 +160,13 @@ def _run_scenarios(
     scenario_names: list[str] | None,
     repeat: int,
     first_trial: int = 1,
+    evidence_format: str = "json",
 ) -> int:
     adapter = OmegaRecommendationAdapter(
         backend=backend,
         audit_store=audit_store,
         timeout_seconds=timeout,
+        evidence_format=evidence_format,
     )
     service = SubRepOmegaRecommendationService(adapter)
     results = []
@@ -194,6 +203,7 @@ def _run_scenarios(
         "provider": provider,
         "model": model,
         "omega_image": omega_image,
+        "evidence_format": evidence_format,
         "subrep_commit": _subrep_commit(),
         "evidence_label": "SYNTHETIC",
         "results": results,

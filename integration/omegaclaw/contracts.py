@@ -7,13 +7,16 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from math import isclose, isfinite
+from numbers import Real
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from .alternatives import SkillTerms, alternative_conditions
 
-REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v3"
+
+REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v4"
 RESPONSE_SCHEMA_VERSION = "subrep.omegaclaw.explanation.response.v1"
-AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v3"
+AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v4"
 SELECTION_RULE = "MAX_FINAL_SELECTION_SCORE"
 TIE_BREAKER = "LEXICOGRAPHIC_SKILL_ID"
 INTEGRATION_MODE = "EXPLANATION_ONLY"
@@ -37,7 +40,11 @@ VALID_OUTCOME_STATUSES = {
     "abstained",
     "invalid_response",
     "backend_error",
+    # SubRep could not turn its own evidence into a prompt, so Omega was never asked.
+    "request_error",
 }
+# The statuses whose outcome carries an accepted Omega explanation.
+EXPLAINED_OUTCOME_STATUSES = {"accepted", "abstained"}
 
 CERTIFICATION_STAGE = "CERTIFICATION"
 RUNTIME_ADMISSIBILITY_STAGE = "RUNTIME_ADMISSIBILITY"
@@ -122,11 +129,40 @@ def _finite(value: float, field_name: str) -> float:
     return numeric
 
 
+_CONTEXT_ITEM_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def _context_item_id(item_id: Any, group: str) -> str:
+    """A context item ID is part of evidence paths and a MeTTa field name, so it is an identifier."""
+
+    if not isinstance(item_id, str) or not _CONTEXT_ITEM_ID.fullmatch(item_id):
+        raise ValueError(
+            f"{group} item IDs must be identifiers (letters, digits, _ or -, without dots), "
+            f"got {item_id!r}"
+        )
+    return item_id
+
+
 def _json_safe(value: Any, field_name: str) -> None:
+    _string_keys(value, field_name)
     try:
         json.dumps(value, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field_name} must be JSON serializable") from exc
+
+
+def _string_keys(value: Any, path: str) -> None:
+    """JSON would turn a key 1 into "1", merging it with a "1" already there, and MeTTa
+    cannot name a field 1, so only string keys keep the two forms and the audit equal."""
+
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{path} keys must be strings, got {key!r}")
+            _string_keys(child, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            _string_keys(child, f"{path}.{index}")
 
 
 def _freeze_json(value: Any) -> Any:
@@ -185,6 +221,109 @@ class RiskBudget:
 
 
 @dataclass(frozen=True)
+class CertificateProvenance:
+    """Where and how SubRep certified a skill: the measured history behind its evidence."""
+
+    environment: str
+    baseline_id: str
+    episode_length: int
+    seed: int
+    gamma: float
+    timestamp: str
+    version: str
+
+    def __post_init__(self) -> None:
+        for name in ("environment", "baseline_id", "version"):
+            object.__setattr__(self, name, _non_empty(getattr(self, name), name))
+        for name in ("episode_length", "seed"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer, got {value!r}")
+        if self.episode_length <= 0:
+            raise ValueError(f"episode_length must be positive, got {self.episode_length}")
+        gamma = _finite(self.gamma, "gamma")
+        if not 0.0 <= gamma <= 1.0:
+            raise ValueError(f"gamma must be in [0, 1], got {gamma}")
+        object.__setattr__(self, "gamma", gamma)
+        timestamp = _non_empty(self.timestamp, "timestamp")
+        try:
+            datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"timestamp must be ISO-8601, got {timestamp!r}") from exc
+        object.__setattr__(self, "timestamp", timestamp)
+
+
+def _finite_numbers(values: Any, field_name: str) -> tuple[float, ...]:
+    """A sequence of real numbers (numpy included), never a string or a mapping."""
+
+    try:
+        if isinstance(values, (str, bytes, Mapping)):
+            raise TypeError
+        items = tuple(values)
+    except TypeError:
+        items = None
+    if items is None or not all(
+        isinstance(value, Real) and not isinstance(value, bool) for value in items
+    ):
+        raise ValueError(f"{field_name} must be finite numbers, got {values!r}")
+    numbers = tuple(float(value) for value in items)
+    if not numbers:
+        raise ValueError(f"{field_name} must not be empty")
+    if not all(isfinite(value) for value in numbers):
+        raise ValueError(f"{field_name} must be finite, got {numbers}")
+    return numbers
+
+
+@dataclass(frozen=True)
+class CertifiedWeightRegion:
+    """The weight region an MDN_WX certificate was issued for, copied from the certificate.
+
+    The gates certify the skill for every weight vector w on the simplex with
+    w_i <= wx_support_values[i], objectives in objective_order. An explanation needs it to
+    say where the certificate holds; it never affects ranking.
+    """
+
+    certification_context: tuple[float, ...]
+    mdn_alpha: tuple[float, ...]
+    wx_support_directions: tuple[tuple[float, ...], ...]
+    wx_support_values: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        context = _finite_numbers(self.certification_context, "certification_context")
+        values = _finite_numbers(self.wx_support_values, "wx_support_values")
+        alpha = _finite_numbers(self.mdn_alpha, "mdn_alpha")
+        size = len(values)
+        if not all(0.0 <= value <= 1.0 for value in values):
+            raise ValueError(f"wx_support_values must be in [0, 1], got {values}")
+        if sum(values) < 1.0 - 1e-9:
+            raise ValueError(
+                f"wx_support_values must sum to at least 1, or the region is empty, got {values}"
+            )
+        if len(alpha) != size:
+            raise ValueError(f"mdn_alpha has {len(alpha)} values but the region has {size} objectives")
+        if not all(value > 0.0 for value in alpha):
+            raise ValueError(f"mdn_alpha must be positive, got {alpha}")
+        rows = tuple(self.wx_support_directions)
+        if len(rows) != size:
+            raise ValueError(f"wx_support_directions must be {size} rows of {size}, got {len(rows)} rows")
+        directions = tuple(_finite_numbers(row, "wx_support_directions") for row in rows)
+        if any(len(row) != size for row in directions):
+            raise ValueError(f"wx_support_directions must be {size} rows of {size}")
+        object.__setattr__(self, "certification_context", context)
+        object.__setattr__(self, "mdn_alpha", alpha)
+        object.__setattr__(self, "wx_support_directions", directions)
+        object.__setattr__(self, "wx_support_values", values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "certification_context": list(self.certification_context),
+            "mdn_alpha": list(self.mdn_alpha),
+            "wx_support_directions": [list(row) for row in self.wx_support_directions],
+            "wx_support_values": list(self.wx_support_values),
+        }
+
+
+@dataclass(frozen=True)
 class SkillEvidence:
     """SubRep-owned evidence for one locally admitted recommendation option."""
 
@@ -197,9 +336,13 @@ class SkillEvidence:
     epsilon: float
     weight_region_type: str
     evidence_label: str = "OBSERVED"
+    provenance: CertificateProvenance | None = None
+    weight_region: CertifiedWeightRegion | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "skill_id", _non_empty(self.skill_id, "skill_id"))
+        if self.provenance is not None and not isinstance(self.provenance, CertificateProvenance):
+            raise ValueError("provenance must be a CertificateProvenance or None")
         object.__setattr__(self, "score", _finite(self.score, "score"))
         object.__setattr__(self, "delta_r", _finite(self.delta_r, "delta_r"))
         gate_type = _non_empty(self.gate_type, "gate_type").upper()
@@ -234,11 +377,28 @@ class SkillEvidence:
         if not deltas:
             raise ValueError("objective_deltas must not be empty")
         object.__setattr__(self, "objective_deltas", MappingProxyType(deltas))
+        self._check_weight_region()
 
         label = _non_empty(self.evidence_label, "evidence_label").upper()
         if label not in VALID_EVIDENCE_LABELS:
             raise ValueError(f"evidence_label must be one of {VALID_EVIDENCE_LABELS}")
         object.__setattr__(self, "evidence_label", label)
+
+    def _check_weight_region(self) -> None:
+        """An MDN_WX certificate holds only on its region, so its evidence must carry it."""
+
+        region = self.weight_region
+        if region is not None and not isinstance(region, CertifiedWeightRegion):
+            raise ValueError("weight_region must be a CertifiedWeightRegion or None")
+        if self.weight_region_type == "MDN_WX" and region is None:
+            raise ValueError(f"MDN_WX skill {self.skill_id!r} needs its weight_region")
+        if self.weight_region_type == "FULL_SIMPLEX" and region is not None:
+            raise ValueError(f"FULL_SIMPLEX skill {self.skill_id!r} cannot have a weight_region")
+        if region is not None and len(region.wx_support_values) != len(self.objective_deltas):
+            raise ValueError(
+                f"weight_region has {len(region.wx_support_values)} objectives but "
+                f"{self.skill_id!r} has {len(self.objective_deltas)}"
+            )
 
 
 @dataclass(frozen=True)
@@ -394,6 +554,10 @@ class RecommendationRequest:
     subrep_decision: SubRepDecision | None = None
     exclusions: tuple[SkillExclusion, ...] = ()
     evidence_label: str = "OBSERVED"
+    # What the user asked for, and what is taken as true without being measured or
+    # required. SubRep's caller assigns each item to one of the two; the model never does.
+    user_requirements: Mapping[str, Any] = field(default_factory=dict)
+    assumptions: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = REQUEST_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -411,6 +575,21 @@ class RecommendationRequest:
         task_context = _thaw_json(self.task_context)
         _json_safe(task_context, "task_context")
         object.__setattr__(self, "task_context", _freeze_json(task_context))
+        seen_context_ids: set[str] = set()
+        for group in ("user_requirements", "assumptions"):
+            items = getattr(self, group)
+            if not isinstance(items, Mapping):
+                raise ValueError(f"{group} must be a mapping")
+            for item_id in items:
+                _context_item_id(item_id, group)
+                if item_id in seen_context_ids:
+                    raise ValueError(
+                        f"context item {item_id!r} cannot be both a user requirement and an assumption"
+                    )
+                seen_context_ids.add(item_id)
+            values = _thaw_json(items)
+            _json_safe(values, group)
+            object.__setattr__(self, group, _freeze_json(values))
 
         if not isinstance(self.risk_budget, RiskBudget):
             raise ValueError("risk_budget must be a RiskBudget")
@@ -532,11 +711,59 @@ class RecommendationRequest:
                         "certificate_admission_margin": skill.admission_margin,
                         "epsilon": skill.epsilon,
                         "weight_region_type": skill.weight_region_type,
+                        **(skill.weight_region.to_dict() if skill.weight_region else {}),
                     }
                     for skill in self.admitted_skills
                 },
             },
+            "certified_alternatives": self.certified_alternatives(),
+            "context": {
+                "certificate_records": {
+                    skill.skill_id: asdict(skill.provenance)
+                    for skill in self.admitted_skills
+                    if skill.provenance is not None
+                },
+                "user_requirements": _thaw_json(self.user_requirements),
+                "assumptions": _thaw_json(self.assumptions),
+            },
             "evidence_label": self.evidence_label,
+        }
+
+    def certified_alternatives(self) -> dict[str, Any]:
+        """Conditions under which a lower-ranked admitted skill would outscore the selection.
+
+        They are derived from this request alone, so they cannot disagree with it, and they
+        are advisory: the selection never changes.
+        """
+
+        decision = self.subrep_decision
+        weights = {item.objective_id: item.weight for item in self.objective_weights}
+        terms = {
+            skill.skill_id: SkillTerms(
+                skill.skill_id, skill.delta_r, skill.objective_deltas, skill.weight_region_type
+            )
+            for skill in self.admitted_skills
+        }
+        conditions = (
+            {}
+            if decision.abstain
+            else alternative_conditions(
+                weights,
+                terms[decision.selected_skill_id],
+                [item for key, item in terms.items() if key != decision.selected_skill_id],
+            )
+        )
+        return {
+            "instruction": (
+                "Advisory only: the SubRep selection is unchanged. Each condition changes "
+                "one objective weight and rescales the other weights in proportion, with the "
+                "risk budget, exclusions and certificates unchanged. At threshold_weight the "
+                "two scores are equal."
+            ),
+            "compared_with": decision.selected_skill_id,
+            "skills": {
+                skill_id: {"conditions": found} for skill_id, found in sorted(conditions.items())
+            },
         }
 
     def valid_evidence_refs(self) -> set[str]:
@@ -567,6 +794,8 @@ class RecommendationRequest:
             "exclusions",
             "explanation_evidence",
             "audit_only_certificate_evidence",
+            "certified_alternatives",
+            "context",
             "evidence_label",
         ):
             visit(payload[root], root)
@@ -735,7 +964,8 @@ class RecommendationOutcome:
     """Adapter outcome; it never represents skill execution.
 
     SubRep's decision is always present, whatever happened to the explanation: ``status``
-    says only whether an explanation was accepted, and ``explanation`` is None otherwise.
+    says only whether an explanation was accepted. ``explanation_available`` states it
+    directly, so a caller never has to infer it from ``explanation`` being None.
     """
 
     request_id: str
@@ -748,11 +978,19 @@ class RecommendationOutcome:
     attempts: tuple[Mapping[str, Any], ...] = ()
     abstain: bool | None = None
     subrep_decision: Mapping[str, Any] | None = None
+    explanation_available: bool = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "request_id", _non_empty(self.request_id, "request_id"))
         if self.status not in VALID_OUTCOME_STATUSES:
             raise ValueError(f"status must be one of {VALID_OUTCOME_STATUSES}")
+        available = self.status in EXPLAINED_OUTCOME_STATUSES
+        if available != (self.explanation is not None):
+            raise ValueError(
+                f"a {self.status!r} outcome must "
+                + ("carry an explanation" if available else "not carry an explanation")
+            )
+        object.__setattr__(self, "explanation_available", available)
         attempts = tuple(dict(item) for item in self.attempts)
         _json_safe(attempts, "attempts")
         object.__setattr__(self, "attempts", attempts)

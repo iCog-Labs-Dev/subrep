@@ -183,6 +183,22 @@ def test_uncovered_weight_region_is_reported_as_runtime_inadmissible(tmp_path):
     assert "not a certification failure" in exclusion.stage_description
 
 
+def test_a_regional_skill_carries_its_certified_region(tmp_path):
+    library = SkillLibrary()
+    _add_wx_skill(library, "regional", 0.1, (0.6, -0.4), (0.8, 0.7))
+
+    request = _build(_service(tmp_path), library, support_values=(0.8, 0.7))
+
+    (skill,) = request.admitted_skills
+    certificate = library.get_skill("regional").certificate
+    assert skill.weight_region.wx_support_values == certificate.wx_support_values
+    assert skill.weight_region.wx_support_directions == certificate.wx_support_directions
+    assert skill.weight_region.mdn_alpha == certificate.mdn_alpha
+    assert skill.weight_region.certification_context == certificate.certification_context
+    evidence = request.to_dict()["audit_only_certificate_evidence"]["skills"]["regional"]
+    assert evidence["wx_support_values"] == [0.8, 0.7]
+
+
 def test_wrong_objective_count_is_not_reported_as_runtime_inadmissible(tmp_path):
     library = SkillLibrary()
     _add_wx_skill(library, "three_objectives", 0.5, (0.2, 0.2, 0.2), (1.0, 1.0, 1.0))
@@ -242,3 +258,26 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
     payload = request.to_dict()["exclusions"][0]
     assert payload["stage"] == "CERTIFICATION"
     assert payload["stage_description"].startswith("Failed the SubRep CDS/PDS")
+
+
+def test_request_carries_each_admitted_skill_certificate_record():
+    scenario = next(item for item in predefined_scenarios() if item.name == "excluded_skill")
+    request = SubRepOmegaRecommendationService(adapter=None).build_request_from_library(
+        **{
+            **scenario.service_arguments(),
+            "user_requirements": {"priority": "safety first"},
+            "assumptions": {"terrain": "flat"},
+        },
+        evidence_label="SYNTHETIC",
+    )
+
+    context = request.to_dict()["context"]
+    record = context["certificate_records"]["skill_safety"]
+
+    assert record["environment"] == "synthetic_recommendation_review"
+    assert record["baseline_id"] == "synthetic_baseline"
+    assert (record["seed"], record["gamma"], record["episode_length"]) == (2026, 1.0, 1)
+    # The operator-excluded skill was never admitted, so it has no record here.
+    assert set(context["certificate_records"]) == {"skill_safety"}
+    assert context["user_requirements"] == {"priority": "safety first"}
+    assert context["assumptions"] == {"terrain": "flat"}
