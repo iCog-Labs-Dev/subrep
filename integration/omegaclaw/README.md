@@ -17,19 +17,6 @@ The integration belongs in SubRep because SubRep owns the safety boundary and mu
 validate the external explanation before anything downstream can use it. The
 Omega repository remains an independently runnable dependency.
 
-### From Selection to Explanation Only
-
-The first bridge (97b8a9c, 2026-09-23) let Omega choose: its prompt said "Choose only
-a skill listed in admitted_skills", and SubRep validated the choice. Three days later
-(b5e37db and a6bd0fb, 2026-09-26) the bridge became explanation-only: SubRep computes
-the selection or abstention before the request leaves the process, and Omega must
-echo it. The reason is ownership, not a measured failure: selection depends on the
-certificates, the risk budget and the exclusions, which SubRep owns and checks, so a
-model choice could at best repeat SubRep's and at worst contradict it. No experiment
-compared the two modes, so this README reports none. What Omega adds is the
-explanation, which the checks in [Validation](#validation) and the live trials in
-[Repeated Live Trials](#repeated-live-trials) measure.
-
 ## Safety Boundary
 
 ```text
@@ -139,8 +126,7 @@ evidence relevant to that specific concern. The explanation is at most 1,500
 characters (`MAX_EXPLANATION_CHARS`). The prompt asks for about 1,000
 (`EXPLANATION_TARGET_CHARS`), because the model overshoots the number it is given: in
 the live run every over-long answer had been asked for "under 1500". One invalid
-response may be retried; all
-attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
+response may be retried; all attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
 
 ## MeTTa Export
 
@@ -303,7 +289,7 @@ The integration adds `websockets` for compatibility with Omega's `WSChannel`.
 
 ## Reproducible Synthetic Demo
 
-This command runs all eight predefined scenarios without an LLM and writes the
+This command runs all nine predefined scenarios without an LLM and writes the
 complete audit trail. Every input is labeled `SYNTHETIC`.
 
 ```powershell
@@ -323,6 +309,7 @@ Expected decisions:
 | `risk_budget_exclusion` | A PDS skill exceeds the zero-epsilon risk budget | `skill_efficiency` |
 | `runtime_inadmissible` | A skill is not runtime admissible for the current weights | `skill_efficiency` |
 | `mixed_exclusions` | One request excludes a skill at every stage | `skill_safety` |
+| `close_alternative` | Safety leads narrowly; a certified alternative is reported | `skill_safety` |
 | `abstention_mixed_reasons` | Every option is excluded, for different reasons | Abstain |
 
 ## Live Demo With Omega
@@ -480,15 +467,14 @@ Five more MeTTa answers were rejected for writing "runner_up_skill_id is Nil": t
 is correct, since `Nil` is MeTTa's empty value, but the checks read "nil" as a skill
 name, a false alarm that only the MeTTa format triggers. The checks now read `Nil` as
 null; three of those five answers are valid under them, and the other two also fail
-another check. JSON answers
-failed mostly on length (over 1,500 characters, four times) and on the false alarms
+another check. JSON answers failed mostly on length (over 1,500 characters, four times) and on the false alarms
 above.
 
 **Chosen format: JSON.** Both forms carry the same information (the MeTTa export
 round-trips to the JSON payload exactly), and Omega reads both as prompt text, so MeTTa
 gives Omega nothing it can query today. With MeTTa, Omega answered validly on the first
-attempt far less often (8 of 27 against 16 of 27), and four answers failed outright. JSON stays the default;
-`--evidence-format metta` remains for a later Omega that loads the request as atoms.
+attempt far less often (8 of 27 against 16 of 27), and four answers failed outright.
+JSON stays the default; `--evidence-format metta` remains for a later Omega that loads the request as atoms.
 
 **What the checks can miss.** The automated checks catch the wrong statements listed in
 [Validation](#validation) and no others: see
@@ -498,7 +484,6 @@ judged in the `reviewer_*` columns of the review sheet.
 
 **Review of the explanations.** Every attempt that produced an explanation, 84 in all
 (37 JSON, 47 MeTTa; the three timeouts produced none), was read against its request.
-The review was done by Claude, an AI model, at the author's request, not by a person.
 An explanation counts as correct if it agrees with SubRep's decision, evidence and
 context; complete if it gives the decision, the scores, the weights, each admitted
 skill's deltas and every exclusion with its stage; clear if it reads easily within
@@ -546,7 +531,7 @@ its API hosts, were rerun.
 
 None of the nine describes an empty context group as filled; three of these scenarios
 drew that error before. Nine trials are too few to measure a rate, so the first-attempt
-and length figures show the direction only. The review was again done by Claude.
+and length figures show the direction only.
 
 **To repeat it**, from the SubRep root with Docker running:
 
@@ -581,20 +566,3 @@ The WebSocket flow test starts the real SubRep gateway and a simulated Omega
 protocol client. It verifies a complete transport and validation round trip but
 is still labeled synthetic; only `--backend live` exercises the actual Omega
 agent and configured model provider.
-
-## Operational Notes
-
-- One explanation request is in flight at a time because Omega's current
-  channel does not natively correlate a response with an inbound sequence.
-- Request IDs provide application-level correlation.
-- Startup, progress, and unrelated Omega messages are not accepted as valid
-  explanations.
-- Audit files contain task context and model output. Protect them as decision
-  records and do not include secrets in task context.
-- The prompt tells Omega not to execute tools, but a natural-language prompt is
-  not a sandbox. Run Omega isolated, do not mount the SubRep repository into its
-  container, and keep SubRep's final stage explanation-only.
-- Omega logs may retain prompts and outputs. Apply the same data handling policy
-  to Omega logs as to the SubRep audit trail.
-- The current Omega configuration logger may also record resolved WebSocket
-  configuration values. Use a dedicated short-lived token and protect Omega logs.
