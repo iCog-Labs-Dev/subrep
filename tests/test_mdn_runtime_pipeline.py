@@ -346,9 +346,18 @@ def test_cvar_alone_decides_through_use_cvar(monkeypatch):
 
     assert admitted.skill_id == "cvar_only"
     assert admitted.is_certified is True
+    # The record keeps the pipeline's base gate; the result records the route.
     assert admitted.gate_type == "PDS"
-    # On this route the margin is the base gate's, so it can be negative.
-    assert admitted.admission_margin == pytest.approx(-0.5)
+    result = pipeline.get_certification_result(
+        context=np.array([0.1] * 8, dtype=np.float32), skill_id="cvar_only"
+    )
+    assert result.admission_route == "CVAR"
+    # A CVaR-only admission carries its CVaR value as its margin, and the base
+    # gate's own (negative) margin as base_margin.
+    assert admitted.admission_margin == pytest.approx(result.cvar_value)
+    assert result.cvar_value > 0.0
+    assert result.base_margin == pytest.approx(-0.5)
+    assert result.cvar_seed is not None, "a seed is recorded even without cvar_seed"
     assert rejected.skill_id == "pds_only"
     assert rejected.is_certified is False
 

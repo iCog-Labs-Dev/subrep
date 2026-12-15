@@ -142,6 +142,8 @@ def demo_argv(settings: Dict[str, Any], offset: int, fixed: bool) -> List[str]:
     seeds = evaluation_seeds(settings)
     scales = settings["appraisal_scales"]
     argv = [
+        # The direct mapping: this evaluation compares MetaMo's own weights and budgets.
+        "--mode", "direct",
         "--steps", str(len(seeds)), "--seed", str(seeds[0]),
         "--candidates", settings["candidates"], "--epsilon-scale", "on", "--risk", settings["risk"],
         "--appraisal-scales", f"{float(scales['payoff'])!r},{float(scales['motive'])!r}",

@@ -92,7 +92,7 @@ def run_demo(name: str, args: List[str]) -> Tuple[Dict[str, Any], np.ndarray]:
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             code = lunar_demo.main(
-                ["--steps", str(STEPS), "--seed", str(SEED), *args, "--json-out", str(path)]
+                ["--mode", "direct", "--steps", str(STEPS), "--seed", str(SEED), *args, "--json-out", str(path)]
             )
     finally:
         lunar_demo.make_lunar_lander_governor = real

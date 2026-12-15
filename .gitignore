@@ -21,12 +21,16 @@ data/safety_gymnasium_rollouts_seed42_ctx100/
 data/safety_gymnasium_rollouts_seed43_ctx100/
 data/safety_gymnasium_rollouts_seed44_ctx100/
 data/safety_gymnasium_rollouts*_lagrangian/
+# MetaMo-conditioned MDN: episode caches and collected rows
+# (experiments/lunar_lander_mdn/README.md says how to regenerate them)
+data/lunar_lander_mdn/
 # Trained model weights (run train_generator locally to regenerate)
 models/*
 !models/pilot_ppo.pt
 !models/mission_pilot_ppo.pt
 !models/lunar_mdn.pth
 !models/lunar_beacon_mdn.pth
+!models/lunar_metamo_mdn.pth
 # Generated training plots
 plots/
 data/library.json
