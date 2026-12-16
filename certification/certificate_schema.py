@@ -12,13 +12,23 @@ from datetime import datetime
 from math import isfinite
 from typing import Any
 
-_VALID_GATE_TYPES = {"CDS", "PDS"}
+_VALID_GATE_TYPES = {"CDS", "PDS", "CVAR"}
 _VALID_WEIGHT_REGION_TYPES = {"FULL_SIMPLEX", "MDN_WX"}
 _MDN_AUDIT_FIELDS = (
     "certification_context",
     "mdn_alpha",
     "wx_support_directions",
     "wx_support_values",
+)
+# The evidence a CVAR certificate carries so its CVaR value can be computed
+# again: the tail level, the sample count and seed, the value itself, and the
+# base gate's own (failing) margin. Present on CVAR certificates only.
+CVAR_EVIDENCE_FIELDS = (
+    "cvar_value",
+    "cvar_confidence",
+    "cvar_samples",
+    "cvar_seed",
+    "base_margin",
 )
 
 @dataclass(frozen=True)
@@ -31,6 +41,13 @@ class Certificate:
     - certification metrics (`delta_r`, `delta_n`, `admission_margin`, `epsilon`)
     - auditability fields (`timestamp`, `seed`, `gamma`, `baseline_id`)
     - metadata (`environment`, `episode_length`, `version`)
+
+    `gate_type` names the gate that admitted the skill: CDS, PDS, or CVAR for a
+    skill CVaR admitted after the base gate failed. A CVAR certificate is
+    issued under the MDN's distribution, so it is an MDN_WX certificate with
+    `mdn_alpha`, and carries the CVaR evidence (`CVAR_EVIDENCE_FIELDS`). Its
+    `admission_margin` is its CVaR value; `epsilon` is the base gate's budget
+    and `base_margin` that gate's own margin.
     """
 
     skill_id: str
@@ -51,6 +68,11 @@ class Certificate:
     mdn_alpha: tuple[float, ...] | None = None
     wx_support_directions: tuple[tuple[float, ...], ...] | None = None
     wx_support_values: tuple[float, ...] | None = None
+    cvar_value: float | None = None
+    cvar_confidence: float | None = None
+    cvar_samples: int | None = None
+    cvar_seed: int | None = None
+    base_margin: float | None = None
 
     def __post_init__(self) -> None:
         # Normalize gate labels once so downstream query logic is consistent.
@@ -119,6 +141,13 @@ class Certificate:
         else:
             validate_mdn_certificate(self)
 
+        if gate_type == "CVAR":
+            validate_cvar_certificate(self)
+        else:
+            for field in CVAR_EVIDENCE_FIELDS:
+                if getattr(self, field) is not None:
+                    raise ValueError(f"{gate_type} certificates must have {field} == None")
+
     def to_dict(self) -> dict[str, Any]:
         """Convert certificate to a JSON/MeTTA serialization-ready dictionary."""
         return {
@@ -140,6 +169,15 @@ class Certificate:
             "mdn_alpha": _optional_vector_to_list(self.mdn_alpha),
             "wx_support_directions": _optional_matrix_to_list(self.wx_support_directions),
             "wx_support_values": _optional_vector_to_list(self.wx_support_values),
+            # The CVaR evidence only on CVAR certificates, so other
+            # certificates serialise exactly as before.
+            **({
+                "cvar_value": float(self.cvar_value),
+                "cvar_confidence": float(self.cvar_confidence),
+                "cvar_samples": int(self.cvar_samples),
+                "cvar_seed": int(self.cvar_seed),
+                "base_margin": None if self.base_margin is None else float(self.base_margin),
+            } if self.gate_type == "CVAR" else {}),
         }
 
     @classmethod
@@ -151,6 +189,8 @@ class Certificate:
         data.setdefault("mdn_alpha", None)
         data.setdefault("wx_support_directions", None)
         data.setdefault("wx_support_values", None)
+        for field in CVAR_EVIDENCE_FIELDS:
+            data.setdefault(field, None)
         return cls(**data)
 
     @staticmethod
@@ -247,6 +287,43 @@ def validate_mdn_certificate(cert: Certificate) -> None:
     object.__setattr__(cert, "mdn_alpha", alpha)
     object.__setattr__(cert, "wx_support_directions", directions)
     object.__setattr__(cert, "wx_support_values", values)
+
+
+def validate_cvar_certificate(cert: Certificate) -> None:
+    """Check the evidence a CVAR certificate needs to be checked again.
+
+    It must be issued under the MDN's distribution (MDN_WX, with mdn_alpha),
+    and carry a CVaR value equal to its margin and >= 0, a tail level in
+    (0, 1], at least 10 samples, a non-negative integer seed, and a finite
+    base-gate margin when one is given.
+    """
+    if cert.weight_region_type != "MDN_WX":
+        raise ValueError("CVAR certificates must be MDN_WX certificates, with mdn_alpha")
+    missing = [f for f in ("cvar_value", "cvar_confidence", "cvar_samples", "cvar_seed") if getattr(cert, f) is None]
+    if missing:
+        raise ValueError(f"CVAR certificates must have {missing}")
+    value = float(cert.cvar_value)
+    if not isfinite(value) or value < 0.0:
+        raise ValueError(f"cvar_value must be finite and >= 0, got {cert.cvar_value}")
+    if value != float(cert.admission_margin):
+        raise ValueError("a CVAR certificate's admission_margin must equal its cvar_value")
+    confidence = float(cert.cvar_confidence)
+    if not (0.0 < confidence <= 1.0):
+        raise ValueError(f"cvar_confidence must be in (0, 1], got {cert.cvar_confidence}")
+    for field in ("cvar_samples", "cvar_seed"):
+        value_int = getattr(cert, field)
+        if not isinstance(value_int, int) or isinstance(value_int, bool):
+            raise ValueError(f"{field} must be an int, got {type(value_int).__name__}")
+    if cert.cvar_samples < 10:
+        raise ValueError(f"cvar_samples must be >= 10, got {cert.cvar_samples}")
+    if cert.cvar_seed < 0:
+        raise ValueError(f"cvar_seed must be >= 0, got {cert.cvar_seed}")
+    if cert.base_margin is not None and not isfinite(float(cert.base_margin)):
+        raise ValueError("base_margin must be finite")
+    object.__setattr__(cert, "cvar_value", value)
+    object.__setattr__(cert, "cvar_confidence", confidence)
+    if cert.base_margin is not None:
+        object.__setattr__(cert, "base_margin", float(cert.base_margin))
 
 
 def _finite_vector(

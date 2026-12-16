@@ -46,6 +46,7 @@ def _import_metamo() -> dict:
     ensure_metamo_on_path()
 
     from category.bimonad import MetaMoPseudoBimonad  # noqa: E402
+    from core import config as metamo_config  # noqa: E402
     from core.config import (  # noqa: E402
         M_APPROACH,
         M_SECURING,
@@ -69,8 +70,50 @@ def _import_metamo() -> dict:
         "M_APPROACH": M_APPROACH,
         "M_SECURING": M_SECURING,
         "M_THRESHOLD": M_THRESHOLD,
+        # Feature names in MetaMo's own index order (core/config.py:1-7).
+        "GOAL_NAMES": _names_by_index(metamo_config, GOAL_INDEX_NAMES, NUM_GOALS),
+        "MODULATOR_NAMES": _names_by_index(metamo_config, MODULATOR_INDEX_NAMES, NUM_MODULATORS),
     }
     return _metamo
+
+
+# MetaMo's index constants and the feature names they get.
+GOAL_INDEX_NAMES = {
+    "G_IND": "individuation",
+    "G_TRANS": "transcendence",
+    "G_HELP": "help",
+    "G_CURIO": "curiosity",
+    "G_NOVEL": "novelty",
+    "G_SELF": "self",
+    "G_ETHIC": "ethical",
+    "G_SOC": "social",
+}
+MODULATOR_INDEX_NAMES = {
+    "M_VALENCE": "valence",
+    "M_AROUSAL": "arousal",
+    "M_APPROACH": "approach",
+    "M_RESOLUTION": "resolution",
+    "M_THRESHOLD": "threshold",
+    "M_SECURING": "securing",
+}
+FEEDBACK_NAMES = (
+    "feedback_novelty",
+    "feedback_conduciveness",
+    "feedback_risk",
+    "feedback_effort",
+    "feedback_admitted",
+    "has_feedback",
+)
+
+
+def _names_by_index(config: Any, index_names: dict, count: int) -> tuple:
+    """Names ordered by MetaMo's own index constants; refuses gaps or a changed count."""
+    names: List[Optional[str]] = [None] * int(count)
+    for constant, name in index_names.items():
+        names[int(getattr(config, constant))] = name
+    if any(name is None for name in names):
+        raise ValueError(f"MetaMo index constants do not cover all {count} entries: {names}")
+    return tuple(names)
 
 
 def default_goal_vector(num_goals: int) -> np.ndarray:
@@ -172,6 +215,7 @@ class MetaMoGovernor:
         )
         self._last_action: Optional[Any] = None
         self._last_stimulus: Optional[StimulusValues] = None
+        self._last_admitted: Optional[bool] = None
 
     # -- introspection -----------------------------------------------------
 
@@ -202,6 +246,45 @@ class MetaMoGovernor:
             "threshold": float(m[mm["M_THRESHOLD"]]),
             "approach": float(m[mm["M_APPROACH"]]),
         }
+
+    def context_features(self) -> tuple:
+        """MetaMo's state as named numbers, for a model conditioned on it.
+
+        Returns (names, values): the goals G and modulators M in MetaMo's own
+        order, then the last outcome as MetaMo appraised it (novelty,
+        conduciveness, risk, effort), whether that outcome's skill was
+        admitted, and `has_feedback`. Before the first step there is no
+        outcome: the feedback values are 0 and `has_feedback` is 0.
+
+        Everything here is known before the next decision: `step()` is the
+        only thing that changes it, and it runs after the selected skill flies.
+        """
+        mm = self._mm
+        names = (
+            tuple(f"goal_{name}" for name in mm["GOAL_NAMES"])
+            + tuple(f"modulator_{name}" for name in mm["MODULATOR_NAMES"])
+            + FEEDBACK_NAMES
+        )
+        stimulus = self._last_stimulus
+        if stimulus is None:
+            feedback = [0.0] * len(FEEDBACK_NAMES)
+        else:
+            feedback = [
+                float(stimulus.novelty),
+                float(stimulus.conduciveness),
+                float(stimulus.risk),
+                float(stimulus.effort),
+                1.0 if self._last_admitted else 0.0,
+                1.0,
+            ]
+        values = np.concatenate(
+            [
+                np.asarray(self._state.G, dtype=np.float64).reshape(-1),
+                np.asarray(self._state.M, dtype=np.float64).reshape(-1),
+                np.asarray(feedback, dtype=np.float64),
+            ]
+        )
+        return names, values
 
     # -- the protocol ------------------------------------------------------
 
@@ -239,6 +322,7 @@ class MetaMoGovernor:
             motive_scale=self._motive_scale,
         )
         self._last_stimulus = values
+        self._last_admitted = bool(outcome.admitted)
         stimulus = mm["Stimulus"](
             novelty=values.novelty,
             conduciveness=values.conduciveness,
@@ -307,6 +391,7 @@ class FakeGovernor:
         signals: Sequence[GovernorSignal],
         *,
         repeat_last: bool = True,
+        features: Optional[Sequence[Any]] = None,
     ) -> None:
         if not signals:
             raise ValueError("FakeGovernor requires at least one signal")
@@ -314,6 +399,8 @@ class FakeGovernor:
         self._repeat_last = repeat_last
         self._index = 0
         self.observed: List[SkillOutcome] = []
+        # Optional scripted (names, values) per step, indexed like the signals.
+        self._features = None if features is None else list(features)
 
     @property
     def num_objectives(self) -> int:
@@ -321,6 +408,13 @@ class FakeGovernor:
 
     def signal(self) -> GovernorSignal:
         return self._signals[min(self._index, len(self._signals) - 1)]
+
+    def context_features(self) -> tuple:
+        """The scripted (names, values) for this step, when features were given."""
+        if self._features is None:
+            raise AttributeError("this FakeGovernor was given no context features")
+        names, values = self._features[min(self._index, len(self._features) - 1)]
+        return tuple(names), np.asarray(values, dtype=np.float64)
 
     def step(self, outcome: SkillOutcome) -> GovernorSignal:
         self.observed.append(outcome)

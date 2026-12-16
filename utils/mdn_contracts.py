@@ -11,7 +11,9 @@ import numpy as np
 from utils.cone_utils import validate_simplex_weights
 
 
-_VALID_GATE_TYPES = {"CDS", "PDS"}
+# CVAR is the gate of a stored CVaR certificate reused by a selector
+# (certification/certificate_schema.py); the pipeline's own gate stays CDS or PDS.
+_VALID_GATE_TYPES = {"CDS", "PDS", "CVAR"}
 
 
 @dataclass(frozen=True)

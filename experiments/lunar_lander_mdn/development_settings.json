@@ -1,0 +1,42 @@
+{
+  "purpose": "train the MetaMo-conditioned MDN and develop the comparison on development starts only; never frozen, and never runs the final starts",
+  "candidates": "tradeoff",
+  "appraisal_scales": {"payoff": 114.28571428571429, "motive": 232.1555734361921},
+  "risk": "task",
+  "epsilon_scale": {"unit": 300.9, "payoff_floor": 0.0},
+  "torch_seed": 1,
+  "cvar_samples": 1000,
+  "held_out_execution_offset": 10000,
+  "sequence_length": 10,
+  "seeds": {
+    "training": [100000, 100399],
+    "validation": [200000, 200099],
+    "final": [300000, 300299]
+  },
+  "regimes": {
+    "natural": {},
+    "varied_goals": {"goal_jitter": 0.2},
+    "sustained_caution": {"forced_noop_steps": 5},
+    "recovery": {"forced_noop_steps": 3}
+  },
+  "regime_seed": 0,
+  "training": {
+    "hidden_dim": 64,
+    "learning_rate": 0.003,
+    "max_epochs": 3000,
+    "patience": 300,
+    "seed": 0,
+    "lambdas": [0.0, 0.25, 0.5],
+    "kappas": [20.0, 50.0, 100.0],
+    "lattice_step": 0.001
+  },
+  "selection_rule": "For each (lambda, kappa), train on the training rows with early stopping on the validation rows' loss, then run the mdn arm over the validation sequences, held-out. Drop any pair that fails the coverage thresholds. Keep the highest held-out landed rate; ties go to the lower mean flown fuel use, then to the smaller kappa.",
+  "coverage": {"metamo_inside_region_min": 0.9, "refusal_rate_max": 0.1},
+  "checkpoint": "models/lunar_metamo_mdn.pth",
+  "arms": ["direct", "mdn", "mdn_full_simplex", "mdn_selection", "fixed"],
+  "primary_comparison": ["mdn", "direct"],
+  "secondary_comparison": ["mdn", "mdn_full_simplex"],
+  "fixed_signal": {"weights": [0.6324768113161516, 0.3675231886838483], "epsilon": 0.1, "alpha": 0.1},
+  "comparison_split": "validation",
+  "data_dir": "data/lunar_lander_mdn"
+}

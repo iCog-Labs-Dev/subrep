@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from certification.certificate_schema import Certificate
 from library.skill_library import SkillLibrary
 from library.skill_metadata import SkillEntry
 
@@ -15,6 +16,8 @@ from .adapter import OmegaRecommendationAdapter
 from .contracts import (
     CERTIFICATION_STAGE,
     OPERATOR_STAGE,
+    CertificateProvenance,
+    CertifiedWeightRegion,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -45,6 +48,8 @@ class SubRepOmegaRecommendationService:
         support_values: np.ndarray | None = None,
         evidence_label: str = "OBSERVED",
         request_id: str | None = None,
+        user_requirements: Mapping[str, Any] | None = None,
+        assumptions: Mapping[str, Any] | None = None,
     ) -> RecommendationOutcome:
         request = self.build_request_from_library(
             task_context=task_context,
@@ -57,6 +62,8 @@ class SubRepOmegaRecommendationService:
             support_values=support_values,
             evidence_label=evidence_label,
             request_id=request_id,
+            user_requirements=user_requirements,
+            assumptions=assumptions,
         )
         return self.adapter.recommend(request)
 
@@ -73,6 +80,8 @@ class SubRepOmegaRecommendationService:
         support_values: np.ndarray | None = None,
         evidence_label: str = "OBSERVED",
         request_id: str | None = None,
+        user_requirements: Mapping[str, Any] | None = None,
+        assumptions: Mapping[str, Any] | None = None,
     ) -> RecommendationRequest:
         """Build the exact validated snapshot used by every recommendation path."""
 
@@ -136,6 +145,8 @@ class SubRepOmegaRecommendationService:
             admitted_skills=tuple(sorted(candidates, key=lambda item: item.skill_id)),
             exclusions=tuple(sorted(final_exclusions.values(), key=lambda item: item.skill_id)),
             evidence_label=evidence_label,
+            user_requirements=dict(user_requirements or {}),
+            assumptions=dict(assumptions or {}),
         )
 
 
@@ -243,4 +254,33 @@ def _skill_evidence(
         epsilon=float(entry.epsilon),
         weight_region_type=entry.weight_region_type,
         evidence_label=evidence_label,
+        provenance=_provenance(entry.certificate),
+        weight_region=_weight_region(entry.certificate),
+    )
+
+
+def _weight_region(certificate: Certificate) -> CertifiedWeightRegion | None:
+    """Copy the region an MDN_WX certificate holds on; a FULL_SIMPLEX one has none."""
+
+    if certificate.weight_region_type != "MDN_WX":
+        return None
+    return CertifiedWeightRegion(
+        certification_context=certificate.certification_context,
+        mdn_alpha=certificate.mdn_alpha,
+        wx_support_directions=certificate.wx_support_directions,
+        wx_support_values=certificate.wx_support_values,
+    )
+
+
+def _provenance(certificate: Certificate) -> CertificateProvenance:
+    """Copy the certificate's record of where and how the skill was certified."""
+
+    return CertificateProvenance(
+        environment=certificate.environment,
+        baseline_id=certificate.baseline_id,
+        episode_length=int(certificate.episode_length),
+        seed=int(certificate.seed),
+        gamma=float(certificate.gamma),
+        timestamp=certificate.timestamp,
+        version=certificate.version,
     )

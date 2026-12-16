@@ -136,15 +136,27 @@ class MDNRuntimeSelector:
         self,
         observation: np.ndarray,
         skill_library: SkillLibrary,
+        *,
+        cvar_tail_level: Optional[float] = None,
     ) -> SelectionResult:
-        """Run MDN inference and select from stored, admissible SkillLibrary entries."""
+        """Run MDN inference and select from stored, admissible SkillLibrary entries.
+
+        The library check gets the MDN's current priority distribution and
+        `cvar_tail_level`, the current risk level, so a stored CVaR skill is
+        reused only while its CVaR is still >= 0 under them. A library that
+        holds a CVaR skill needs `cvar_tail_level`: without it, this raises
+        rather than judge the skill at the level it was certified under.
+        """
         obs = self._validate_observation(observation)
+        _require_tail_level(skill_library, cvar_tail_level)
         alpha_np, support_np, weights = self._infer_mdn(obs)
         support_directions = make_basis_query_directions(len(support_np))
         admissible_entries = skill_library.query_admissible(
             current_weight=weights,
             support_directions=support_directions,
             support_values=support_np,
+            mdn_alpha=alpha_np,
+            cvar_confidence=cvar_tail_level,
         )
         if not admissible_entries:
             raise ValueError("select_from_library() requires at least one admissible stored skill")
@@ -238,6 +250,15 @@ def _candidate_record_from_entry(entry: SkillEntry) -> CandidateSkillRecord:
         epsilon=entry.epsilon,
         baseline_id=entry.certificate.baseline_id,
     )
+
+
+def _require_tail_level(skill_library: SkillLibrary, cvar_tail_level: Optional[float]) -> None:
+    """Refuse to judge stored CVaR skills without the current risk level."""
+    if cvar_tail_level is None and skill_library.has_cvar_skills():
+        raise ValueError(
+            "the library holds CVaR skills, so selection needs the current risk level: "
+            "pass cvar_tail_level (the CVaR tail level in force now)"
+        )
 
 
 def _validate_loaded_model_shape(

@@ -239,8 +239,11 @@ in `tests/test_lunar_lander_rollout.py`;
 | `stimulus.py` | no | outcome → appraisal inputs |
 | `epsilon_scale.py` | no | optional: ε → PDS tolerance ε·U, plus the task-failure guard |
 | `controller.py` | no | per-step orchestration, torch seeding |
+| `mdn_context.py` | no | ψ: the observation plus the governor's named state, checked |
+| `mdn_priorities.py` | no | the MetaMo-conditioned MDN, its checks and its version `2.0` checkpoint |
+| `mdn_controller.py` | no | the MDN mode, the integration default (see [The MDN mode (default)](#the-mdn-mode-default)), and `build_metamo_controller` for either mode |
 | `_loader.py` | path only | locates the MetaMo checkout |
-| `governor.py` | **yes — only here** | `MetaMoGovernor`, plus `FakeGovernor` |
+| `governor.py` | **yes — only here** | `MetaMoGovernor` (and its named `context_features()`), plus `FakeGovernor` |
 
 Everything except `governor.py` is testable with no MetaMo present. The import
 in `governor.py` is lazy, so even that module imports cleanly without it.
@@ -436,7 +439,7 @@ Four weight objects meet in the loop, and they answer different questions:
 |---|---|---|
 | w_t | MetaMo (`w_meta`) | selection: which admitted skill runs now |
 | Dirichlet(α_MDN(x)) | the MDN's concentration head at context x | CVaR: the weights a skill must be robust to |
-| the MDN support region {w : wᵢ ≤ sᵢ(x)} | the MDN's support head at x | the weights the MDN considers plausible at x (reported; restricts nothing) |
+| the MDN support region {w : wᵢ ≤ sᵢ(x)} | the MDN's support head at x | the weights the MDN considers plausible at x (reported; restricts nothing, except in the MDN mode below, where PDS certifies over it) |
 | the pipeline's W_x store | the weights certified skills were selected with at x | the PDS and CDS region, when a context recurs |
 
 **The rule.** MetaMo chooses the weights used now; the MDN supplies the
@@ -459,6 +462,118 @@ objectives.
 or CVaR is in use, whether w_t is inside (`w_t_inside_mdn_region`). A step
 outside the region changes no verdict: the configured gates decide as they
 would anyway.
+
+## The MDN mode (default)
+
+SubRep decides with the distribution of an MDN conditioned on MetaMo's state.
+After the comparison was reviewed this became the integration's default, wherever
+a trained conditioned MDN exists: on MO-LunarLander,
+`demo/run_lunar_lander_metamo.py` runs it unless given `--mode direct`. The
+comparison itself found no measurable difference from the direct mapping
+(`docs/lunar_lander_mdn_comparison.md`). The direct mapping above stays
+available:
+- `--mode direct` on the demo;
+- `build_metamo_controller(mode="direct", pipeline=...)` in code.
+
+The Minecraft-stub demo stays on the direct mapping, because no conditioned MDN
+exists for its six objectives. MetaMo still owns the motivational update and both
+risk budgets; SubRep still owns certification and the final selection.
+
+**What the MDN mode needs:**
+- a MetaMo-conditioned MDN checkpoint, by default `models/lunar_metamo_mdn.pth`
+  (`--mdn-checkpoint`): version `2.0`, Safety/Fuel, and the governor's 28 inputs;
+- the setup it was trained with: MetaMo's governor, the epsilon scale on, the
+  task risk, and the training appraisal scales (read from the checkpoint's
+  training settings unless `--appraisal-scales` is given).
+
+**What it refuses:**
+- a missing or incompatible checkpoint stops the run with a usage error naming
+  `--mode direct`. The mode never falls back silently, so a run that says it
+  used the MDN mode always did;
+- options that contradict the mode are refused the same way: `--governor
+  fixed`, `--epsilon-scale off`, `--risk motive`, `--gates`/`--cvar`, and the
+  observation-only `--mdn` side report.
+
+**Inside the mode,** a step whose prediction is refused (point 3 below) runs as
+the direct mapping. It is shown in the `ref` column and counted in the run
+summary.
+
+**The MDN's input, ψ** (`mdn_context.py`): the start observation, then
+MetaMo's goals and modulators in MetaMo's order, then the last outcome as MetaMo
+appraised it (novelty, conduciveness, risk, effort), whether that outcome's
+skill was admitted, and `has_feedback`. The governor names these itself
+(`MetaMoGovernor.context_features()`), so only `governor.py` knows MetaMo's
+names and nothing here fixes a size. ψ is read before certification; the
+governor's state changes only after the selected skill flies, so ψ never
+contains the current step's outcome.
+
+**One step** (`MdnConditionedController`):
+
+1. MetaMo's signal is read; its ε and CVaR tail level are kept.
+2. The MDN predicts a concentration α(ψ) and support values s(ψ). A prediction
+   that breaks the constraints (α positive and finite, sᵢ in [0, 1], Σs ≥ 1)
+   raises.
+3. If the Dirichlet mean lies outside its own region, the prediction is not
+   used: the step runs as the direct mapping (MetaMo's weights, full-simplex
+   PDS, no CVaR) and is recorded as refused. So the weights used to select
+   always lie in the region a PDS approval covers.
+4. Certification: the task-failure guard first, in the bridge, so a task
+   failure never reaches a gate; then the pipeline, with ψ as the MDN's input
+   (`mdn_context=`) and the observation still the certificate key. A skill is
+   admitted when **PDS over the MDN's region** passes (Δr + min over the region
+   of w·Δn ≥ −tolerance, `pds_over_mdn_support`) **or CVaR** over the full
+   Dirichlet passes (tail average ≥ 0 at MetaMo's tail level). Each record's
+   metadata has every gate's verdict (`gate_verdicts`) and the admission
+   route (`admission_route`). A CVaR-only admission is recorded as `CVAR`: its
+   margin is its CVaR value, the failing PDS margin is kept as `base_margin`,
+   and its samples are drawn from a recorded seed, so it converts into a
+   `CVAR` certificate that the skill library can check again exactly. This
+   holds in any pipeline that runs CVaR: without a configured `cvar_seed`, each
+   candidate's seed is drawn from the global torch RNG and recorded.
+5. Selection: the best admitted Δr + w̄·Δn with w̄ the Dirichlet mean, which is
+   the expected score under the distribution.
+6. The flown outcome goes back to MetaMo, appraised with MetaMo's own weights.
+
+**The mode is looser than the direct mapping by design:** the region narrows
+the PDS check, and CVaR is a second way in. CVaR has no tolerance and does not
+move with ε. The comparison measures the two effects apart: `mdn_full_simplex`
+is the same mode with full-simplex PDS, and `mdn_selection` selects by the mean
+with full-simplex PDS and no CVaR. The region never filters CVaR's samples.
+
+**Full simplex means every call.** Without `pds_over_full_simplex`, the
+pipeline checks a start it has seen before against the weights skills were
+already certified under there (the W_x store above), a smaller set, so a skill
+rejected once could pass on a later call with the same outcomes and budget.
+`mdn_full_simplex`, `mdn_selection`, the fallback on refused steps, and the
+experiment's `direct` and `fixed` arms set it, so every call checks every
+weighting. The demo's own pipeline keeps the store, as before.
+
+**Pipeline options** (`utils/mdn_runtime_pipeline.py`, all off by default):
+`mdn_context=` on the certify calls, `pds_over_mdn_support`,
+`pds_over_full_simplex`, `record_gate_verdicts` and `cvar_seed`. With
+`mdn_context`, a stored certificate is also rechecked when the MDN's
+concentration or support for that input changes.
+
+**Reusing stored CVaR skills.** A `CVAR` skill in the skill library holds
+under an MDN distribution, so the MDN selectors
+(`MDNRuntimeSelector.select_from_library`, `SkillSelector.select_by_mdn`) pass
+the current distribution and `cvar_tail_level`, the current risk level, into
+`query_admissible()`. The skill is reused only while its CVaR under them is
+still >= 0. A library holding a CVaR skill needs `cvar_tail_level`; without it
+the selectors raise rather than judge the skill at the level it was certified
+under. `SkillLibrary.load()` rechecks every CVaR skill from its stored evidence
+and refuses a file that no longer holds.
+
+**The checkpoint** is `models/lunar_metamo_mdn.pth`, version `2.0`, with its
+feature names, input normalisation, training settings, metrics, validation
+table, data fingerprint and MetaMo commit. `ContextualMdnPriorities.load`
+refuses any other version, other objectives or other features; goal
+decomposition's loader accepts only `1.0`, so it cannot pick this one up. Goal
+decomposition and the OmegaClaw adapter are unchanged; `priority_source()` gives
+goal decomposition's `PrioritySource` shape for later use.
+
+`docs/mdn_metamo_conditioning.md` describes the training targets, the data and
+how to reproduce the checkpoint.
 
 ## Known limitation: OR semantics + an untrained MDN
 

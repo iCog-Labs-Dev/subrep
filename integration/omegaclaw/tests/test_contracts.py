@@ -8,7 +8,10 @@ from integration.omegaclaw.contracts import (
     EXCLUSION_REASONS,
     EXCLUSION_STAGES,
     AdvisoryConcern,
+    CertificateProvenance,
+    CertifiedWeightRegion,
     ObjectiveWeight,
+    RecommendationOutcome,
     RecommendationRequest,
     RiskBudget,
     SkillEvidence,
@@ -223,3 +226,215 @@ def test_bracket_indexes_in_advisory_evidence_refs_are_stored_dotted():
     concern = AdvisoryConcern("SMALL_SCORE_GAP", "The gap is small.", ["exclusions[0].stage", "a[10].b[2]"])
 
     assert concern.evidence_refs == ("exclusions.0.stage", "a.10.b.2")
+
+
+@pytest.mark.parametrize(
+    ("status", "explanation", "available"),
+    [
+        ("accepted", "SubRep selected safe_skill.", True),
+        ("abstained", "SubRep abstained.", True),
+        ("invalid_response", None, False),
+        ("backend_error", None, False),
+        ("request_error", None, False),
+    ],
+)
+def test_outcome_states_whether_an_explanation_is_available(status, explanation, available):
+    outcome = RecommendationOutcome(request_id="r", status=status, explanation=explanation)
+
+    assert outcome.explanation_available is available
+    assert outcome.to_dict()["explanation_available"] is available
+
+
+@pytest.mark.parametrize(
+    ("status", "explanation"),
+    [
+        ("accepted", None),
+        ("abstained", None),
+        ("invalid_response", "text that was rejected"),
+        ("backend_error", "text with no answer behind it"),
+        ("request_error", "text for a request that was never sent"),
+    ],
+)
+def test_outcome_rejects_an_explanation_that_contradicts_its_status(status, explanation):
+    with pytest.raises(ValueError, match=status):
+        RecommendationOutcome(request_id="r", status=status, explanation=explanation)
+
+
+def _provenance(**changes) -> CertificateProvenance:
+    values = {
+        "environment": "MO-LunarLander-v3",
+        "baseline_id": "idle",
+        "episode_length": 400,
+        "seed": 7,
+        "gamma": 0.99,
+        "timestamp": "2026-12-01T10:00:00+00:00",
+        "version": "1.0",
+    }
+    values.update(changes)
+    return CertificateProvenance(**values)
+
+
+def test_request_sends_the_three_kinds_of_context_apart():
+    request = _request(
+        _skill(provenance=_provenance()),
+        user_requirements={"fuel_limit": "land with at least 20% fuel left"},
+        assumptions={"wind": "calm, as in certification"},
+    )
+
+    context = request.to_dict()["context"]
+
+    assert context["certificate_records"]["safe_skill"]["environment"] == "MO-LunarLander-v3"
+    assert context["certificate_records"]["safe_skill"]["seed"] == 7
+    assert context["user_requirements"] == {"fuel_limit": "land with at least 20% fuel left"}
+    assert context["assumptions"] == {"wind": "calm, as in certification"}
+    refs = request.valid_evidence_refs()
+    assert "context.user_requirements.fuel_limit" in refs
+    assert "context.certificate_records.safe_skill.gamma" in refs
+
+
+def test_request_without_context_sends_empty_groups():
+    context = _request().to_dict()["context"]
+
+    assert context == {"certificate_records": {}, "user_requirements": {}, "assumptions": {}}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"user_requirements": {"a.b": "x"}}, "without dots", id="dotted-id"),
+        pytest.param({"assumptions": {"": "x"}}, "without dots", id="blank-id"),
+        pytest.param({"assumptions": {"wind speed": "x"}}, "identifiers", id="space-in-id"),
+        pytest.param(
+            {"user_requirements": {"wind": "calm"}, "assumptions": {"wind": "calm"}},
+            "both a user requirement and an assumption",
+            id="in-both-groups",
+        ),
+        pytest.param({"assumptions": {"x": float("nan")}}, "assumptions", id="not-json"),
+        pytest.param({"user_requirements": ["fuel"]}, "must be a mapping", id="not-a-mapping"),
+    ],
+)
+def test_request_rejects_invalid_context(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _request(**changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"gamma": 1.5}, "gamma", id="gamma-above-one"),
+        pytest.param({"seed": True}, "seed", id="bool-seed"),
+        pytest.param({"episode_length": 0}, "episode_length", id="no-episodes"),
+        pytest.param({"timestamp": "yesterday"}, "timestamp", id="bad-timestamp"),
+        pytest.param({"environment": " "}, "environment", id="blank-environment"),
+    ],
+)
+def test_provenance_rejects_invalid_values(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _provenance(**changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "path"),
+    [
+        pytest.param({"task_context": {1: "a"}}, "task_context", id="int-key"),
+        pytest.param({"task_context": {1: "a", "b": 2}}, "task_context", id="mixed-keys"),
+        pytest.param({"task_context": {"a": [{None: 1}]}}, r"task_context\.a\.0", id="nested-null-key"),
+        pytest.param({"user_requirements": {"fuel": {2: "x"}}}, r"user_requirements\.fuel", id="requirement"),
+        pytest.param({"assumptions": {"wind": {1.5: "x"}}}, r"assumptions\.wind", id="assumption"),
+    ],
+)
+def test_request_rejects_keys_that_are_not_strings(changes, path):
+    # JSON would turn 1 into "1" (and two such keys into one), MeTTa cannot name a field 1,
+    # and mixed keys cannot be sorted for the prompt or the audit, so the request refuses them.
+    with pytest.raises(ValueError, match=rf"{path} keys must be strings"):
+        _request(**changes)
+
+
+def test_request_accepts_any_string_key():
+    request = _request(task_context={"recent history": [{"a.b": 1, "": None}]})
+
+    assert request.to_dict()["task_context"] == {"recent history": [{"a.b": 1, "": None}]}
+
+
+def _region(**changes) -> CertifiedWeightRegion:
+    values = {
+        "certification_context": (0.25, -1.5, 3.0),
+        "mdn_alpha": (2.0, 6.0),
+        "wx_support_directions": ((1.0, 0.0), (0.0, 1.0)),
+        "wx_support_values": (0.7, 0.6),
+    }
+    values.update(changes)
+    return CertifiedWeightRegion(**values)
+
+
+def test_a_regional_certificate_sends_its_region_as_audit_only_evidence():
+    skill = _skill(weight_region_type="MDN_WX", weight_region=_region())
+
+    evidence = _request(skill).to_dict()["audit_only_certificate_evidence"]["skills"]["safe_skill"]
+
+    assert evidence["weight_region_type"] == "MDN_WX"
+    assert evidence["certification_context"] == [0.25, -1.5, 3.0]
+    assert evidence["mdn_alpha"] == [2.0, 6.0]
+    assert evidence["wx_support_directions"] == [[1.0, 0.0], [0.0, 1.0]]
+    assert evidence["wx_support_values"] == [0.7, 0.6]
+
+
+def test_a_full_simplex_certificate_sends_no_region_fields():
+    evidence = _request().to_dict()["audit_only_certificate_evidence"]["skills"]["safe_skill"]
+
+    assert set(evidence) == {
+        "gate_type", "certificate_admission_margin", "epsilon", "weight_region_type"
+    }
+
+
+def test_a_region_accepts_numpy_values():
+    import numpy as np
+
+    region = _region(
+        mdn_alpha=np.asarray([2.0, 6.0], dtype=np.float32),
+        wx_support_directions=np.eye(2),
+        wx_support_values=np.asarray([0.7, 0.6]),
+    )
+
+    assert region.wx_support_directions == ((1.0, 0.0), (0.0, 1.0))
+    assert all(type(value) is float for value in region.mdn_alpha)
+
+
+def test_a_regional_certificate_without_its_region_is_refused():
+    with pytest.raises(ValueError, match="MDN_WX skill 'safe_skill' needs its weight_region"):
+        _skill(weight_region_type="MDN_WX")
+
+
+def test_a_full_simplex_certificate_with_a_region_is_refused():
+    with pytest.raises(ValueError, match="FULL_SIMPLEX skill 'safe_skill' cannot have a weight_region"):
+        _skill(weight_region=_region())
+
+
+def test_a_region_for_another_number_of_objectives_is_refused():
+    region = _region(
+        mdn_alpha=(1.0, 1.0, 1.0),
+        wx_support_directions=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        wx_support_values=(0.5, 0.5, 0.5),
+    )
+    with pytest.raises(ValueError, match="3 objectives but 'safe_skill' has 2"):
+        _skill(weight_region_type="MDN_WX", weight_region=region)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"certification_context": ()}, "certification_context must not be empty", id="no-context"),
+        pytest.param({"certification_context": (float("nan"),)}, "certification_context must be finite", id="nan-context"),
+        pytest.param({"mdn_alpha": (0.0, 1.0)}, "mdn_alpha must be positive", id="zero-alpha"),
+        pytest.param({"mdn_alpha": (1.0,)}, "mdn_alpha has 1 values", id="short-alpha"),
+        pytest.param({"wx_support_values": (1.2, 0.5)}, r"wx_support_values must be in \[0, 1\]", id="bound-above-one"),
+        pytest.param({"wx_support_values": (0.3, 0.3)}, "sum to at least 1", id="empty-region"),
+        pytest.param({"wx_support_directions": ((1.0, 0.0),)}, "wx_support_directions must be 2 rows", id="missing-row"),
+        pytest.param({"wx_support_directions": ((1.0, 0.0), (0.0, float("inf")))}, "wx_support_directions must be finite", id="inf-direction"),
+        pytest.param({"wx_support_values": ("0.7", 0.6)}, "wx_support_values must be finite numbers", id="string-value"),
+        pytest.param({"certification_context": None}, "certification_context must be finite numbers", id="missing-context"),
+    ],
+)
+def test_a_malformed_region_is_refused(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _region(**changes)

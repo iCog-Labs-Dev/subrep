@@ -109,8 +109,14 @@ class SkillSelector:
             "Use select_random() for the current baseline."
         )
 
-    def select_by_mdn(self, obs: np.ndarray) -> Optional[str]:
-        """Select the best admissible skill using MDN alpha and W_x support"""
+    def select_by_mdn(self, obs: np.ndarray, *, cvar_tail_level: Optional[float] = None) -> Optional[str]:
+        """Select the best admissible skill using MDN alpha and W_x support.
+
+        The library check gets the MDN's current distribution and
+        `cvar_tail_level`, the current risk level, so a stored CVaR skill is
+        reused only while it still qualifies. A library holding a CVaR skill
+        needs `cvar_tail_level`; without it this raises.
+        """
 
         if self.mdn is None:
             raise ValueError(
@@ -120,6 +126,12 @@ class SkillSelector:
         # skip MDN inference when library is empty
         if self.library.count() == 0:
             return None
+
+        if cvar_tail_level is None and self.library.has_cvar_skills():
+            raise ValueError(
+                "the library holds CVaR skills, so selection needs the current risk level: "
+                "pass cvar_tail_level (the CVaR tail level in force now)"
+            )
 
         obs_tensor = torch.tensor(
             np.asarray(obs, dtype=np.float32), dtype=torch.float32
@@ -139,6 +151,8 @@ class SkillSelector:
             current_weight=weight,
             support_directions=support_directions,
             support_values=support_values,
+            mdn_alpha=alpha_np,
+            cvar_confidence=cvar_tail_level,
         )
 
         if not admissible:

@@ -34,7 +34,11 @@ ROW = re.compile(r"^\s*(\d+)\s+(\d+)\s+\d\.\d{3}\s")
 
 
 def run_demo(argv: List[str]) -> Tuple[int, str, int]:
-    """Run the demo, returning (exit code, printed output, episodes flown)."""
+    """Run the demo in the direct mode, returning (exit code, printed output, episodes flown).
+
+    These tests cover the direct mapping; the MDN mode, the default, has its own
+    tests in tests/test_lunar_lander_mdn_demo.py.
+    """
     flown = {"count": 0}
     real_execute = lunar_demo.execute_candidate
 
@@ -46,7 +50,7 @@ def run_demo(argv: List[str]) -> Tuple[int, str, int]:
     buffer = io.StringIO()
     try:
         with contextlib.redirect_stdout(buffer):
-            code = lunar_demo.main(argv)
+            code = lunar_demo.main(["--mode", "direct", *argv])
     finally:
         lunar_demo.execute_candidate = real_execute
     return code, buffer.getvalue(), flown["count"]
@@ -163,7 +167,7 @@ def test_json_output_holds_the_configuration_and_every_step(noop_run):
 
 def test_a_missing_checkpoint_is_an_error(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(lunar_demo, "PILOT_CHECKPOINT", tmp_path / "missing.pt")
-    code = lunar_demo.main(["--candidates", "ppo", "--steps", "1"])
+    code = lunar_demo.main(["--mode", "direct", "--candidates", "ppo", "--steps", "1"])
     assert code != 0
     assert "PPO checkpoint" in capsys.readouterr().err
 
@@ -430,7 +434,7 @@ def test_fixed_priorities_mode_runs_with_the_task_risk(tmp_path):
 @pytest.mark.parametrize("weights", ["0.7,0.4", "1.0", "-0.1,1.1"])
 def test_fixed_priorities_reject_weights_off_the_simplex(weights):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main(["--governor", "fixed", "--weights", weights,
+        lunar_demo.main(["--mode", "direct", "--governor", "fixed", "--weights", weights,
                          "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
 
@@ -438,7 +442,7 @@ def test_fixed_priorities_reject_weights_off_the_simplex(weights):
 @pytest.mark.parametrize("option", [["--weights", "0.7,0.3"], ["--epsilon", "0.2"], ["--alpha", "0.2"]])
 def test_fixed_options_need_the_fixed_governor(option):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main([*option, "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", *option, "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
 
 
@@ -510,7 +514,7 @@ def test_without_mdn_or_cvar_the_json_has_no_mdn_fields(noop_run):
 )
 def test_conflicting_gate_options_are_a_usage_error(extra):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main([*extra, "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", *extra, "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
 
 
@@ -518,7 +522,7 @@ def test_an_unreadable_mdn_checkpoint_is_a_usage_error(tmp_path, capsys):
     text_file = tmp_path / "not_a_checkpoint.md"
     text_file.write_text("# not a checkpoint\n", encoding="utf-8")
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main(["--mdn", str(text_file), "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", "--mdn", str(text_file), "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -527,7 +531,7 @@ def test_an_unreadable_mdn_checkpoint_is_a_usage_error(tmp_path, capsys):
 
 def test_too_few_cvar_samples_is_a_usage_error(capsys):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main(["--gates", "cvar", "--cvar-samples", "5", "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", "--gates", "cvar", "--cvar-samples", "5", "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -602,7 +606,7 @@ def test_without_an_offset_the_json_has_no_execution_fields(noop_run):
 
 def test_a_negative_execute_seed_offset_is_a_usage_error(capsys):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main(["--execute-seed-offset=-1", "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", "--execute-seed-offset=-1", "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
     assert "--execute-seed-offset must be >= 0" in capsys.readouterr().err
 
@@ -610,6 +614,6 @@ def test_a_negative_execute_seed_offset_is_a_usage_error(capsys):
 @pytest.mark.parametrize("scales", ["50", "50,120,3", "a,b", "0,120", "-5,120", "nan,120", "inf,120"])
 def test_invalid_appraisal_scales_are_a_usage_error(scales, capsys):
     with pytest.raises(SystemExit) as raised:
-        lunar_demo.main([f"--appraisal-scales={scales}", "--candidates", "ci", "--steps", "1"])
+        lunar_demo.main(["--mode", "direct", f"--appraisal-scales={scales}", "--candidates", "ci", "--steps", "1"])
     assert raised.value.code == 2
     assert "--appraisal-scales needs two positive numbers" in capsys.readouterr().err

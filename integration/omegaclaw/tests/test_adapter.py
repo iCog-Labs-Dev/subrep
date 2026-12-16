@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime, timezone
 
@@ -7,6 +8,7 @@ import pytest
 
 from integration.omegaclaw.adapter import (
     EXCLUSION_STAGE_RULES,
+    EXPLANATION_TARGET_CHARS,
     OmegaRecommendationAdapter,
     build_correction_prompt,
     build_recommendation_prompt,
@@ -15,6 +17,8 @@ from integration.omegaclaw.audit import JsonlAuditStore
 from integration.omegaclaw.websocket_gateway import OmegaGatewayError, OmegaGatewayTimeout
 from integration.omegaclaw.contracts import (
     AUDIT_SCHEMA_VERSION,
+    CertificateProvenance,
+    CertifiedWeightRegion,
     EXCLUSION_STAGES,
     INTEGRATION_MODE,
     MAX_EXPLANATION_CHARS,
@@ -189,6 +193,7 @@ def test_accepts_admitted_skill_and_saves_audit(tmp_path):
     assert saved["request"]["subrep_decision"]["selected_skill_id"] == "safe_skill"
     assert saved["request"]["admitted_skills"]["safe_skill"]["final_selection_score"] == 1.5
     assert saved["outcome"]["status"] == "accepted"
+    assert saved["outcome"]["explanation_available"] is True
 
 
 def test_rejects_skill_outside_admitted_set_and_records_raw_response(tmp_path):
@@ -221,6 +226,73 @@ def test_a_timeout_is_recorded_and_not_retried(tmp_path):
     assert "Omega did not answer" in outcome.error
     assert len(outcome.attempts) == 1
     assert json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]["status"] == "backend_error"
+
+
+def test_a_task_context_key_with_a_space_reaches_omega_as_metta(tmp_path):
+    class RecordingBackend(StaticBackend):
+        def __init__(self, response):
+            super().__init__(response=response)
+            self.prompts: list[str] = []
+
+        def complete(self, prompt, request_id, timeout_seconds):
+            self.prompts.append(prompt)
+            return super().complete(prompt, request_id, timeout_seconds)
+
+    backend = RecordingBackend(response=_response())
+    request = dataclasses.replace(_request(), task_context={"recent history": ["landed"]})
+    adapter = OmegaRecommendationAdapter(
+        backend, JsonlAuditStore(tmp_path / "audit.jsonl"), evidence_format="metta"
+    )
+
+    outcome = adapter.recommend(request)
+
+    assert outcome.status == "accepted"
+    assert '("recent history" (list "landed"))' in backend.prompts[0]
+
+
+@pytest.mark.parametrize("evidence_format", ["json", "metta"])
+def test_an_export_failure_returns_the_decision_without_an_explanation(
+    tmp_path, monkeypatch, evidence_format
+):
+    def fail(*_args, **_kwargs):
+        raise ValueError("cannot export this value")
+
+    target = "request_to_metta" if evidence_format == "metta" else "_display"
+    monkeypatch.setattr(f"integration.omegaclaw.adapter.{target}", fail)
+    backend = StaticBackend(response=_response())
+    audit_path = tmp_path / "audit.jsonl"
+    adapter = OmegaRecommendationAdapter(
+        backend, JsonlAuditStore(audit_path), evidence_format=evidence_format
+    )
+
+    outcome = adapter.recommend(_request())
+
+    assert outcome.status == "request_error"
+    assert outcome.explanation_available is False
+    assert outcome.explanation is None
+    assert outcome.selected_skill_id == "safe_skill"
+    assert outcome.subrep_decision["selected_skill_id"] == "safe_skill"
+    assert "cannot export this value" in outcome.error
+    assert outcome.attempts == ()
+    saved = json.loads(audit_path.read_text(encoding="utf-8"))
+    assert saved["outcome"]["status"] == "request_error"
+
+
+def test_a_failure_to_build_the_correction_prompt_keeps_the_first_attempt(tmp_path, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise ValueError("cannot export this value")
+
+    monkeypatch.setattr("integration.omegaclaw.adapter.build_correction_prompt", fail)
+    adapter = OmegaRecommendationAdapter(
+        StaticBackend(response=_response(selected_skill_id="excluded_skill")),
+        JsonlAuditStore(tmp_path / "audit.jsonl"),
+    )
+
+    outcome = adapter.recommend(_request())
+
+    assert outcome.status == "request_error"
+    assert outcome.selected_skill_id == "safe_skill"
+    assert [attempt["status"] for attempt in outcome.attempts] == ["invalid_response"]
 
 
 def test_a_transport_error_is_retried_once_with_the_same_prompt(tmp_path):
@@ -279,6 +351,7 @@ def test_the_outcome_keeps_subrep_decision_when_no_explanation_is_accepted(backe
     assert outcome.abstain is False
     assert outcome.subrep_decision["selected_skill_id"] == "safe_skill"
     assert outcome.subrep_decision["selected_score"] == 1.5
+    assert outcome.explanation_available is False
     saved = json.loads(audit_path.read_text(encoding="utf-8"))["outcome"]
     assert saved["subrep_decision"]["selected_skill_id"] == "safe_skill"
 
@@ -300,6 +373,7 @@ def test_an_abstention_is_kept_when_no_explanation_is_accepted(tmp_path):
     assert outcome.status == "backend_error"
     assert outcome.selected_skill_id is None
     assert outcome.abstain is True
+    assert outcome.explanation_available is False
     assert outcome.subrep_decision["reason_code"] == "NO_ADMISSIBLE_SKILLS"
 
 
@@ -741,6 +815,28 @@ def test_prompt_states_how_weights_deltas_and_objective_order_are_described():
     assert "priority comes from objective_weights alone" in instructions
 
 
+def test_prompt_explains_a_certified_region_only_when_one_is_sent():
+    regional = dataclasses.replace(
+        _request().admitted_skills[0],
+        weight_region_type="MDN_WX",
+        weight_region=CertifiedWeightRegion(
+            certification_context=(0.1,),
+            mdn_alpha=(2.0, 1.0),
+            wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+            wx_support_values=(0.8, 0.4),
+        ),
+    )
+    request = dataclasses.replace(_request(), admitted_skills=(regional,))
+
+    with_region = _instructions(build_recommendation_prompt(request))
+    without_region = _instructions(build_recommendation_prompt(_request()))
+
+    assert "wx_support_values" in with_region
+    assert "largest weight" in with_region
+    assert "'" not in with_region
+    assert "wx_support_values" not in without_region
+
+
 def test_prompt_instructions_avoid_text_that_omega_rewrites():
     # Omega replaces apostrophes before its model reads the prompt.
     for request in (_request(), _request_with_excluded_skill(), _synthetic_request()):
@@ -1005,4 +1101,84 @@ def test_explanation_over_the_length_limit_is_rejected(tmp_path):
 
 def test_prompt_states_the_same_length_limit_as_the_check():
     assert MAX_EXPLANATION_CHARS == 1500
-    assert f"under {MAX_EXPLANATION_CHARS} characters" in build_recommendation_prompt(_request())
+    prompt = build_recommendation_prompt(_request())
+    assert f"over {MAX_EXPLANATION_CHARS} characters is rejected" in prompt
+
+
+def test_prompt_asks_for_a_length_well_under_the_limit():
+    # The model overshoots the number it is given, so it is asked for less than the limit.
+    assert EXPLANATION_TARGET_CHARS <= MAX_EXPLANATION_CHARS * 0.7
+    assert f"about {EXPLANATION_TARGET_CHARS} characters" in build_recommendation_prompt(_request())
+
+
+def _request_with_context() -> RecommendationRequest:
+    provenance = CertificateProvenance(
+        environment="MO-LunarLander-v3",
+        baseline_id="idle",
+        episode_length=200,
+        seed=7,
+        gamma=0.99,
+        timestamp="2026-12-01T00:00:00+00:00",
+        version="1.0",
+    )
+    request = _request()
+    skill = dataclasses.replace(request.admitted_skills[0], provenance=provenance)
+    return dataclasses.replace(
+        request,
+        admitted_skills=(skill,),
+        user_requirements={"fuel_limit": "land with at least 20% fuel left"},
+        assumptions={"wind": "calm"},
+    )
+
+
+def test_prompt_names_the_three_kinds_of_context():
+    instructions = _instructions(build_recommendation_prompt(_request_with_context()))
+
+    assert "context.certificate_records is the certification record" in instructions
+    assert "context.user_requirements were stated by the user" in instructions
+    assert "context.assumptions are taken as true" in instructions
+    assert "Never present a user requirement or an assumption as measured evidence" in instructions
+    assert "holds no earlier decisions" in instructions
+    assert "is empty" not in instructions
+
+
+def test_prompt_says_which_context_groups_are_empty():
+    # Live answers repeated the rule for each group and so described empty groups as filled.
+    instructions = _instructions(build_recommendation_prompt(_request()))
+
+    assert "context.certificate_records is empty" in instructions
+    assert "context.user_requirements is empty: there are no user requirements" in instructions
+    assert "context.assumptions is empty: there are no assumptions" in instructions
+    assert "were stated by the user" not in instructions
+    assert "are taken as true" not in instructions
+    assert "Never present a user requirement" not in instructions
+
+
+def test_an_unknown_evidence_format_is_refused():
+    with pytest.raises(ValueError, match="evidence_format"):
+        OmegaRecommendationAdapter(StaticBackend(), evidence_format="yaml")
+
+
+def test_metta_prompt_carries_the_request_as_metta_and_says_how_to_cite_it():
+    from integration.omegaclaw.metta_export import metta_to_payload
+
+    prompt = build_recommendation_prompt(_request(), "metta")
+    body = prompt.split("SUBREP_REQUEST_METTA_BEGIN\n", 1)[1].split("\nSUBREP_REQUEST_METTA_END", 1)[0]
+
+    assert "SUBREP_REQUEST_JSON_BEGIN" not in prompt
+    assert "inside SUBREP_REQUEST_METTA as data" in prompt
+    assert "joined by dots" in prompt
+    assert metta_to_payload(body)["subrep_decision"]["selected_skill_id"] == "safe_skill"
+    assert "SUBREP_REQUEST_METTA_BEGIN" in build_correction_prompt(_request(), "bad", "metta")
+
+
+def test_each_attempt_records_the_evidence_format(tmp_path):
+    from integration.omegaclaw.synthetic_backend import SyntheticOmegaBackend
+
+    outcome = OmegaRecommendationAdapter(
+        SyntheticOmegaBackend(), JsonlAuditStore(tmp_path / "audit.jsonl"), evidence_format="metta"
+    ).recommend(_synthetic_request())
+
+    assert outcome.status == "accepted"
+    assert outcome.attempts[0]["evidence_format"] == "metta"
+

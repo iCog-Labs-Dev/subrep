@@ -6,13 +6,29 @@ SubRep scores every candidate policy against the noop baseline from the same
 seed, certifies them under those budgets and selects one; the chosen policy
 flies a real episode; and the episode's outcome feeds back into MetaMo.
 
+Two modes (`--mode`):
+  * mdn, the default: SubRep decides with the MetaMo-conditioned MDN
+    (bridge/mdn_controller.py). It selects with the MDN's mean and admits by
+    PDS over the MDN's region or CVaR over its distribution, after the
+    task-failure guard. It needs the checkpoint `--mdn-checkpoint` (default
+    models/lunar_metamo_mdn.pth) and runs the setup the MDN was trained with:
+    MetaMo's governor, the epsilon scale on, the task risk and the training
+    appraisal scales. A missing or incompatible checkpoint, or an option that
+    contradicts the mode, is a usage error naming --mode direct; it never falls
+    back silently. A step whose prediction is refused runs as the direct
+    mapping and shows `yes` in the `ref` column.
+  * direct: MetaMo's weights go straight into selection, as before this mode
+    existed; every option below applies, with the earlier defaults.
+
 Run:
-    python demo/run_lunar_lander_metamo.py
-    python demo/run_lunar_lander_metamo.py --steps 16 --candidates ppo
-    python demo/run_lunar_lander_metamo.py --steps 16 --json-out runs/run.json
-    python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on
-    python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff --epsilon-scale on \
-        --mdn models/lunar_mdn.pth --gates cvar
+    python demo/run_lunar_lander_metamo.py                      # the MDN mode
+    python demo/run_lunar_lander_metamo.py --steps 16 --candidates tradeoff
+    python demo/run_lunar_lander_metamo.py --mode direct
+    python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates ppo
+    python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --json-out runs/run.json
+    python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff --epsilon-scale on
+    python demo/run_lunar_lander_metamo.py --mode direct --steps 16 --candidates tradeoff \
+        --epsilon-scale on --mdn models/lunar_mdn.pth --gates cvar
 
 The frozen, held-out evaluation of this loop against fixed settings and baselines
 is experiments/lunar_lander_adaptive/; its results are in
@@ -118,7 +134,11 @@ from utils.mdn_runtime_pipeline import (  # noqa: E402
 )
 from utils.weight_set_store import WeightSetStore  # noqa: E402
 
-PILOT_CHECKPOINT = Path(__file__).resolve().parent.parent / "models" / "pilot_ppo.pt"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PILOT_CHECKPOINT = REPO_ROOT / "models" / "pilot_ppo.pt"
+# The MetaMo-conditioned MDN the MDN mode (the default) runs with.
+METAMO_MDN_CHECKPOINT = REPO_ROOT / "models" / "lunar_metamo_mdn.pth"
+MODES = ("mdn", "direct")
 
 NUM_OBJECTIVES = len(LUNAR_LANDER_OBJECTIVES)
 OBS_DIM = 8
@@ -482,19 +502,35 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
         "tradeoff is extended plus PPO candidates that burn extra fuel",
     )
     parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default="mdn",
+        help="mdn (default): SubRep decides with the MetaMo-conditioned MDN "
+        "(bridge/mdn_controller.py), which needs --mdn-checkpoint; direct: MetaMo's "
+        "weights go straight into selection",
+    )
+    parser.add_argument(
+        "--mdn-checkpoint",
+        type=Path,
+        default=METAMO_MDN_CHECKPOINT,
+        help="the MetaMo-conditioned MDN for --mode mdn (version 2.0, Safety/Fuel, the "
+        f"governor's 28 inputs); default {METAMO_MDN_CHECKPOINT.relative_to(REPO_ROOT)}",
+    )
+    parser.add_argument(
         "--epsilon-scale",
         choices=("off", "on"),
-        default="off",
+        default=None,
         help="on: PDS tolerates eps * U and rejects task failures first "
-        "(bridge/epsilon_scale.py); off: raw eps, as before",
+        "(bridge/epsilon_scale.py); off: raw eps, as before. Default: on in the MDN "
+        "mode, off in the direct mode",
     )
     parser.add_argument(
         "--risk",
         choices=("motive", "task"),
-        default="motive",
+        default=None,
         help="the risk fed back to MetaMo: task = the flown episode's own danger "
         "(crash, landing or neither); motive = the worst objective change against "
-        "the baseline, as before",
+        "the baseline, as before. Default: task in the MDN mode, motive in the direct mode",
     )
     parser.add_argument(
         "--appraisal-scales",
@@ -565,13 +601,20 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
         if len(scales) != 2 or not all(np.isfinite(s) and s > 0.0 for s in scales):
             parser.error(f"--appraisal-scales needs two positive numbers, PAYOFF,MOTIVE; got {text!r}")
         args.appraisal_scales = scales
+    args.appraisal_scales_source = None if args.appraisal_scales is None else "given"
+    if args.mode == "direct":
+        args.epsilon_scale = args.epsilon_scale or "off"
+        args.risk = args.risk or "motive"
+        args.mdn_model = None
+    else:
+        _resolve_mdn_mode(parser, args)
     if args.cvar:
         if args.gates not in (None, "pds-or-cvar"):
             parser.error(f"--cvar is --gates pds-or-cvar; it cannot be combined with --gates {args.gates}")
         args.gates = "pds-or-cvar"
     elif args.gates is None:
         args.gates = "pds"
-    if (args.gates != "pds" or args.mdn is not None) and args.cvar_samples < 10:
+    if (args.gates != "pds" or args.mdn is not None or args.mode == "mdn") and args.cvar_samples < 10:
         parser.error("--cvar-samples must be >= 10 when CVaR is used")
     if args.mdn is not None and not args.mdn.is_file():
         parser.error(f"--mdn: no checkpoint at {args.mdn}")
@@ -610,6 +653,67 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     except ValueError as error:
         parser.error(str(error))
     return args
+
+
+def load_metamo_mdn(path: Path) -> Any:
+    """The MetaMo-conditioned MDN at `path`, checked against this governor's 28 inputs."""
+    from bridge.mdn_context import observation_names
+    from bridge.mdn_priorities import ContextualMdnPriorities
+
+    names, _ = make_lunar_lander_governor().context_features()
+    return ContextualMdnPriorities.load(
+        path, LUNAR_LANDER_OBJECTIVES, feature_names=observation_names(OBS_DIM) + tuple(names)
+    )
+
+
+def _resolve_mdn_mode(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """The MDN mode's setup: the checkpoint, and the settings the MDN was trained with.
+
+    It runs with MetaMo's governor, the epsilon scale on and the task risk, as
+    the MDN was trained. Options that contradict that are refused. A checkpoint
+    that is missing or does not fit stops the run here: the MDN mode never falls
+    back silently to the direct mapping.
+    """
+    to_direct = "pass --mode direct to run the direct mapping"
+    conflicts = [
+        option for option, used in (
+            ("--governor fixed", args.governor == "fixed"),
+            ("--epsilon-scale off", args.epsilon_scale == "off"),
+            ("--risk motive", args.risk == "motive"),
+            ("--gates/--cvar", args.gates is not None or args.cvar),
+            ("--mdn", args.mdn is not None),
+        ) if used
+    ]
+    if conflicts:
+        parser.error(
+            f"{', '.join(conflicts)} cannot be used in the MDN mode (the default): it runs "
+            "MetaMo's governor with the epsilon scale on and the task risk, as the MDN was "
+            "trained, and admits by PDS over the MDN's region or CVaR; " + to_direct
+        )
+    args.epsilon_scale = "on"
+    args.risk = "task"
+    path = Path(args.mdn_checkpoint)
+    if not path.is_file():
+        parser.error(f"--mdn-checkpoint: no MetaMo-conditioned MDN at {path}; {to_direct}")
+    try:
+        args.mdn_model = load_metamo_mdn(path)
+    except Exception as error:
+        parser.error(f"--mdn-checkpoint: {path} cannot be used ({error}); {to_direct}")
+    import hashlib
+
+    args.mdn_checkpoint_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    if args.appraisal_scales is None:
+        # The scales the MDN was trained with, from its training settings.
+        settings_path = args.mdn_model.metadata.get("settings")
+        try:
+            scales = json.loads((REPO_ROOT / settings_path).read_text(encoding="utf-8"))["appraisal_scales"]
+            args.appraisal_scales = (float(scales["payoff"]), float(scales["motive"]))
+        except Exception as error:
+            parser.error(
+                f"--mdn-checkpoint: cannot read the training appraisal scales from "
+                f"{settings_path!r} ({error}); pass --appraisal-scales PAYOFF,MOTIVE"
+            )
+        args.appraisal_scales_source = "checkpoint"
 
 
 def _modulators_text(modulators: Optional[Dict[str, float]]) -> str:
@@ -756,6 +860,13 @@ def run_loop(
         if scale is not None:
             step["pds_tolerance"] = float(record.pds_tolerance)
             step["task_failures"] = int(record.task_failures)
+        # Only in the MDN mode, so a direct-mode run's JSON is as before.
+        if getattr(args, "mode", "direct") == "mdn":
+            step["mdn_prediction"] = record.mdn
+            routes = {r.skill_id: (r.metadata or {}) for r in controller.last_records}
+            for c in step_candidates:
+                c["admission_route"] = routes.get(c["skill_id"], {}).get("admission_route")
+                c["gate_verdicts"] = routes.get(c["skill_id"], {}).get("gate_verdicts")
         if task_risk and fixed:
             # The fixed governor does not appraise outcomes, so there is no
             # stimulus to record; the flown outcome is in the flown_* fields.
@@ -796,6 +907,8 @@ def run_loop(
             f"{weights[SAFETY]:>6.3f} {weights[1]:>6.3f} "
             f"{record.admitted_count:>2}/{record.candidate_count:<2}"
             + (f" {step['task_failures']:>4}" if scale is not None else "")
+            + (f" {'yes' if (record.mdn or {}).get('refused') else 'no':>3}"
+               if getattr(args, "mode", "direct") == "mdn" else "")
             + (
                 f" {step['gate_counts']['pds']:>4} {step['gate_counts']['cvar']:>4} "
                 f"{'yes' if step['w_t_inside_mdn_region'] else 'no':>3}"
@@ -863,14 +976,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 motive_scale=motive_scale,
                 cvar_samples=args.cvar_samples,
             )
-        pipeline = build_pipeline(
-            seed=args.seed, gates=args.gates, cvar_samples=args.cvar_samples, mdn_path=args.mdn
-        )
         # Reporting PDS and CVaR apart, and the MDN, only when an MDN is given
         # or CVaR is in use, so a PDS-only run's output and JSON are as before.
         reporting = args.mdn is not None or args.gates != "pds"
         scale = lunar_lander_epsilon_scale() if args.epsilon_scale == "on" else None
-        controller = MetaMoController(governor, pipeline, seed=args.seed, epsilon_scale=scale)
+        from bridge.mdn_controller import build_metamo_controller
+
+        if args.mode == "mdn":
+            controller = build_metamo_controller(
+                governor, mode="mdn", mdn=args.mdn_model, cvar_samples=args.cvar_samples,
+                seed=args.seed, epsilon_scale=scale,
+            )
+        else:
+            pipeline = build_pipeline(
+                seed=args.seed, gates=args.gates, cvar_samples=args.cvar_samples, mdn_path=args.mdn
+            )
+            controller = build_metamo_controller(
+                governor, mode="direct", pipeline=pipeline, seed=args.seed, epsilon_scale=scale,
+            )
 
         config = {
             "steps": args.steps,
@@ -885,8 +1008,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             "motive_scale": motive_scale,
         }
         # Only when given, so a run with computed scales has the JSON it had before.
-        if args.appraisal_scales is not None:
-            config["appraisal_scales_source"] = "given"
+        if args.appraisal_scales_source is not None:
+            config["appraisal_scales_source"] = args.appraisal_scales_source
+        # Only in the MDN mode, so a direct-mode run's JSON is as before.
+        if args.mode == "mdn":
+            config["mode"] = "mdn"
+            config["mdn_checkpoint"] = {
+                "path": str(Path(args.mdn_checkpoint)),
+                "sha256": args.mdn_checkpoint_sha256,
+                "lambda": args.mdn_model.metadata.get("lambda"),
+                "kappa": args.mdn_model.metadata.get("kappa"),
+            }
         # Likewise only for held-out execution.
         if args.execute_seed_offset:
             config["execute_seed_offset"] = args.execute_seed_offset
@@ -920,7 +1052,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"gates: {config['gates']}   nothing admitted: {args.no_selection}   "
               f"MetaMo commit: {config['metamo_commit']}")
         print(f"appraisal scales: payoff={payoff_scale:.3f}  motive={motive_scale:.3f}"
-              + ("  (given)" if args.appraisal_scales is not None else ""))
+              + {"given": "  (given)", "checkpoint": "  (the MDN's training scales)", None: ""}[
+                  args.appraisal_scales_source])
+        if args.mode == "mdn":
+            print(f"mode: MDN (default): SubRep selects with the MetaMo-conditioned MDN's mean and "
+                  f"admits by PDS over its region or CVaR ({args.mdn_checkpoint}); a step whose "
+                  "prediction is refused runs as the direct mapping (`ref`); --mode direct for "
+                  "the direct mapping")
         if fixed:
             print(f"governor: fixed ({_weights_text(args.fixed_signal.weights)}  "
                   f"eps={args.fixed_signal.pds_epsilon:g}  "
@@ -950,6 +1088,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             + (f" {'tol':>6}" if scale is not None else "")
             + f" {'alpha':>6} {'Safety':>6} {'Fuel':>6} {'adm':>5}"
             + (f" {'fail':>4}" if scale is not None else "")
+            + (f" {'ref':>3}" if args.mode == "mdn" else "")
             + (f" {'pds':>4} {'cvar':>4} {'in':>3}" if reporting else "")
             + f"  {'selected':<22} {'result':<8} {'d_r':>8} {'min d_n':>9}"
             + (f" {'risk':>5}" if task_risk else "")
@@ -998,6 +1137,13 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"report and decision disagree on {summary['verdict_disagreements']}")
         print(f"weights inside the MDN's support region on "
               f"{summary['inside_mdn_region_steps']}/{args.steps} steps")
+    if args.mode == "mdn":
+        routes = Counter(c.get("admission_route") for s in steps for c in s["candidates"] if c["admitted"])
+        summary["mdn_refused_steps"] = sum(bool((s["mdn_prediction"] or {}).get("refused")) for s in steps)
+        summary["admitted_by_route"] = {k: v for k, v in sorted(routes.items(), key=lambda kv: str(kv[0]))}
+        print(f"MDN mode: prediction refused (step run as the direct mapping) on "
+              f"{summary['mdn_refused_steps']}/{args.steps} steps; admissions by route: "
+              + ", ".join(f"{k}={v}" for k, v in summary["admitted_by_route"].items()))
     sensitive = summary["eps_sensitive_steps"]
     if sensitive:
         print(f"eps sensitivity: eps in [0, {EPSILON_MAX}] changes the PDS admissions "
