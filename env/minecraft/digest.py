@@ -6,7 +6,11 @@ import math
 from pathlib import Path
 import re
 
-from env.minecraft.reset_manager import BLOCK_PROBE_POSITIONS as RESET_BLOCK_PROBE_POSITIONS
+from env.minecraft.reset_manager import (
+    BLOCK_PROBE_POSITIONS as RESET_BLOCK_PROBE_POSITIONS,
+    PLAYER_ENTITY_COMMAND,
+    VILLAGE_ENTITY_COMMAND,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +114,8 @@ POSITION_PATTERN = re.compile(
     + r")d\s*\]"
 )
 PROFESSION_PATTERN = re.compile(r'profession:\s*"(minecraft:[^"]+)"')
+# Ticks until a zombie villager under a cure converts; -1 when none is under way.
+CONVERSION_TIME_PATTERN = re.compile(r"ConversionTime:\s*(-?\d+)")
 BLOCK_PATTERN = re.compile(r"has the following block data:\s*(\{.*\})")
 BLOCK_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[^"]+)"')
 PROBED_BLOCK_ID_PATTERN = re.compile(r"block_id=(minecraft:[a-z0-9_]+)")
@@ -118,6 +124,11 @@ ITEM_PATTERN = re.compile(
 )
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 ENTITY_ID_PATTERN = re.compile(r'id:\s*"(minecraft:[a-z0-9_]+)"')
+# The console answers commands in order, so this query's reply marks the end
+# of the entity output and the read need not wait for a quiet period.
+ENTITY_READ_END_COMMAND = "time query daytime"
+ENTITY_READ_END_MARKER = "The time is "
+ENTITY_READ_TIMEOUT = 30
 
 
 def _areas():
@@ -133,6 +144,10 @@ LIGHT_SAMPLE_POSITIONS = tuple(
 )
 CHEST_POSITION = tuple(_AREA_DATA["settlement"]["delivery_chest"])
 VILLAGE_BOUNDS = _AREA_DATA["village_bounds"]
+# Only the caged zombie villager is the cure target. One that spawns at
+# night elsewhere in the village is a hostile like any other zombie.
+ZOMBIE_CAGE = tuple(_AREA_DATA["zombie_villager"]["position"])
+ZOMBIE_CAGE_RADIUS = 2.0
 BLOCK_PROBE_POSITIONS = tuple(
     (
         position,
@@ -150,8 +165,23 @@ def _read_until(manager, predicate, timeout):
     return ANSI_PATTERN.sub("", line)
 
 
-def _collect_batch(manager, silence_seconds):
-    return manager.collect_output(silence_seconds)
+def _read_entity_output(manager):
+    for command in (
+        VILLAGE_ENTITY_COMMAND,
+        PLAYER_ENTITY_COMMAND,
+        ENTITY_READ_END_COMMAND,
+    ):
+        manager.send_command(command)
+    lines = []
+
+    def collect_until_marker(line):
+        if ENTITY_READ_END_MARKER in line:
+            return True
+        lines.append(line)
+        return False
+
+    _read_until(manager, collect_until_marker, ENTITY_READ_TIMEOUT)
+    return lines
 
 
 def _entity_from_line(line):
@@ -192,6 +222,7 @@ def _entity_from_line(line):
     ):
         raise ValueError("entity observation has invalid UUID: {}".format(line.rstrip()))
     profession_match = PROFESSION_PATTERN.search(line)
+    conversion_match = CONVERSION_TIME_PATTERN.search(line)
     return {
         "type": entity_type,
         "uuid": ",".join(uuid_parts),
@@ -199,6 +230,7 @@ def _entity_from_line(line):
         "food": int(food_match.group(1)) if food_match else None,
         "pos": [float(value) for value in position_match.groups()],
         "profession": profession_match.group(1) if profession_match else None,
+        "conversion_time": int(conversion_match.group(1)) if conversion_match else None,
         "has_villager_data": "VillagerData:" in line,
         "has_offers": "Offers:" in line,
         "has_gossips": "Gossips:" in line,
@@ -262,8 +294,7 @@ def _probe_block(manager, position):
 
 
 def observe(manager):
-    manager.send_command("execute as @e run data get entity @s")
-    entity_records = _entity_lines(_collect_batch(manager, 3.0))
+    entity_records = _entity_lines(_read_entity_output(manager))
     if not entity_records:
         raise ValueError("entity observation returned no entities")
     entities = [_entity_from_line(line) for line in entity_records]
@@ -306,10 +337,14 @@ def _digest_payload(observation, bot_observation=None):
             and VILLAGE_BOUNDS["min"][2] <= position[2] <= VILLAGE_BOUNDS["max"][2]
         ) and entity_type != "player":
             continue
-        is_villager = entity["has_villager_data"] and (
+        is_zombie_villager = entity_type == "zombie_villager"
+        if is_zombie_villager and math.dist(position, ZOMBIE_CAGE) > ZOMBIE_CAGE_RADIUS:
+            hostile_count += 1
+            continue
+        # A zombie villager keeps the villager data and offers it had before.
+        is_villager = not is_zombie_villager and entity["has_villager_data"] and (
             entity["has_offers"] or entity["has_gossips"]
         )
-        is_zombie_villager = entity_type == "zombie_villager"
         if is_villager or is_zombie_villager:
             if entity["health"] is None or entity["profession"] is None:
                 raise ValueError(
@@ -328,12 +363,15 @@ def _digest_payload(observation, bot_observation=None):
                 }
             )
         elif is_zombie_villager:
+            if entity["conversion_time"] is None:
+                raise ValueError("zombie_villager observation is missing ConversionTime")
             zombie = {
                 "present": True,
                 "uuid": entity["uuid"],
                 "health": round(entity["health"], 2),
                 "pos": position,
                 "profession": entity["profession"],
+                "conversion_time": entity["conversion_time"],
             }
         elif entity_type == "iron_golem":
             golem_count += 1

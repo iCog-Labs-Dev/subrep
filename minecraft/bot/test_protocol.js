@@ -44,6 +44,10 @@ async function main() {
     .sort((left, right) => left[0] - right[0])[0];
   const [standX, standY, standZ] = [areas.golem_spot[0], areas.golem_spot[1], areas.golem_spot[2] - 1];
   const [sample0, sample1] = areas.light_sample_positions.map((position) => position.join(", "));
+  // Written by the test to make the next trade's slot update time out, after
+  // the book arrived ("arrived") or with nothing traded ("lost").
+  const slotTimeoutPath = path.join(mockDir, "slot-timeout");
+  const doorwayBlocksPath = path.join(mockDir, "doorway-blocks");
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -128,6 +132,10 @@ async function main() {
           realPrice: 1,
         }],
         async trade(index) {
+          const slot = require("fs").existsSync(${JSON.stringify(slotTimeoutPath)})
+            ? require("fs").readFileSync(${JSON.stringify(slotTimeoutPath)}, "utf8") : "";
+          const timeout = new Error("Event updateSlot:2 did not fire within timeout of 20000ms");
+          if (slot === "lost") throw timeout;
           const emerald = items.find((item) => item.name === "emerald");
           if (index === 1) {
             emerald.count -= 1;
@@ -138,8 +146,9 @@ async function main() {
           const book = items.find((item) => item.name === "book");
           if (book) book.count += 1;
           else items.push({ name: "book", count: 1 });
+          if (slot === "arrived") throw timeout;
         },
-        close() {},
+        close() { console.log("mock window closed"); },
       };
       return window;
     };
@@ -202,9 +211,18 @@ async function main() {
     bot.setControlState = (control, enabled) => {
       if (control === "forward" && enabled) {
         const here = bot.entity.position;
+        // A doorway-blocks count holds the bot in that many doorways, as a mob
+        // pushing it off line does on the server.
+        const fs = require("fs");
+        const blocks = fs.existsSync(${JSON.stringify(doorwayBlocksPath)})
+          ? Number(fs.readFileSync(${JSON.stringify(doorwayBlocksPath)}, "utf8")) : 0;
         if (lookTarget && Math.hypot(lookTarget.x - here.x, lookTarget.z - here.z) <= 3) {
-          bot.entity.position = position(lookTarget.x, here.y, lookTarget.z);
-          setImmediate(() => bot.emit("physicsTick"));
+          if (blocks > 0) {
+            fs.writeFileSync(${JSON.stringify(doorwayBlocksPath)}, String(blocks - 1));
+          } else {
+            bot.entity.position = position(lookTarget.x, here.y, lookTarget.z);
+            setImmediate(() => bot.emit("physicsTick"));
+          }
         }
         bot.time.age += 100;
         bot.emit("time");
@@ -313,6 +331,7 @@ async function main() {
       [13, 10, 0, 0, 0, 0, 0, 0, 0, 0],
     );
     assert.strictEqual(first.body.book_bought, undefined);
+    assert.strictEqual(first.body.pending_book_trade, true);
     assert.strictEqual(first.body.inventory.find((item) => item.id === "book"), undefined);
 
     const second = await request("POST", `${base}/act`, token, {
@@ -323,6 +342,7 @@ async function main() {
     });
     assert.strictEqual(second.statusCode, 200);
     assert.strictEqual(second.body.book_bought, true);
+    assert.strictEqual(second.body.pending_book_trade, false);
     assert.strictEqual(second.body.inventory.find((item) => item.id === "book").count, 1);
     assert.strictEqual(second.body.inventory.find((item) => item.id === "emerald").count, 15);
 
@@ -456,6 +476,56 @@ async function main() {
     assert.strictEqual(cheap.statusCode, 200);
     assert.strictEqual(cheap.body.book_price, 4);
     assert.strictEqual(cheap.body.inventory.find((item) => item.id === "emerald").count, 9);
+    const closes = () => [...childOutput.matchAll(/mock window closed/g)].length;
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    // A slot update that times out after the book arrived still counts as a
+    // trade; each villager window is closed once (read, then trade).
+    fs.writeFileSync(slotTimeoutPath, "arrived");
+    let before = closes();
+    const slow = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-24",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(slow.body.book_bought, true);
+    assert.strictEqual(slow.body.inventory.find((item) => item.id === "book").count, 3);
+    assert.strictEqual(closes() - before, 2);
+    // One that times out with nothing traded is refused, again closing once.
+    fs.writeFileSync(slotTimeoutPath, "lost");
+    before = closes();
+    const lost = await request("POST", `${base}/act`, token, {
+      action: "buy_book",
+      message_id: "protocol-act-25",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.match(lost.body.reason, /^book_trade_failed: Event updateSlot:2/);
+    assert.strictEqual(closes() - before, 2);
+    fs.rmSync(slotTimeoutPath);
+    // Held once in the hall doorway, the bot tries again and gets through.
+    fs.writeFileSync(doorwayBlocksPath, "1");
+    const pushed = await request("POST", `${base}/act`, token, {
+      action: "move_perimeter",
+      message_id: "protocol-act-26",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(pushed.body.status, "ok");
+    assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
+    assert.deepStrictEqual(gateStates().slice(-2), ["true", "false"]);
+    // Held twice in the road gate, the step is refused, but the gate is shut
+    // again so no mob follows through it.
+    fs.writeFileSync(doorwayBlocksPath, "2");
+    const stuck = await request("POST", `${base}/act`, token, {
+      action: "move_hall",
+      message_id: "protocol-act-27",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(stuck.body.reason, "walk_through_timeout");
+    assert.deepStrictEqual(gateStates().slice(-2), ["true", "false"]);
+    fs.rmSync(doorwayBlocksPath);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));

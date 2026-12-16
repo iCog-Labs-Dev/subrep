@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from village_sim.mission import LOCATIONS, VillageMission, VillageModelParams
-from village_sim.state import TASK_DELIVERED, VillageState
+from village_sim.state import TASK_DELIVERED, TASK_FAILED, VillageState
 
 MOTIVE_NAMES = ["Safety", "Reputation", "DeadlineSlack",
                 "InventoryValue", "Sustainability", "Infrastructure"]
@@ -82,7 +82,17 @@ def work_steps_left(state: VillageState, mission: VillageMission, params: Villag
 
 
 def deadline_slack(state: VillageState, mission: VillageMission, params: VillageModelParams) -> float:
-    """Night time left after the remaining work, as a share of the whole night."""
+    """Night time left after the remaining work, as a share of the whole night.
+
+    A settled contract no longer races the clock: delivered meets the deadline
+    in full and failed misses it. Constant values there also keep a rollout that
+    ends early (the player died) from freezing a higher slack than one that
+    waits to sunrise, which rewarded dying.
+    """
+    if state.task_status == TASK_DELIVERED:
+        return 1.0
+    if state.task_status == TASK_FAILED:
+        return 0.0
     ticks_left = max(0, mission.sunrise_tick - state.world_tick)
     work_ticks = work_steps_left(state, mission, params) * mission.ticks_per_step
     return _clip01((ticks_left - work_ticks) / (mission.sunrise_tick - mission.dusk_tick))

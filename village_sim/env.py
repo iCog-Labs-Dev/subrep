@@ -67,6 +67,7 @@ TORCHES_PER_FUEL = 4
 # The outbound walk does not use it, so walking out can take one step more.
 ROUTE_END_TOLERANCE = 1e-9
 IRON_BLOCKS_PER_GOLEM = 4
+PRICE_ROUNDING_SLACK = 1e-9
 
 
 class VillageEnv:
@@ -139,7 +140,9 @@ class VillageEnv:
             price *= p.hero_price_factor
         price -= p.cure_price_discount * state.cured_villagers
         price -= p.reputation_price_slope * (state.reputation - 0.5)
-        return max(1, int(round(price)))
+        # The game floors each discount, so the price rounds up; the slack
+        # absorbs float error in reputation sums such as 10 x 1/30.
+        return max(1, math.ceil(price - PRICE_ROUNDING_SLACK))
 
     # ── Action validation and effects ─────────────────────────────────────────
 
@@ -185,11 +188,15 @@ class VillageEnv:
                 "cheap_trade needs a reachable librarian and an emerald at the hall",
             ),
             "cure_villager": (
-                s.location == "hall" and s.zombie_villagers > 0 and s.cure_kits > 0,
-                "cure_villager needs a zombie villager and a cure kit at the hall",
+                s.location == "hall" and s.zombie_villagers > 0 and s.cure_kits > 0 and s.cure_ticks_left == 0,
+                "cure_villager needs a zombie villager not already curing and a cure kit at the hall",
             ),
             "set_trade_hotkeys": (not s.fast_trading, "trade hotkeys are already set"),
-            "shoot": (in_village and s.threats > 0, "shoot needs a hostile or raider in the village"),
+            # The hall is a closed shelter: arrows shot from inside hit its walls.
+            "shoot": (
+                s.location == "perimeter" and s.threats > 0 and s.arrows > 0,
+                "shoot needs an arrow and a hostile or raider in the village, from the perimeter",
+            ),
             "eat": (s.food_items > 0 and s.player_food < 20.0, "eat needs food and an unfilled hunger bar"),
         }
         ok, reason = requirements.get(action, (True, ""))
@@ -251,29 +258,25 @@ class VillageEnv:
             s.emeralds -= 1
             self._change_reputation(p.cheap_trade_reputation_gain)
         elif action == "cure_villager":
-            s.cure_progress += 1
-            if s.cure_progress >= p.cure_steps:
-                s.zombie_villagers -= 1
-                s.cure_kits -= 1
-                s.cured_villagers += 1
-                s.cure_progress = 0
-                self._change_reputation(p.cure_reputation_gain)
-                events.append("villager_cured")
+            # The potion and the golden apple are used at once; the conversion
+            # finishes on its own, ticks later (see _advance_cure).
+            s.cure_kits -= 1
+            s.cure_ticks_left = self.rng.randint(p.cure_min_ticks, p.cure_max_ticks)
+            events.append("cure_started")
         elif action == "set_trade_hotkeys":
             s.fast_trading = True
         elif action == "shoot":
+            s.arrows -= 1
             if self.rng.random() < p.archer_bad_outcome_chance:
                 self._hurt_player(p.archer_bad_outcome_damage)
                 events.append("archer_hit")
-            else:
-                self._remove_threats(p.archer_kills_per_step)
+            elif self.rng.random() < p.archer_kill_chance:
+                self._remove_threats(1)
         elif action == "eat":
             s.food_items -= 1
             s.player_food = min(20.0, s.player_food + m.food_item_value)
         if action != "buy_book":
             s.trade_progress = 0
-        if action != "cure_villager":
-            s.cure_progress = 0
         if action != "build_golem":
             s.golem_progress = 0
 
@@ -283,6 +286,7 @@ class VillageEnv:
         s, m, p = self.state, self.mission, self.params
         s.world_tick += m.ticks_per_step
         night = p.hostile_spawn_start_tick <= s.world_tick < m.sunrise_tick
+        self._advance_cure(events)
 
         if night:
             rate = p.hostile_spawn_rate * (1.0 - s.lit_fraction) * (1.0 - s.wall_fraction)
@@ -291,14 +295,20 @@ class VillageEnv:
         for _ in range(s.golems):
             if s.threats > 0 and self.rng.random() < p.golem_kill_chance:
                 self._remove_threats(1)
+        # Hostiles wander out of the village or despawn.
+        s.hostiles -= sum(1 for _ in range(s.hostiles) if self.rng.random() < p.hostile_despawn_chance)
 
         for _ in range(s.hostiles):
             if not p.villagers_shelter_from_hostiles and self.rng.random() < p.hostile_villager_hit_chance:
                 self._hurt_random_villager(p.hostile_damage, events)
             if s.location == "perimeter" and self.rng.random() < p.hostile_player_hit_chance:
                 self._hurt_player(p.hostile_damage)
-        if night and s.location == "route" and self.rng.random() < p.hostile_player_hit_chance:
-            self._hurt_player(p.hostile_damage)
+        if night and s.location == "route":
+            ramp = min(1.0, (s.world_tick - p.hostile_spawn_start_tick) / p.route_danger_ramp_ticks)
+            if self.rng.random() < p.route_hit_chance * ramp:
+                self._hurt_player(p.route_damage)
+            if self.rng.random() < p.route_pushback_chance * ramp:
+                s.location, s.route_progress = "perimeter", 0.0
 
         self._advance_raid(night, events)
 
@@ -311,6 +321,17 @@ class VillageEnv:
 
         if s.world_tick >= m.sunrise_tick:
             s.hostiles = 0
+
+    def _advance_cure(self, events: list[str]) -> None:
+        s, m, p = self.state, self.mission, self.params
+        if s.cure_ticks_left == 0:
+            return
+        s.cure_ticks_left = max(0, s.cure_ticks_left - m.ticks_per_step)
+        if s.cure_ticks_left == 0:
+            s.zombie_villagers -= 1
+            s.cured_villagers += 1
+            self._change_reputation(p.cure_reputation_gain)
+            events.append("villager_cured")
 
     def _advance_raid(self, night: bool, events: list[str]) -> None:
         s, p = self.state, self.params

@@ -57,9 +57,48 @@ and to come back, and closes it behind itself each time; `move_hall` and the
 last step of `return_route` end at the player start. `move_perimeter`, and
 `build_golem` when the bot is elsewhere, go to the square in front of
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
-is opened and closed the same way on every walk past it; `build_gate` fills
-the other gaps first. The road counts as the route, not the perimeter, so the
-light samples and torch spots are kept off it. A `cheap_trade` reports
-`book_price`, read from a librarian's offers after the trade. Movement waits
+is opened and closed the same way on every walk past it, and so is the
+settlement's door at `settlement.door`, which keeps mobs out while the bot
+waits there for sunrise. If a mob holds the bot in a doorway, it tries once
+more, and it shuts the door or gate even when it is still stuck; the step is
+then refused with `walk_through_timeout`. `build_gate` fills
+the other gaps first, places each gate from inside the wall and then returns
+to that square, so it never ends outside the wall or on the road. `shoot`
+fires one arrow at the nearest hostile in the village and is refused in the
+hall, whose walls would stop the arrow. The road counts as the route, not the perimeter, so the
+light samples and torch spots are kept off it. `buy_book` and `cheap_trade`
+take the cheapest offer among the two librarians and, once cured, the former
+zombie villager, whose cure discount applies to its own offers only. A
+`cheap_trade` reports `book_price`, read from the offers after the trade. The first
+`wait` in the hall after the cure reads the offers once and reports `book_price` too,
+and a trade whose slot update times out still counts if its item arrived. Movement waits
 up to 30 seconds. Requests are limited to 10 per second and bodies
 are limited to 1 MB.
+
+## Real village nights
+
+Run these from the repository root in a POSIX shell (WSL on Windows), with
+Java 21 and Node 22 on `PATH` and the `dusk_v2` snapshot in
+`minecraft/server/snapshots/`. The reset manager starts the server and the
+bot itself; only the token has to be set:
+
+```bash
+export SUBREP_BOT_TOKEN=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+# A night and its certification can outlast the default one-hour token.
+export SUBREP_BOT_TOKEN_EXPIRES_AT=$(( ($(date +%s) + 12 * 3600) * 1000 ))
+export PYTHONPATH=.
+python -m env.minecraft.prove_reset                   # resets give one digest
+python -m demo.run_village_real_nights --nights 5     # run and certify nights
+python -m demo.run_village_real_nights --gaps-only    # compare with the simulator
+```
+
+While a night runs, the terminal prints each decision as it is made: the
+weights, the options each gate passed or refused, and the pick.
+
+`env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
+about 9 seconds per step on the local server. A night's files are written to
+`demo/artifacts/village_real/` as soon as it ends and its step log to
+`minecraft/logs/<run_id>.jsonl`; both folders are ignored by git. An
+interrupted run starts again from the first unfinished night. Run nothing
+heavy next to it: on a loaded machine the bot can miss Mineflayer's fixed
+10-second wait for its chunks, and that reset fails.

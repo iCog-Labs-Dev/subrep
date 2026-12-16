@@ -90,6 +90,7 @@ def _validate_payload(payload: Dict[str, Any]) -> None:
         "light_samples",
         "raid_active",
         "fast_trading",
+        "pending_book_trade",
         "inventory",
     ):
         if key not in payload:
@@ -109,6 +110,8 @@ def _validate_payload(payload: Dict[str, Any]) -> None:
         raise TelemetryError("raid_active must be a boolean")
     if not isinstance(payload["fast_trading"], bool):
         raise TelemetryError("fast_trading must be a boolean")
+    if not isinstance(payload["pending_book_trade"], bool):
+        raise TelemetryError("pending_book_trade must be a boolean")
     _inventory(payload["inventory"])
 
 

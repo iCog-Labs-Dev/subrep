@@ -39,6 +39,17 @@ def steps_to_sunrise(state: VillageState, mission: VillageMission) -> int:
     return max(1, -(-ticks_left // mission.ticks_per_step))
 
 
+# A discounted average of motives in [0, 1] can leave that range only by the
+# float32 rounding of the executor's sums; anything larger is a bug.
+MOTIVE_ROUNDING_TOLERANCE = 1e-5
+
+
+def _motive_return(values: np.ndarray) -> tuple[float, ...]:
+    if np.any(values < -MOTIVE_ROUNDING_TOLERANCE) or np.any(values > 1.0 + MOTIVE_ROUNDING_TOLERANCE):
+        raise ValueError(f"motive return outside [0, 1]: {values.tolist()}")
+    return tuple(float(v) for v in np.clip(values, 0.0, 1.0))
+
+
 def return_scale(gamma: float, horizon: int) -> float:
     """Factor that turns an H-step discounted motive sum into a discounted average."""
     if horizon < 1:
@@ -178,7 +189,7 @@ def run_option(
 
     return Rollout(
         payoff=float(result.total_payoff),
-        motives=tuple(float(v) for v in motives * return_scale(gamma, horizon)),
+        motives=_motive_return(motives * return_scale(gamma, horizon)),
         option_steps=policy.option_steps,
         env_steps=result.steps,
         stop_reason=policy.stop_reason,

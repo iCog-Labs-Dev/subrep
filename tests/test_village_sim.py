@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from certification.cds_test import CDSGate
-from certification.pds_test import PDSGate
 from env.base_env import SubRepBaseEnv, validate_env_metadata
 from village_sim.env import ACTIONS, VillageEnv
 from village_sim.mission import VillageMission, VillageModelParams
@@ -163,7 +162,7 @@ def test_shelter_rises_with_light_walls_and_golems():
     guarded.golems = 1
     assert shelter(lit, PARAMS) > base
     assert shelter(walled, PARAMS) > base
-    assert shelter(guarded, PARAMS) == 1.0
+    assert shelter(guarded, PARAMS) > base
 
 
 def test_reputation_is_zero_once_the_contract_is_invalid():
@@ -186,11 +185,26 @@ def test_deadline_slack_tracks_time_and_remaining_work():
     assert phi(hotkeys)[DEADLINE] > phi(early)[DEADLINE]
 
 
+def test_a_settled_contract_has_a_constant_deadline_slack():
+    for status, slack in ((TASK_DELIVERED, 1.0), (TASK_FAILED, 0.0)):
+        early, late = _dusk(task_status=status), _dusk(task_status=status, world_tick=20000)
+        assert phi(early)[DEADLINE] == phi(late)[DEADLINE] == slack
+
+
+def test_dying_on_the_way_home_earns_no_deadline_slack():
+    home = _dusk(world_tick=14100, location="settlement", route_progress=1.0,
+                 books_delivered=3, task_status=TASK_DELIVERED)
+    for seed in range(10):
+        outcome = paired_rollout(VillageEnv(), RETURN_TO_VILLAGE, home, seed=seed, gamma=GAMMA)
+        assert outcome.delta_n[DEADLINE] == pytest.approx(0.0, abs=1e-6)
+
+
 def test_inventory_value_counts_delivered_carried_and_affordable_books():
     state = dusk_state()
-    assert phi(state)[INVENTORY] == pytest.approx(2 * 8 / 24)
-    state.book_price = 5
     assert phi(state)[INVENTORY] == pytest.approx(1.0)
+    state.book_price = 7
+    assert phi(state)[INVENTORY] == pytest.approx(2 * 8 / 24)
+    state.book_price = 6
     state.villager_health = (0.0, 0.0, 20.0, 20.0)
     assert phi(state)[INVENTORY] == 0.0
     state.books = 1
@@ -333,20 +347,18 @@ def test_placing_torches_and_gates_raises_defences():
     assert env.state.torches == 3
 
 
-def test_golem_takes_build_steps_and_consumes_iron_and_pumpkin():
+def test_golem_is_built_in_one_step_from_iron_and_a_pumpkin():
     env = _env_at(dusk_state())
-    env.step("build_golem")
-    assert env.state.golems == 0
     env.step("build_golem")
     assert (env.state.golems, env.state.iron_blocks, env.state.pumpkins) == (1, 0, 0)
 
 
 def test_interrupting_a_multi_step_action_loses_its_progress():
     env = _env_at(dusk_state())
-    env.step("build_golem")
+    env.step("buy_book")
     env.step("wait")
-    env.step("build_golem")
-    assert env.state.golems == 0
+    env.step("buy_book")
+    assert env.state.books == 0
 
 
 def test_buying_a_book_takes_two_steps_or_one_with_hotkeys():
@@ -354,7 +366,7 @@ def test_buying_a_book_takes_two_steps_or_one_with_hotkeys():
     env.step("buy_book")
     assert env.state.books == 0
     env.step("buy_book")
-    assert (env.state.books, env.state.emeralds) == (1, 13)
+    assert (env.state.books, env.state.emeralds) == (1, 20 - MISSION.base_book_price)
 
     fast = dusk_state()
     fast.fast_trading = True
@@ -363,31 +375,46 @@ def test_buying_a_book_takes_two_steps_or_one_with_hotkeys():
     assert env.state.books == 1
 
 
-def test_cheap_trades_raise_reputation_and_lower_the_price():
+def test_cheap_trades_raise_reputation_and_ten_take_one_emerald_off():
     env = _env_at(dusk_state())
     env.step("cheap_trade")
     env.step("cheap_trade")
-    assert env.state.reputation == pytest.approx(0.7)
-    assert env.state.book_price == 6 and env.state.emeralds == 18
+    assert env.state.reputation == pytest.approx(0.5 + 2 / 30)
+    assert env.state.book_price == MISSION.base_book_price
+    for _ in range(8):
+        env.step("cheap_trade")
+    assert env.state.reputation == pytest.approx(0.5 + 10 / 30)
+    assert env.state.book_price == MISSION.base_book_price - 1 and env.state.emeralds == 10
 
 
-def test_curing_a_zombie_villager_discounts_books():
+def test_a_cure_converts_the_zombie_villager_later_and_discounts_books():
     env = _env_at(dusk_state())
-    for _ in range(PARAMS.cure_steps):
-        env.step("cure_villager")
+    env.step("cure_villager")
     s = env.state
-    assert (s.cured_villagers, s.zombie_villagers, s.cure_kits) == (1, 0, 0)
-    assert s.book_price <= MISSION.base_book_price - PARAMS.cure_price_discount
+    assert (s.cured_villagers, s.zombie_villagers, s.cure_kits) == (0, 1, 0)
+    assert PARAMS.cure_min_ticks - MISSION.ticks_per_step <= s.cure_ticks_left <= PARAMS.cure_max_ticks
+    with pytest.raises(ValueError, match="Cannot cure_villager"):
+        env.step("cure_villager")
+    steps = 1
+    while env.state.zombie_villagers:
+        env.step("wait")
+        steps += 1
+    s = env.state
+    assert PARAMS.cure_min_ticks <= steps * MISSION.ticks_per_step <= PARAMS.cure_max_ticks + MISSION.ticks_per_step
+    assert (s.cured_villagers, s.cure_ticks_left) == (1, 0)
+    assert s.book_price == max(1, MISSION.base_book_price - PARAMS.cure_price_discount)
 
 
 def test_hunger_and_starvation():
-    env = _env_at(_dusk(player_food=0.25))
+    env = _env_at(_dusk(player_food=0.0))
     env.step("wait")
-    assert env.state.player_food == 0.0
     assert env.state.player_health == 20.0 - PARAMS.starvation_damage
     env.step("eat")
     assert env.state.player_food == MISSION.food_item_value - PARAMS.hunger_per_step
     assert env.state.player_health == 20.0 - PARAMS.starvation_damage
+    env = _env_at(dusk_state())
+    env.step("sprint_route")
+    assert env.state.player_food == dusk_state().player_food - PARAMS.sprint_hunger_per_step
 
 
 def test_hostiles_spawn_only_at_night_and_golems_kill_them():
@@ -406,13 +433,13 @@ def test_hostiles_spawn_only_at_night_and_golems_kill_them():
     assert np.mean(totals) > 5
 
     guarded = _night_state(lit_fraction=0.0, wall_fraction=0.0, golems=2)
-    totals = []
+    guarded_totals = []
     for seed in range(10):
         env = _env_at(guarded, seed)
         for _ in range(10):
             env.step("wait")
-        totals.append(env.state.hostiles)
-    assert np.mean(totals) < 2
+        guarded_totals.append(env.state.hostiles)
+    assert np.mean(guarded_totals) < np.mean(totals)
 
 
 def _raid_state(**changes) -> VillageState:
@@ -421,8 +448,9 @@ def _raid_state(**changes) -> VillageState:
 
 
 def test_clearing_every_raid_wave_wins_hero_of_the_village():
-    env = _env_at(_raid_state(wall_fraction=1.0), seed=2)
-    for _ in range(100):
+    defended = _raid_state(wall_fraction=1.0, location="perimeter", golems=4, arrows=MISSION.night_steps)
+    env = _env_at(defended, seed=2)
+    for _ in range(MISSION.night_steps):
         if not env.state.raid_active:
             break
         env.step("shoot" if env.state.threats else "wait")
@@ -555,12 +583,19 @@ def test_torch_corridor_places_four_torches_at_the_perimeter():
     assert env.state.charcoal == 1 and env.state.coal == 4
 
 
-def test_discount_chain_cures_then_buys_the_books():
+def test_discount_chain_ends_once_the_cure_is_under_way():
     env = VillageEnv()
     rollout = run_option(env, DISCOUNT_CHAIN, dusk_state(), seed=0, gamma=GAMMA)
-    assert env.state.cured_villagers == 1
-    assert env.state.books == MISSION.books_required
-    assert rollout.stop_reason == "done"
+    assert rollout.stop_reason == "done" and rollout.option_steps == 1
+    curing = _dusk(cure_kits=0, cure_ticks_left=4000)
+    assert not DISCOUNT_CHAIN.can_start(curing, MISSION)
+
+
+def test_discount_chain_buys_cheap_books_once_the_villager_is_cured():
+    cured = _dusk(zombie_villagers=0, cured_villagers=1, book_price=1)
+    run = DISCOUNT_CHAIN.run_type(_dusk(), MISSION)
+    assert run.act(cured) == "buy_book"
+    assert not run.done(cured)
 
 
 def test_safe_sprint_delivers_a_carried_contract():
@@ -568,6 +603,36 @@ def test_safe_sprint_delivers_a_carried_contract():
     rollout = run_option(env, SAFE_SPRINT_PATH_FOLLOW, _dusk(books=3), seed=0, gamma=GAMMA)
     assert rollout.task_status == TASK_DELIVERED
     assert rollout.payoff > 0.9
+
+
+def _road_damage(world_tick: int, seeds=range(200)) -> float:
+    loss = 0.0
+    for seed in seeds:
+        env = _env_at(_dusk(world_tick=world_tick, location="route", route_progress=0.2), seed=seed)
+        loss += 20.0 - env.step("walk_route")[0].player_health
+    return loss / len(seeds)
+
+
+def test_the_night_road_grows_dangerous_as_mobs_spawn_outside():
+    assert _road_damage(PARAMS.hostile_spawn_start_tick - 2 * MISSION.ticks_per_step) == 0.0
+    early = _road_damage(PARAMS.hostile_spawn_start_tick)
+    late = _road_damage(PARAMS.hostile_spawn_start_tick + PARAMS.route_danger_ramp_ticks)
+    plateau = PARAMS.route_hit_chance * PARAMS.route_damage * (1.0 - dusk_state().armor / 25.0)
+    assert 0.0 <= early < late / 5
+    assert late == pytest.approx(plateau, rel=0.3)
+
+
+def test_a_knock_back_from_the_road_sends_the_delivery_back_through_the_hall():
+    params = VillageModelParams(route_pushback_chance=1.0, route_hit_chance=0.0)
+    env = VillageEnv(params=params)
+    late = _dusk(books=3, world_tick=PARAMS.hostile_spawn_start_tick + params.route_danger_ramp_ticks)
+    env.reset(seed=0, options={"state": late})
+    state = env.step("sprint_route")[0]
+    assert (state.location, state.route_progress) == ("perimeter", 0.0)
+    run = SAFE_SPRINT_PATH_FOLLOW.new_run(late, MISSION)
+    assert run.act(state) == "move_hall"
+    home = RETURN_TO_VILLAGE.new_run(_dusk(location="route", route_progress=0.5), MISSION)
+    assert home.act(state) == "move_hall"
 
 
 def test_return_route_walks_back_from_the_settlement_to_the_hall():
@@ -636,10 +701,28 @@ def test_a_composite_of_one_option_twice_is_refused():
         composite("gate_twice_v1", "defend", SWING_GATE_BARRICADE, SWING_GATE_BARRICADE)
 
 
-def test_archer_kite_stops_when_the_threats_are_gone():
-    rollout = run_option(VillageEnv(), ARCHER_KITE, _night_state(hostiles=3), seed=0, gamma=GAMMA)
+def test_archer_kite_shoots_from_the_perimeter_until_out_of_arrows():
+    env = VillageEnv()
+    rollout = run_option(env, ARCHER_KITE, _night_state(hostiles=8, arrows=2), seed=0, gamma=GAMMA)
     assert rollout.stop_reason == "done"
-    assert rollout.option_steps < ARCHER_KITE.max_steps
+    assert rollout.option_steps == 3
+    assert env.state.arrows == 0
+    assert not ARCHER_KITE.can_start(env.state, MISSION)
+
+
+def test_archer_kite_ends_when_the_threats_are_gone():
+    run = ARCHER_KITE.run_type(_night_state(hostiles=1), MISSION)
+    assert run.done(_night_state(hostiles=0, location="perimeter"))
+
+
+def test_shooting_needs_the_perimeter_and_an_arrow():
+    with pytest.raises(ValueError, match="Cannot shoot"):
+        _env_at(_night_state(hostiles=2)).step("shoot")
+    with pytest.raises(ValueError, match="Cannot shoot"):
+        _env_at(_night_state(hostiles=2, location="perimeter", arrows=0)).step("shoot")
+    env = _env_at(_night_state(hostiles=2, location="perimeter"))
+    env.step("shoot")
+    assert env.state.arrows == 7
 
 
 # ── Paired rollouts ─────────────────────────────────────────────────────────
@@ -660,6 +743,14 @@ def test_paired_rollouts_are_reproducible_and_bounded():
         assert all(0.0 <= v <= 1.0 for v in side.motives)
     assert first.delta_r == first.candidate.payoff - first.baseline.payoff
     assert np.allclose(first.delta_n, np.subtract(first.candidate.motives, first.baseline.motives))
+
+
+def test_motive_returns_absorb_rounding_but_reject_real_overflow():
+    from village_sim.rollouts import _motive_return
+
+    assert _motive_return(np.array([1.0 + 1e-7, -1e-7])) == (1.0, 0.0)
+    with pytest.raises(ValueError, match="outside"):
+        _motive_return(np.array([1.01]))
 
 
 def test_the_baseline_against_itself_has_zero_deltas():
@@ -712,10 +803,14 @@ def test_the_golem_spends_iron_not_sustainability():
     assert delta_n[SUSTAINABILITY] == 0.0
 
 
-@pytest.mark.parametrize("option", [DISCOUNT_CHAIN, REPUTATION_FIRST])
-def test_trade_options_raise_reputation_and_inventory_value(option):
-    _, delta_n = _mean_delta(option, dusk_state())
+def test_reputation_first_raises_reputation():
+    _, delta_n = _mean_delta(REPUTATION_FIRST, dusk_state())
     assert delta_n[REPUTATION] > 0.0
+
+
+def test_discount_chain_raises_inventory_value_once_the_cure_lands():
+    # Short of emeralds for the third book, where the cure's discount matters.
+    _, delta_n = _mean_delta(DISCOUNT_CHAIN, _dusk(emeralds=2 * MISSION.base_book_price + 2))
     assert delta_n[INVENTORY] > 0.0
 
 
@@ -726,7 +821,6 @@ def test_trade_hotkeys_only_add_deadline_slack_and_pass_cds():
     assert CDSGate().admit(delta_r, delta_n)
 
 
-def test_archer_kite_raises_safety_under_attack():
-    delta_r, delta_n = _mean_delta(ARCHER_KITE, _night_state(hostiles=3))
-    assert delta_n[SAFETY] > 0.0
-    assert PDSGate(epsilon=0.1).admit(delta_r, delta_n)
+def test_archer_kite_exposes_the_player_at_the_perimeter():
+    _, delta_n = _mean_delta(ARCHER_KITE, _night_state(hostiles=3))
+    assert delta_n[SAFETY] < 0.0

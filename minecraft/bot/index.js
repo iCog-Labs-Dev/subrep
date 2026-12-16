@@ -160,6 +160,7 @@ function loadRouteWaypoints() {
     process.exit(1);
   }
   const hallDoor = areas.hall.door;
+  const settlementDoor = areas.settlement.door;
   const hallBounds = areas.hall.bounds;
   const villageBounds = areas.village_bounds;
   const isPosition = (value) => (
@@ -171,8 +172,17 @@ function loadRouteWaypoints() {
     console.error(`Invalid hall.door or hall.bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
+  if (!isPosition(settlementDoor)) {
+    console.error(`Invalid settlement.door in ${AREAS_PATH}`);
+    process.exit(1);
+  }
   if (!villageBounds || !isPosition(villageBounds.min) || !isPosition(villageBounds.max)) {
     console.error(`Invalid village_bounds in ${AREAS_PATH}`);
+    process.exit(1);
+  }
+  const wallLine = areas.perimeter && areas.perimeter.wall_line;
+  if (!wallLine || ["west_x", "east_x", "south_z", "north_z"].some((key) => !Number.isInteger(wallLine[key]))) {
+    console.error(`Invalid perimeter.wall_line in ${AREAS_PATH}`);
     process.exit(1);
   }
   return {
@@ -186,8 +196,10 @@ function loadRouteWaypoints() {
     zombiePosition: zombieVillager.position,
     hallStart,
     hallDoor,
+    settlementDoor,
     hallBounds,
     villageBounds,
+    wallLine,
   };
 }
 
@@ -210,9 +222,18 @@ const DELIVERY_CHEST = AREAS_DATA.deliveryChest;
 const LIBRARIAN_POSITIONS = AREAS_DATA.librarianPositions;
 const ZOMBIE_POSITION = AREAS_DATA.zombiePosition;
 const HALL_START = AREAS_DATA.hallStart;
+// The square in front of the zombie villager's cage, two blocks toward the hall:
+// a potion thrown from there breaks on the bars beside the zombie villager.
+const CURE_STAND_SPOT = [
+  ZOMBIE_POSITION[0],
+  ZOMBIE_POSITION[1],
+  ZOMBIE_POSITION[2] + 2 * Math.sign(HALL_START[2] - ZOMBIE_POSITION[2]),
+];
 const HALL_DOOR = AREAS_DATA.hallDoor;
+const SETTLEMENT_DOOR = AREAS_DATA.settlementDoor;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
+const PERIMETER_WALL_LINE = AREAS_DATA.wallLine;
 const HOSTILE_TYPES = new Set([
   "zombie", "skeleton", "spider", "creeper", "enderman", "witch", "slime",
   "cave_spider", "drowned", "husk", "stray", "phantom", "blaze", "ghast",
@@ -221,8 +242,6 @@ const HOSTILE_TYPES = new Set([
 ]);
 const RAIDER_TYPES = new Set([
   "pillager", "vindicator", "evoker", "ravager", "illusioner",
-]);
-const NOT_IMPLEMENTED_ACTIONS = new Set([
 ]);
 
 if (!TOKEN) {
@@ -288,6 +307,7 @@ bot.on("death", () => {
 });
 let pendingBookTrade = null;
 let fastTrading = false;
+let curedPriceRead = false;
 
 // The server sends an attribute's base value and its modifiers separately; worn
 // armour arrives only as modifiers, so the total is computed as the game does:
@@ -392,6 +412,7 @@ function observation() {
     light_samples: lightSamples,
     raid_active: raidBossBars.size > 0,
     fast_trading: fastTrading,
+    pending_book_trade: Boolean(pendingBookTrade),
     inventory: bot.inventory.items().map((item) => ({
       id: item.name,
       count: item.count,
@@ -648,11 +669,15 @@ async function passOpening(position, direction) {
   if (opened.status !== "ok") {
     return opened;
   }
-  const after = await walkStraightTo(x + direction, y, z);
+  let after = await walkStraightTo(x + direction, y, z);
   if (after.status !== "ok") {
-    return after;
+    // A mob can push the bot off line in the doorway; one more try from where it stands.
+    after = await walkStraightTo(x + direction, y, z);
   }
-  return setOpening(position, false);
+  // Shut it even when the bot is stuck: an open door lets mobs through, and
+  // the next route step finds the closed opening ahead and passes it again.
+  const closed = await setOpening(position, false);
+  return after.status !== "ok" ? after : closed;
 }
 
 // The hall is the simulator's protected place: a closed shelter that the bot
@@ -695,10 +720,17 @@ async function movePerimeter() {
   return moveTo(...GOLEM_STAND_SPOT);
 }
 
-// The nearest closed gate the road passes through ahead of the bot.
+function isClosedOpening(position) {
+  const block = bot.blockAt(blockPosition(...position));
+  return isDoorOrGate(block) && String(block.getProperties().open) !== "true";
+}
+
+// The nearest closed gate or door the road passes through ahead of the bot.
+// The settlement's door shuts mobs out while the bot waits there for sunrise.
 function closedRouteGateAhead(direction) {
   const x = bot.entity.position.x;
-  const ahead = ROUTE_GAPS.filter((gap) => (direction > 0 ? gap[0] > x : gap[0] + 1 < x) && isClosedGate(gap));
+  const ahead = [...ROUTE_GAPS, SETTLEMENT_DOOR]
+    .filter((gap) => (direction > 0 ? gap[0] > x : gap[0] + 1 < x) && isClosedOpening(gap));
   return direction > 0 ? ahead[0] : ahead[ahead.length - 1];
 }
 
@@ -747,6 +779,10 @@ async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
     const passed = await passOpening(gate, direction);
     if (passed.status !== "ok") {
       return passed;
+    }
+    // A waypoint in a doorway is behind the bot once it is through.
+    if (direction * (waypoint[0] + 0.5 - bot.entity.position.x) <= 0) {
+      return observation();
     }
   }
 }
@@ -927,6 +963,16 @@ async function placeTorch() {
   return { status: "error", reason: "no_placeable_torch_position" };
 }
 
+// The block just inside the perimeter wall from the gap at (x, z).
+function insideWall(x, z) {
+  const line = PERIMETER_WALL_LINE;
+  if (x === line.west_x) return [x + 1, z];
+  if (x === line.east_x) return [x - 1, z];
+  if (z === line.south_z) return [x, z + 1];
+  if (z === line.north_z) return [x, z - 1];
+  throw new Error(`gap (${x}, ${z}) is not on the perimeter wall`);
+}
+
 async function buildGate() {
   if (inventoryCount("oak_fence_gate") < 1) {
     return { status: "error", reason: "missing_gate" };
@@ -949,7 +995,8 @@ async function buildGate() {
     if (!target || target.name !== "air" || !support || support.boundingBox !== "block") {
       continue;
     }
-    const movement = await moveNear(x, y, z, 3);
+    const [insideX, insideZ] = insideWall(x, z);
+    const movement = await moveTo(insideX, y, insideZ);
     if (movement.status !== "ok") {
       continue;
     }
@@ -965,7 +1012,7 @@ async function buildGate() {
     try {
       await bot.equip(gate, "hand");
       await bot.placeBlock(placedSupport, new Vec3(0, 1, 0));
-      return observation();
+      return moveTo(...GOLEM_STAND_SPOT);
     } catch (error) {
       console.error(`Unable to place gate at (${x}, ${y}, ${z}) on ${placedSupport.name}: ${error.message}`);
     }
@@ -1062,8 +1109,13 @@ function findLibrarian(position) {
   ));
 }
 
+// The cheapest matching trade among the librarians and, once it is cured, the
+// former zombie villager, whose cure discount applies to its own offers only.
+// Only one trade window can be open, so each is read and closed, and the
+// cheapest villager's window is opened again.
 async function openLibrarianTrade(predicate) {
-  for (const position of LIBRARIAN_POSITIONS) {
+  let best = null;
+  for (const position of [...LIBRARIAN_POSITIONS, ZOMBIE_POSITION]) {
     const librarian = findLibrarian(position);
     if (!librarian) {
       continue;
@@ -1073,13 +1125,26 @@ async function openLibrarianTrade(predicate) {
       continue;
     }
     const window = await bot.openVillager(librarian);
-    const tradeIndex = window.trades.findIndex(predicate);
-    if (tradeIndex >= 0) {
-      return { window, trade: window.trades[tradeIndex], tradeIndex };
-    }
+    const trade = window.trades.find(predicate);
     window.close();
+    if (trade && (!best || trade.realPrice < best.price)) {
+      best = { librarian, position, price: trade.realPrice };
+    }
   }
-  return null;
+  if (!best) {
+    return null;
+  }
+  const movement = await moveNear(best.position[0], best.position[1], best.position[2], 3);
+  if (movement.status !== "ok") {
+    return null;
+  }
+  const window = await bot.openVillager(best.librarian);
+  const tradeIndex = window.trades.findIndex(predicate);
+  if (tradeIndex < 0) {
+    window.close();
+    return null;
+  }
+  return { window, trade: window.trades[tradeIndex], tradeIndex };
 }
 
 function isBookTrade(trade) {
@@ -1099,14 +1164,12 @@ async function buyBook() {
       return { status: "error", reason: "not_enough_emeralds" };
     }
     try {
-      await found.window.trade(found.tradeIndex, 1);
-      found.window.close();
+      await tradeAndClose(found.window, found.tradeIndex);
       return Object.assign(observation(), {
         book_price: price,
         book_bought: true,
       });
     } catch (error) {
-      found.window.close();
       return { status: "error", reason: `book_trade_failed: ${error.message}` };
     }
   }
@@ -1130,16 +1193,51 @@ async function buyBook() {
     return { status: "error", reason: "not_enough_emeralds" };
   }
   try {
-    await pending.librarian.trade(pending.tradeIndex, 1);
-    pending.librarian.close();
+    await tradeAndClose(pending.librarian, pending.tradeIndex);
     return Object.assign(observation(), {
       book_price: pending.price,
       book_bought: true,
     });
   } catch (error) {
-    pending.librarian.close();
     return { status: "error", reason: `book_trade_failed: ${error.message}` };
   }
+}
+
+// The cure lowers only the cured villager's own offers, and those show only
+// when its trade window is opened, so the first wait in the hall after the
+// conversion reads the book price once.
+async function waitInVillage() {
+  if (curedPriceRead || pendingBookTrade || !insideHall() || !findLibrarian(ZOMBIE_POSITION)) {
+    return observation();
+  }
+  curedPriceRead = true;
+  const book = await openLibrarianTrade(isBookTrade);
+  if (!book) {
+    return { status: "error", reason: "no_book_trade_after_cure" };
+  }
+  book.window.close();
+  return Object.assign(observation(), { book_price: book.trade.realPrice });
+}
+
+// Under server lag the window's slot update can miss its timeout after the
+// trade went through. The inventory is resent once the window closes, so it
+// is read a moment after closing to decide whether the trade happened.
+const TRADE_SETTLE_MS = 1000;
+
+async function tradeAndClose(window, tradeIndex) {
+  const output = window.trades[tradeIndex].outputs[0].name;
+  const before = inventoryCount(output);
+  try {
+    await window.trade(tradeIndex, 1);
+  } catch (error) {
+    window.close();
+    await new Promise((resolve) => setTimeout(resolve, TRADE_SETTLE_MS));
+    if (inventoryCount(output) <= before) {
+      throw error;
+    }
+    return;
+  }
+  window.close();
 }
 
 async function cheapTrade() {
@@ -1154,10 +1252,8 @@ async function cheapTrade() {
     return { status: "error", reason: "no_cheap_trade" };
   }
   try {
-    await found.window.trade(found.tradeIndex, 1);
-    found.window.close();
+    await tradeAndClose(found.window, found.tradeIndex);
   } catch (error) {
-    found.window.close();
     return { status: "error", reason: `cheap_trade_failed: ${error.message}` };
   }
   // The trade raises the player's reputation, which shows in the book price
@@ -1183,7 +1279,7 @@ async function cureVillager() {
   if (inventoryCount("splash_potion") < 1 || inventoryCount("golden_apple") < 1) {
     return { status: "error", reason: "missing_cure_kit" };
   }
-  const movement = await moveNear(ZOMBIE_POSITION[0], ZOMBIE_POSITION[1], ZOMBIE_POSITION[2], 3);
+  const movement = await moveTo(...CURE_STAND_SPOT);
   if (movement.status !== "ok") {
     return movement;
   }
@@ -1232,6 +1328,9 @@ async function shoot() {
   }
   if (inventoryCount("arrow") < 1) {
     return { status: "error", reason: "missing_arrow" };
+  }
+  if (insideHall()) {
+    return { status: "error", reason: "shoot_from_hall" };
   }
   const bow = bot.inventory.items().find((item) => item.name === "bow");
   const target = nearestHostile();
@@ -1355,13 +1454,8 @@ async function handle(request, response) {
     if (request.url === "/observe") {
       sendJson(response, 200, envelope(observation(), body));
     } else if (request.url === "/act") {
-      if (NOT_IMPLEMENTED_ACTIONS.has(body.action)) {
-        sendJson(response, 200, envelope({
-          status: "not_implemented",
-          action: body.action,
-        }, body));
-      } else if (body.action === "wait") {
-        sendJson(response, 200, envelope(observation(), body));
+      if (body.action === "wait") {
+        sendJson(response, 200, envelope(await waitInVillage(), body));
       } else if (body.action === "move_hall") {
         sendJson(response, 200, envelope(await enterHall(), body));
       } else if (body.action === "move_perimeter") {

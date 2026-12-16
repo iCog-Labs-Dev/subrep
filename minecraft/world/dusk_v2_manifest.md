@@ -12,7 +12,7 @@ it back from the world:
 
 - Mission `village_defense_trade_v1`; dusk is tick `12000`, sunrise `23000`.
 - Four protected villagers at 20 health, two of them librarians.
-- One zombie villager.
+- One zombie villager, a librarian before it was zombified.
 - The player at the hall with health 20, food 14 and armor 4.
 - `wall_fraction=0.6`: six of the ten perimeter gaps hold closed gates.
 - `lit_fraction=0.3`: three of the ten light sample positions have block
@@ -35,7 +35,9 @@ geometry. `areas.json` is the source the code reads.
   `(40, 64, 7)`; farmers at `(73, 64, 8)` and `(83, 64, 8)`.
 - Perimeter: a 49-by-49 wall from `(52, 63, -24)` to `(100, 68, 24)`, six
   blocks east of the hall door.
-- Settlement: `(150, 63, -4)` to `(156, 68, 4)`, doorway at `(150, 64, 0)`,
+- Settlement: `(150, 63, -4)` to `(156, 68, 4)`, a closed oak door at
+  `(150, 64, 0)` (zombies cannot break doors on Normal, so the player can
+  wait inside for sunrise),
   delivery chest at `(153, 64, 0)`.
 - Route: a coarse dirt road along `z = 0`, flush with the hall and settlement
   floors, through the two open east-west gaps;
@@ -68,8 +70,14 @@ geometry. `areas.json` is the source the code reads.
   solid roof, so it neither despawns (`PersistenceRequired`) nor burns at
   sunrise, and the bot can cure it from inside the hall. It has no name tag:
   the server labels a named entity by its name, and the digest recognises
-  the zombie villager by its type label.
-- Trade: each librarian sells one book for 7 emeralds and, for the
+  the zombie villager by its type label. It keeps a librarian's profession,
+  experience and offers, so once cured it trades as the other librarians do.
+  The cure gives the curing player 125 gossip with it, which takes 6
+  emeralds off its 6-emerald book, down to the game's 1-emerald floor:
+  this is the scenario's discount chain.
+  The conversion ends 3600 to 6000 ticks after the cure, as in the game.
+- Trade: each librarian sells one book for 6 emeralds (three books cost 18
+  of the 20 starting emeralds) and, for the
   simulator's `cheap_trade`, one lantern for 1 emerald (an apprentice
   librarian's trade in the game). Both use the game's 0.05 price multiplier,
   so reputation changes the price as in the game, and give no trade XP, so
@@ -132,7 +140,6 @@ before the next command.
 
 1. Stop Paper if it is running. In `minecraft/server`, remove `world/`,
    `world_nether/` and `world_the_end/`, then start Paper with `./start.sh`.
-   On Windows checkouts, convert `start.sh` to LF line endings first.
 2. After `Done (...)!`, enter the commands. The script force-loads and
    freezes the world, flattens the site, builds, lets 200 ticks pass at noon
    so lighting settles, adds the villagers, removes every other entity, sets

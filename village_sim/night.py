@@ -108,6 +108,23 @@ class Decision:
     phi_after: tuple[float, ...]
 
 
+@dataclass(frozen=True)
+class Choice:
+    """A decision as it is made, before its option runs, for a live display.
+
+    A ``Decision`` is only complete once its option has finished; a viewer
+    watching the world needs the choice while the bot is still carrying it out.
+    """
+
+    index: int
+    world_tick: int
+    partition: str
+    weights: tuple[float, ...]
+    assessments: tuple[Assessment, ...]
+    chosen: str
+    score: float | None
+
+
 @dataclass
 class NightResult:
     """The full trace of one night."""
@@ -401,12 +418,14 @@ class NightRunner:
         start: VillageState | None = None,
         world=None,
         reset_options: dict | None = None,
+        on_choice: Callable[[Choice], None] | None = None,
     ) -> NightResult:
         """Run one night in a world seeded with ``seed``.
 
         ``world`` executes the chosen options (a fresh simulator by default). It
         starts from ``start`` when given, or from ``reset_options`` for a world
-        that restores snapshots; the two cannot be combined.
+        that restores snapshots; the two cannot be combined. ``on_choice`` is
+        told each choice before its option runs; it cannot change the choice.
         """
         if start is not None and reset_options is not None:
             raise ValueError("give either a start state or reset_options, not both")
@@ -436,6 +455,16 @@ class NightRunner:
                 chosen, chosen_id = PROTECTED_WAIT, PROTECTED_WAIT.option_id
             else:
                 chosen = lookup[chosen_id]
+            if on_choice is not None:
+                on_choice(Choice(
+                    index=index,
+                    world_tick=state.world_tick,
+                    partition=situation,
+                    weights=tuple(float(w) for w in view.weights),
+                    assessments=tuple(assessments),
+                    chosen=chosen_id,
+                    score=score,
+                ))
             run = chosen.new_run(state, mission)
             if chosen is PROTECTED_WAIT:
                 max_steps = self.wait_steps

@@ -38,6 +38,7 @@ ITEM_TO_FIELD = {
     "carved_pumpkin": "pumpkins",
     "enchanted_book": "books",
     "book": "books",
+    "arrow": "arrows",
     # The mission's food item: 6 hunger each, as VillageMission.food_item_value.
     "cooked_mutton": "food_items",
 }
@@ -51,6 +52,7 @@ _COUNT_FIELDS = (
     "books",
     "food_items",
     "cure_kits",
+    "arrows",
 )
 
 
@@ -146,6 +148,7 @@ def _bot_values(
         "effects",
         "light_samples",
         "fast_trading",
+        "pending_book_trade",
     ):
         if key not in data:
             raise ValueError("bot_observation is missing {}".format(key))
@@ -165,6 +168,8 @@ def _bot_values(
         raise ValueError("bot_observation.effects must be a list")
     if not isinstance(data["fast_trading"], bool):
         raise ValueError("bot_observation.fast_trading must be a boolean")
+    if not isinstance(data["pending_book_trade"], bool):
+        raise ValueError("bot_observation.pending_book_trade must be a boolean")
     player_effects = []
     for index, effect in enumerate(effects):
         entry = _mapping(effect, "bot_observation.effects[{}]".format(index))
@@ -282,6 +287,7 @@ def _update_observed_state(
     if not isinstance(zombie.get("present"), bool):
         raise ValueError("digest_payload.zombie.present must be boolean")
     state.zombie_villagers = 1 if zombie["present"] else 0
+    state.cure_ticks_left = _cure_ticks_left(zombie)
     state.golems = _number(digest["golem_count"], "digest_payload.golem_count", True)
     state.hostiles = _number(digest["hostile_count"], "digest_payload.hostile_count", True)
     state.raiders = _number(digest["raider_count"], "digest_payload.raider_count", True)
@@ -297,10 +303,21 @@ def _update_observed_state(
     state.lit_fraction = lit_fraction
     state.books_delivered = _chest_book_count(digest)
     state.golem_progress = 0
-    state.cure_progress = 0
-    state.trade_progress = 0
+    # The bot's first buy_book step opens the trade and the second completes
+    # it, as the simulator's trade_progress counts.
+    state.trade_progress = 1 if bot_observation["pending_book_trade"] else 0
     for field, value in counts.items():
         setattr(state, field, value)
+
+
+def _cure_ticks_left(zombie: Mapping[str, Any]) -> int:
+    """Ticks until the zombie villager converts; 0 when no cure is under way."""
+    if not zombie["present"]:
+        return 0
+    conversion_time = _number(
+        zombie.get("conversion_time"), "digest_payload.zombie.conversion_time", True
+    )
+    return max(0, conversion_time)
 
 
 def _route_progress(position: Tuple[int, int, int], location: str) -> float:
@@ -327,9 +344,9 @@ def reputation_from_price(
     (``VillageEnv.book_price``): price = base x hero factor - cure discount x
     cured - slope x (reputation - 0.5). Prices are whole emeralds, so the
     result moves in steps of 1/slope, and it is clamped to [0, 1] as in the
-    simulator. The bot reads the price only on ``buy_book`` and
-    ``cheap_trade``, so after a cure the reputation is stale until the next
-    trade.
+    simulator. The bot reads the price on ``buy_book``, ``cheap_trade`` and
+    the first hall ``wait`` after a cure. At the 1-emerald floor the price is
+    only a lower bound, so the caller keeps the higher of the two there.
     """
     if isinstance(price, bool) or not isinstance(price, int) or price < 1:
         raise ValueError("book price must be a positive whole number of emeralds, got {!r}".format(price))
@@ -394,6 +411,7 @@ class StateTracker:
             self._state.armor = armor
             self._state.player_effects = effects
             self._state.fast_trading = bot_observation["fast_trading"]
+            self._state.trade_progress = 1 if bot_observation["pending_book_trade"] else 0
             self._state.lit_fraction = lit_fraction
             for field, value in counts.items():
                 setattr(self._state, field, value)
@@ -419,7 +437,11 @@ class StateTracker:
             return
         if self._zombie_uuid is None:
             return
-        if self._zombie_uuid in _digest_villagers(digest):
+        # A converted villager may come back under a new UUID, so any villager
+        # beyond the protected ones counts as the cured zombie villager.
+        protected = set(areas.protected_villager_uuids())
+        villagers = _digest_villagers(digest)
+        if self._zombie_uuid in villagers or any(uuid not in protected for uuid in villagers):
             self._state.cured_villagers += 1
             self._zombie_uuid = None
 
@@ -460,17 +482,24 @@ class StateTracker:
             raise ValueError("action must be a string and accepted must be boolean")
         if not accepted:
             return
-        if action in ("buy_book", "cheap_trade"):
+        # The bot also reports a price on the first wait in the hall after the
+        # cure, since the cured villager's cheaper offers show only when read.
+        reports_price = action == "wait" and isinstance(result, dict) and "price" in result
+        if action in ("buy_book", "cheap_trade") or reports_price:
             if result is not None:
                 result_data = _mapping(result, "result")
                 if "price" in result_data:
                     self._state.book_price = _number(
                         result_data["price"], "result.price", True
                     )
-                    self._state.reputation = reputation_from_price(
+                    inferred = reputation_from_price(
                         self._state.book_price,
                         self._state.hero_of_the_village,
                         self._state.cured_villagers,
                         self._mission,
                         self._params,
                     )
+                    # A cured villager's price sits at the 1-emerald floor
+                    # whatever the reputation, so there it is only a bound.
+                    floored = self._state.book_price == 1
+                    self._state.reputation = max(self._state.reputation, inferred) if floored else inferred

@@ -84,6 +84,7 @@ def _minecraft_observation():
         ],
         "raid_active": False,
         "fast_trading": False,
+        "pending_book_trade": False,
         "inventory": [
             {"id": "minecraft:emerald", "count": 20},
             {"id": "minecraft:torch", "count": 4},
@@ -139,6 +140,7 @@ def _minecraft_digest():
             "food": None,
             "pos": [67.0, 64.0, 8.0],
             "profession": "minecraft:farmer",
+            "conversion_time": -1,
             "has_villager_data": False,
             "has_offers": False,
             "has_gossips": False,

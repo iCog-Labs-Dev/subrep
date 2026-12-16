@@ -39,9 +39,9 @@ SWEEP_ACTIONS = (
 
 
 def _environment() -> MinecraftVillageEnv:
-    token = os.environ.get("SUBREP_SIDECAR_TOKEN")
+    token = os.environ.get("SUBREP_BOT_TOKEN")
     if not token:
-        raise RuntimeError("SUBREP_SIDECAR_TOKEN is required")
+        raise RuntimeError("SUBREP_BOT_TOKEN is required")
     return MinecraftVillageEnv(sidecar=SidecarClient(token=token))
 
 

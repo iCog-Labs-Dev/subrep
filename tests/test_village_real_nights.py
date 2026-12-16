@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+
+import numpy as np
+import pytest
+
+import demo.run_village_real_nights as real_nights
+from village_sim.env import VillageEnv
+from village_sim.night import Assessment, Choice
+from village_sim.state import dusk_state
+from village_sim.weights import ScenarioWeights
+
+
+class _FakeServerWorld:
+    """Restores a snapshot and reports it the way the real adapter's reset does."""
+
+    def __init__(self, snapshot_id, fail_on_step=False):
+        self.env = VillageEnv()
+        self.snapshot_id = snapshot_id
+        self.fail_on_step = fail_on_step
+        self.resets = []
+        self.closed = False
+
+    @property
+    def metadata(self):
+        return self.env.metadata
+
+    @property
+    def state(self):
+        return self.env.state
+
+    def reset(self, seed=None, options=None):
+        if not options or "state" in options:
+            raise ValueError("this world only restores snapshots")
+        self.resets.append(options["snapshot_id"])
+        state, _ = self.env.reset(seed=seed, options={"state": dusk_state()})
+        return state, {
+            "snapshot_id": options["snapshot_id"],
+            "run_id": f"run-{seed}",
+            "digest": "d" * 64,
+            "seed": 987654321,
+            "requested_seed": seed,
+        }
+
+    def step(self, action):
+        if self.fail_on_step:
+            raise RuntimeError("sidecar link failed")
+        return self.env.step(action)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def schedule_weights(monkeypatch):
+    # Stands in for the MDN, whose checkpoint is generated locally and not tracked.
+    monkeypatch.setattr(real_nights, "load_weight_model", lambda path: (ScenarioWeights(), None))
+
+
+def _run(tmp_path, worlds, **kwargs):
+    def make_world(snapshot_id):
+        world = _FakeServerWorld(snapshot_id, **kwargs)
+        worlds.append(world)
+        return world
+
+    return real_nights.run_real_nights(nights=2, report_dir=tmp_path, model_seeds=3,
+                                       make_world=make_world, verbose=False)
+
+
+def test_real_nights_write_their_files_and_record_each_reset(tmp_path, schedule_weights):
+    worlds = []
+    out = _run(tmp_path, worlds)
+
+    assert [w.resets for w in worlds] == [["dusk_v2"], ["dusk_v2"]]
+    assert all(w.closed for w in worlds)
+    for seed in (0, 1):
+        for name in ("night_real_{}.json", "night_real_{}_certificates.metta",
+                     "night_real_{}_evidence.jsonl", "run_real_{}.json"):
+            assert (tmp_path / name.format(seed)).stat().st_size > 0
+    records = out["report"]["nights"]
+    assert [r["seed"] for r in records] == [0, 1]
+    for record in records:
+        assert record["run_id"] == f"run-{record['seed']}"
+        assert record["reset_digest"] == "d" * 64
+        assert record["world_seed"] == 987654321
+        assert record["snapshot_id"] == "dusk_v2"
+        assert 0 <= record["gate_changed_decisions"] <= record["decisions"]
+        assert record["decisions"] > 0 and record["steps"] > 0
+        assert isinstance(record["player_alive"], bool)
+    markdown = out["report_md"].read_text(encoding="utf-8")
+    assert "run-0" in markdown and "### Night 1" in markdown and "Ungated pick" in markdown
+
+
+def _assessment(option_id, gate, score):
+    return Assessment(option_id=option_id, gate=gate, mean_delta_r=score, mean_delta_n=(0.0,) * 6,
+                      lower_bound=score, mean_option_steps=1.0, score=score, cvar=None)
+
+
+def test_a_choice_is_shown_with_its_weights_gates_and_pick():
+    choice = Choice(
+        index=2, world_tick=13545, partition="night_calm",
+        weights=(0.39, 0.16, 0.18, 0.17, 0.05, 0.05),
+        assessments=(_assessment("safe_sprint_path_follow_v1", "CDS", 1.445),
+                     _assessment("swing_gate_barricade_v1", "PDS", 0.01),
+                     _assessment("torch_corridor_v1", None, -0.119)),
+        chosen="safe_sprint_path_follow_v1", score=1.445,
+    )
+    assert real_nights.choice_lines(choice) == [
+        "decision 2 · tick 13545 · night_calm",
+        "  weights  Safety 0.39 · Reputation 0.16 · DeadlineSlack 0.18 · InventoryValue 0.17 "
+        "· Sustainability 0.05 · Infrastructure 0.05",
+        "  passed   safe_sprint_path_follow CDS +1.445 · swing_gate_barricade PDS +0.010",
+        "  refused  torch_corridor -0.119",
+        "  chosen   safe_sprint_path_follow (CDS, score +1.445)",
+    ]
+
+
+def test_a_protected_wait_is_shown_as_nothing_beating_waiting():
+    choice = Choice(index=5, world_tick=14668, partition="night_attack", weights=(1 / 6,) * 6,
+                    assessments=(_assessment("return_to_village_v1", None, -0.053),),
+                    chosen="protected_wait_v1", score=-0.053)
+    lines = real_nights.choice_lines(choice)
+    assert lines[2] == "  passed   none"
+    assert lines[-1] == "  chosen   protected_wait (no certified skill beats waiting)"
+
+
+def test_a_verbose_run_prints_every_choice_as_it_is_made(tmp_path, schedule_weights, capsys):
+    real_nights.run_real_nights(nights=1, report_dir=tmp_path, model_seeds=3,
+                                make_world=lambda snapshot_id: _FakeServerWorld(snapshot_id))
+    record = json.loads((tmp_path / "run_real_0.json").read_text(encoding="utf-8"))
+    output = capsys.readouterr().out
+    assert output.count("  chosen   ") == record["decisions"]
+    assert output.startswith("decision 0 · tick ")
+
+
+def test_real_nights_are_reproducible_for_the_same_seeds(tmp_path, schedule_weights):
+    _run(tmp_path / "a", [])
+    _run(tmp_path / "b", [])
+    for seed in (0, 1):
+        name = f"night_real_{seed}.json"
+        first = json.loads((tmp_path / "a" / name).read_text(encoding="utf-8"))
+        second = json.loads((tmp_path / "b" / name).read_text(encoding="utf-8"))
+        assert first["decisions"] == second["decisions"]
+
+
+def test_a_second_run_skips_completed_nights(tmp_path, schedule_weights):
+    _run(tmp_path, [])
+    worlds = []
+    out = _run(tmp_path, worlds)
+
+    assert worlds == []
+    assert [r["seed"] for r in out["report"]["nights"]] == [0, 1]
+    assert "### Night 0" in out["report_md"].read_text(encoding="utf-8")
+
+
+def test_a_resumed_run_refuses_nights_certified_another_way(tmp_path, schedule_weights):
+    _run(tmp_path, [])
+    worlds = []
+    with pytest.raises(ValueError, match="was run with"):
+        real_nights.run_real_nights(nights=2, report_dir=tmp_path, model_seeds=4,
+                                    make_world=lambda snapshot_id: worlds.append(snapshot_id), verbose=False)
+    assert worlds == []
+
+
+def test_a_failed_night_raises_and_leaves_no_files(tmp_path, schedule_weights):
+    worlds = []
+    with pytest.raises(RuntimeError, match="sidecar link failed"):
+        _run(tmp_path, worlds, fail_on_step=True)
+
+    assert worlds[0].closed
+    assert list(tmp_path.glob("*real_0*")) == []
+
+
+def test_an_unusable_mdn_checkpoint_stops_before_any_night(tmp_path):
+    worlds = []
+    with pytest.raises(ValueError, match="cannot be used"):
+        real_nights.run_real_nights(nights=1, report_dir=tmp_path, model_seeds=3,
+                                    mdn_checkpoint=tmp_path / "missing.pth",
+                                    make_world=lambda snapshot_id: worlds.append(snapshot_id), verbose=False)
+    assert worlds == []
+
+
+def _logged_state(state) -> dict:
+    logged = asdict(state)
+    logged["facts"] = sorted(logged["facts"])
+    logged["player_effects"] = []
+    return logged
+
+
+def _write_real_night(report_dir, logs_dir, steps):
+    """One recorded real night: its run record, its decisions and its step log."""
+    report_dir.mkdir()
+    logs_dir.mkdir()
+    (report_dir / "run_real_0.json").write_text(json.dumps({"seed": 0, "run_id": "run-0"}), encoding="utf-8")
+    decision = {"chosen": "trade_burst_v1", "steps": 6,
+                "assessments": [{"option_id": "trade_burst_v1", "mean_option_steps": 4.0}]}
+    night = {"decisions": [decision, {"chosen": "protected_wait", "steps": 5, "assessments": []}]}
+    (report_dir / "night_real_0.json").write_text(json.dumps(night), encoding="utf-8")
+    lines = []
+    for action, accepted, before, after in steps:
+        lines.append(json.dumps({"action": action, "accepted": accepted, "action_ticks": 140,
+                                 "state_before": _logged_state(before), "state_after": _logged_state(after)}))
+    (logs_dir / "run-0.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _real_steps():
+    start = dusk_state()
+    bought = start.copy()
+    bought.emeralds -= start.book_price
+    bought.books += 1
+    return [
+        ("buy_book", True, start, bought),
+        ("cure_villager", False, start, start),
+        ("wait", True, start, start),
+    ]
+
+
+def test_the_gap_report_compares_real_steps_and_option_runs_with_the_simulator(tmp_path):
+    _write_real_night(tmp_path / "out", tmp_path / "logs", _real_steps())
+
+    out = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=3, verbose=False)
+    report = out["report"]
+
+    assert set(report["actions"]) == {"buy_book", "cure_villager", "wait"}
+    cure = report["actions"]["cure_villager"]
+    assert (cure["real_refused"], cure["sim_refused"], cure["mean_change"]) == (1, 0, {})
+    buy = report["actions"]["buy_book"]
+    assert (buy["real_refused"], buy["sim_refused"]) == (0, 0)
+    assert buy["steps"] == 1 and buy["mean_real_ticks"] == 140.0
+    assert 0.0 <= buy["location_agreement"] <= 1.0
+    assert set(buy["mean_change"]) == set(real_nights.GAP_FIELDS)
+    assert buy["mean_change"]["books"]["real"] == 1.0
+    assert all(np.isfinite([c["real"], c["simulated"]]).all() for c in buy["mean_change"].values())
+    assert report["options"] == {"trade_burst_v1": {"runs": 1, "mean_real_steps": 6.0, "mean_predicted_steps": 4.0}}
+    assert "buy_book" in out["report_md"].read_text(encoding="utf-8")
+
+    again = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=3, verbose=False)
+    assert again["report"] == report
+
+
+def test_the_gap_report_counts_a_simulator_refusal_and_surfaces_other_errors(tmp_path):
+    start = dusk_state()
+    _write_real_night(tmp_path / "out", tmp_path / "logs", [("deliver", True, start, start)])
+    report = real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", sim_seeds=2, verbose=False)["report"]
+    assert (report["actions"]["deliver"]["real_refused"], report["actions"]["deliver"]["sim_refused"]) == (0, 1)
+
+    _write_real_night(tmp_path / "out2", tmp_path / "logs2", [("fly", True, start, start)])
+    with pytest.raises(ValueError, match="Unknown village action"):
+        real_nights.measure_gaps(tmp_path / "out2", tmp_path / "logs2", sim_seeds=2, verbose=False)
+
+
+def test_the_gap_report_needs_real_nights_and_their_step_logs(tmp_path):
+    with pytest.raises(ValueError, match="no real nights"):
+        real_nights.measure_gaps(tmp_path, tmp_path, verbose=False)
+    _write_real_night(tmp_path / "out", tmp_path / "logs", [])
+    with pytest.raises(ValueError, match="empty"):
+        real_nights.measure_gaps(tmp_path / "out", tmp_path / "logs", verbose=False)
+
+
+@pytest.mark.parametrize("kwargs", [{"nights": 0}, {"first_seed": -1}])
+def test_bad_night_counts_and_seeds_are_rejected(tmp_path, kwargs):
+    with pytest.raises(ValueError):
+        real_nights.run_real_nights(report_dir=tmp_path, verbose=False, **kwargs)

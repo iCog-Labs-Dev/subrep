@@ -21,52 +21,6 @@ from env.minecraft.server_profile import PROFILE_ENV, load_profile, profile_path
 ANSI_PATTERN = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
-ALLOWED_CONSOLE_COMMANDS = frozenset(
-    {
-        "stop",
-        "tick freeze",
-        "tick unfreeze",
-        "time set 12000",
-        "time query daytime",
-        "seed",
-        "save-all",
-        "execute as @e run data get entity @s",
-        "data get block 55 64 0",
-        "data get block 32 64 -8",
-        "data get block 32 64 -7",
-        "data get block 32 64 -6",
-        "data get block 32 64 -5",
-        "data get block 32 64 5",
-        "data get block 32 64 6",
-        "data get block 32 64 7",
-        "data get block 32 64 8",
-        "data get block 48 64 -8",
-        "data get block 48 64 -7",
-        "data get block 48 64 -6",
-        "data get block 48 64 -5",
-        "data get block 48 64 5",
-        "data get block 48 64 6",
-        "data get block 48 64 7",
-        "data get block 48 64 8",
-        "data get block 48 64 -1",
-        "data get block 48 64 0",
-        "data get block 48 64 1",
-        "data get block 34 64 -10",
-        "data get block 35 64 -10",
-        "data get block 36 64 -10",
-        "data get block 44 64 -10",
-        "data get block 45 64 -10",
-        "data get block 46 64 -10",
-        "data get block 34 64 10",
-        "data get block 35 64 10",
-        "data get block 36 64 10",
-        "data get block 44 64 10",
-        "data get block 45 64 10",
-        "data get block 46 64 10",
-        "data get block 32 64 0",
-        "data get block 40 64 0",
-    }
-)
 BLOCK_PROBE_POSITIONS = (
     ((32, 64, -8), "air"), ((32, 64, -7), "air"),
     ((32, 64, -6), "air"), ((32, 64, -5), "air"),
@@ -92,7 +46,6 @@ BLOCK_PROBE_COMMANDS = frozenset(
     )
     for (x, y, z), block_id in BLOCK_PROBE_POSITIONS
 )
-ALLOWED_CONSOLE_COMMANDS = ALLOWED_CONSOLE_COMMANDS | BLOCK_PROBE_COMMANDS
 
 AREAS_PATH = Path(__file__).resolve().parents[2] / "minecraft" / "world" / "areas.json"
 with AREAS_PATH.open(encoding="utf-8") as _areas_file:
@@ -113,6 +66,17 @@ _closed_gate_positions = {
     tuple(position) for position in _areas["perimeter"]["closed_gate_positions"]
 }
 _chest_position = tuple(_areas["settlement"]["delivery_chest"])
+_village_min = _areas["village_bounds"]["min"]
+_village_size = [
+    high - low for low, high in zip(_village_min, _areas["village_bounds"]["max"])
+]
+# The box only skips entities the digest drops anyway; players are read on
+# their own because the bot walks outside the village to the settlement.
+VILLAGE_ENTITY_COMMAND = (
+    "execute as @e[type=!player,x={},y={},z={},dx={},dy={},dz={}] "
+    "run data get entity @s".format(*_village_min, *_village_size)
+)
+PLAYER_ENTITY_COMMAND = "execute as @a run data get entity @s"
 BLOCK_PROBE_POSITIONS = tuple(
     (
         position,
@@ -142,7 +106,8 @@ ALLOWED_CONSOLE_COMMANDS = frozenset(
         "time query daytime",
         "seed",
         "save-all",
-        "execute as @e run data get entity @s",
+        VILLAGE_ENTITY_COMMAND,
+        PLAYER_ENTITY_COMMAND,
         "data get block {} {} {}".format(*_chest_position),
     }
 ) | BLOCK_PROBE_COMMANDS | TICK_STEP_COMMANDS
@@ -361,20 +326,6 @@ class ResetManager:
             daemon=True,
         )
         self._output_thread.start()
-
-    def collect_output(self, silence_seconds):
-        """Return all server output available before a quiet period."""
-        if self._output_queue is None:
-            raise RuntimeError("server output reader is not running")
-        lines = []
-        while True:
-            try:
-                line = self._output_queue.get(timeout=silence_seconds)
-            except queue.Empty:
-                return lines
-            if line is None:
-                raise RuntimeError("server exited while collecting output")
-            lines.append(line)
 
     def _read_until(self, predicate, timeout):
         if self._process is None or self._process.stdout is None:

@@ -13,7 +13,7 @@ from env.minecraft import areas
 from env.minecraft.adapter import MinecraftVillageEnv
 from env.minecraft.sidecar_client import SidecarClient
 from village_sim.env import ACTIONS, VillageEnv
-from village_sim.mission import LOCATIONS
+from village_sim.mission import LOCATIONS, VillageMission
 from village_sim.state import VillageState, sample_start_state
 
 
@@ -37,6 +37,7 @@ class FakeSidecar:
             ],
             "raid_active": False,
             "fast_trading": False,
+            "pending_book_trade": False,
             "inventory": [
                 {"id": "minecraft:emerald", "count": 20},
                 {"id": "minecraft:torch", "count": 4},
@@ -187,6 +188,7 @@ def _raw_digest():
         "food": None,
         "pos": [67.0, 64.0, 8.0],
         "profession": "minecraft:farmer",
+        "conversion_time": -1,
         "has_villager_data": False,
         "has_offers": False,
         "has_gossips": False,
@@ -248,6 +250,17 @@ def test_reset_returns_dusk_state():
         assert info["seed"] == 987654321
         assert state.cure_kits == 1
         assert state.pumpkins == 1
+    finally:
+        close_env(env)
+
+
+def test_reset_leaves_the_clock_frozen():
+    env, _ = make_env(run_id="reset-frozen")
+    try:
+        state, _ = env.reset()
+        assert env.reset_manager.frozen is True
+        assert "tick unfreeze" not in env.reset_manager.commands
+        assert state.world_tick == env.reset_manager.tick
     finally:
         close_env(env)
 
@@ -363,7 +376,7 @@ def test_step_freezes_the_clock_while_observing():
         assert info["tick_after"] == 12100
         assert info["action_ticks"] == 100
         assert env.reset_manager.commands.count("tick freeze") >= 3
-        assert env.reset_manager.commands.count("tick unfreeze") >= 2
+        assert env.reset_manager.commands.count("tick unfreeze") == 1
         assert "tick step 100" in env.reset_manager.commands
         assert env.reset_manager.frozen is True
     finally:
@@ -437,7 +450,7 @@ def test_adapter_preconditions_match_simulator_across_varied_states():
             )
             state.zombie_villagers = rng.randint(0, 1)
             state.cure_kits = rng.randint(0, 1)
-            state.cure_progress = rng.randint(0, 3)
+            state.cure_ticks_left = rng.choice((0, 0, 4000))
             state.iron_blocks = rng.choice((0, 4, 8))
             state.pumpkins = rng.randint(0, 1)
             state.golem_progress = rng.randint(0, 1)
@@ -559,7 +572,8 @@ class PricedSidecar(FakeSidecar):
 
     def act(self, action, **kwargs):
         response = super().act(action, **kwargs)
-        return dict(response, book_price=6) if action == "cheap_trade" else response
+        price = VillageMission().base_book_price - 1
+        return dict(response, book_price=price) if action == "cheap_trade" else response
 
 
 def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
@@ -568,7 +582,7 @@ def test_a_cheap_trade_reads_back_the_book_price_and_reputation():
         env.reset()
         env.step("cheap_trade")
         assert sidecar.actions == ["cheap_trade"]
-        assert env.state.book_price == 6
+        assert env.state.book_price == VillageMission().base_book_price - 1
         assert env.state.reputation == pytest.approx(0.5 + 1 / 3)
     finally:
         close_env(env)
@@ -603,10 +617,10 @@ def test_refused_step_is_logged():
 
 @pytest.mark.real_server
 def test_adapter_real_server_smoke():
-    if not os.environ.get("SUBREP_REAL_SERVER") or not os.environ.get("SUBREP_SIDECAR_TOKEN"):
+    if not os.environ.get("SUBREP_REAL_SERVER") or not os.environ.get("SUBREP_BOT_TOKEN"):
         pytest.skip("real Minecraft server is not configured")
     env = MinecraftVillageEnv(
-        sidecar=SidecarClient(token=os.environ["SUBREP_SIDECAR_TOKEN"]),
+        sidecar=SidecarClient(token=os.environ["SUBREP_BOT_TOKEN"]),
     )
     try:
         env.reset()

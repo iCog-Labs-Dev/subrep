@@ -1,0 +1,2 @@
+# Shell scripts run under Linux (WSL, the server host); CRLF breaks them.
+*.sh text eol=lf
