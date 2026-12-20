@@ -7,6 +7,12 @@ Scenarios:
     patrol_at_dusk  the paper's walkthrough (section 5.3): the same start with a
                     pillager patrol at the village edge
 
+Harder scenarios (run with --scenarios), where the best-scoring option is risky:
+    wounded_at_dusk         the reference start with the player on three hearts
+    wounded_patrol_at_dusk  the walkthrough start with the player on three hearts
+    late_night_attack       midnight, with a horde around the village and the road at full danger
+    late_night_wounded      the same midnight start with the player on three hearts
+
 Policies:
     subrep       certified selection with the scenario weight schedule
     subrep_mdn   certified selection with MDN weights over the MDN's weight
@@ -14,20 +20,22 @@ Policies:
                  checkpoint is missing or incompatible); with --weight-store
                  the region of each partition only grows, kept across runs
     ungated      the schedule's scores with certification ignored
+    ungated_mdn  the MDN weights' scores with certification ignored
     wait         the protected-wait baseline only
 
 Every night runs to sunrise, so outcomes are compared at the same moment. For
-each scenario and policy the report gives the delivery rate, casualties, raid
-outcomes, reputation and mean final motives, and how many decisions the gates
+each scenario and policy the report gives the delivery rate, casualties, player
+deaths, raid outcomes, reputation and mean final motives, and how many decisions the gates
 changed: decisions where the certified choice differs from the option with the
-highest score among all assessed ones. For the first SubRep night of each
+highest score among all assessed ones. Each scenario also compares every gated
+policy with its ungated twin on the same seeds (gates on vs off). For the first SubRep night of each
 scenario it also writes the decision timeline (with the gate that admitted each
 choice and the option an ungated pick would have taken at that same decision),
 the runtime certificates and the paired rollouts behind them.
 
 Usage:
     python -m demo.run_village_night [--nights N] [--model-seeds K] [--mdn-checkpoint PATH]
-                                     [--weight-store PATH]
+                                     [--weight-store PATH] [--scenarios NAME ...] [--report-dir DIR]
 """
 
 from __future__ import annotations
@@ -75,8 +83,49 @@ def _patrol_at_dusk() -> VillageState:
     return state
 
 
+# Harder starts, chosen before any comparison was run, where the best-scoring
+# option is risky: a sprint's outcome splits between delivery and death.
+WOUNDED_HEALTH = 6.0  # three hearts: two road hits at night can kill
+LATE_NIGHT_TICK = 18000  # midnight, when the road's danger is at its full ramp
+NIGHT_HORDE = 6  # hostiles around the village at midnight
+
+
+def _wounded_at_dusk() -> VillageState:
+    state = dusk_state()
+    state.player_health = WOUNDED_HEALTH
+    return state
+
+
+def _wounded_patrol_at_dusk() -> VillageState:
+    state = _patrol_at_dusk()
+    state.player_health = WOUNDED_HEALTH
+    return state
+
+
+def _late_night_attack() -> VillageState:
+    state = dusk_state()
+    state.world_tick = LATE_NIGHT_TICK
+    state.hostiles = NIGHT_HORDE
+    return state
+
+
+def _late_night_wounded() -> VillageState:
+    state = _late_night_attack()
+    state.player_health = WOUNDED_HEALTH
+    return state
+
+
 SCENARIOS = {"calm_dusk": dusk_state, "raid_at_dusk": _raid_at_dusk, "patrol_at_dusk": _patrol_at_dusk}
-POLICIES = ("subrep", "subrep_mdn", "ungated", "wait")
+HARD_SCENARIOS = {
+    "wounded_at_dusk": _wounded_at_dusk,
+    "wounded_patrol_at_dusk": _wounded_patrol_at_dusk,
+    "late_night_attack": _late_night_attack,
+    "late_night_wounded": _late_night_wounded,
+}
+ALL_SCENARIOS = {**SCENARIOS, **HARD_SCENARIOS}
+POLICIES = ("subrep", "subrep_mdn", "ungated", "ungated_mdn", "wait")
+# Each gated policy and its ungated twin: same weights and seeds, gates on and off.
+GATE_PAIRS = (("subrep", "ungated"), ("subrep_mdn", "ungated_mdn"))
 
 
 def _ungated_choice(decision: Decision) -> str:
@@ -109,6 +158,7 @@ def _summarise(results: list[NightResult]) -> dict:
         "nights": len(results),
         "delivered_rate": float(np.mean([r.task_status == TASK_DELIVERED for r in results])),
         "mean_casualties": float(np.mean([r.casualties for r in results])),
+        "player_deaths": sum(r.final_state.player_health <= 0.0 for r in results),
         "raid_outcomes": dict(sorted(Counter(r.final_state.raid_outcome for r in results).items())),
         "mean_final_reputation": float(np.mean([r.final_state.reputation for r in results])),
         "mean_final_phi": dict(zip(MOTIVE_NAMES, (float(v) for v in finals.mean(axis=0)))),
@@ -118,6 +168,34 @@ def _summarise(results: list[NightResult]) -> dict:
         "certificates": sum(len(r.certificates) for r in results),
         "regional_certificates": sum(c.weight_region_type == "MDN_WX" for r in results for c in r.certificates),
     }
+
+
+def gate_comparison(cells: dict) -> dict:
+    """Each gated policy against its ungated twin in one scenario: what switching the gates on changed."""
+    return {
+        gated: {
+            "ungated": ungated,
+            "delivered_rate": (cells[gated]["delivered_rate"], cells[ungated]["delivered_rate"]),
+            "mean_casualties": (cells[gated]["mean_casualties"], cells[ungated]["mean_casualties"]),
+            "player_deaths": (cells[gated]["player_deaths"], cells[ungated]["player_deaths"]),
+            "gate_changed_decisions": cells[gated]["gate_changed_decisions"],
+            "decisions": cells[gated]["decisions"],
+        }
+        for gated, ungated in GATE_PAIRS
+    }
+
+
+def _gate_comparison_markdown(comparison: dict) -> list[str]:
+    lines = ["#### Gates on vs off, same seeds", "",
+             "| Gates on | Gates off | Delivered on / off | Villager deaths per night on / off "
+             "| Player deaths on / off | Decisions the gates changed |",
+             "|---|---|---|---|---|---|"]
+    for gated, row in comparison.items():
+        (d_on, d_off), (c_on, c_off), (p_on, p_off) = (row["delivered_rate"], row["mean_casualties"],
+                                                       row["player_deaths"])
+        lines.append(f"| {gated} | {row['ungated']} | {d_on:.0%} / {d_off:.0%} | {c_on:.2f} / {c_off:.2f} "
+                     f"| {p_on} / {p_off} | {row['gate_changed_decisions']}/{row['decisions']} |")
+    return lines
 
 
 def _timeline_markdown(night: NightResult) -> list[str]:
@@ -153,15 +231,20 @@ def run_comparison(
     model_seeds: int = 30,
     mdn_checkpoint: Path | None = DEFAULT_MDN_CHECKPOINT,
     weight_store: Path | None = None,
+    scenarios: tuple[str, ...] | None = None,
     verbose: bool = True,
 ) -> dict:
-    """Run every scenario under every policy and write the night report.
+    """Run each scenario (by default ``SCENARIOS``) under every policy and write the night report.
 
     With ``weight_store``, subrep_mdn certifies over regions that only grow per
     partition; the store is loaded from that file when it exists and saved back
     after the run. The report records the file's sha256 from before the run,
     because the nights depend on what the store already held.
     """
+    scenarios = tuple(SCENARIOS) if scenarios is None else tuple(scenarios)
+    unknown = [name for name in scenarios if name not in ALL_SCENARIOS]
+    if not scenarios or unknown:
+        raise ValueError(f"scenarios must be a non-empty choice from {sorted(ALL_SCENARIOS)}, got {list(scenarios)}")
     report_dir = Path(report_dir or DEFAULT_REPORT_DIR)
     report_dir.mkdir(parents=True, exist_ok=True)
     mdn_weights, mdn_fallback = load_weight_model(mdn_checkpoint)
@@ -177,6 +260,7 @@ def run_comparison(
         "subrep": dict(gated=True),
         "subrep_mdn": dict(gated=True, weight_model=mdn_weights, weight_store=store),
         "ungated": dict(gated=False),
+        "ungated_mdn": dict(gated=False, weight_model=mdn_weights),
         "wait": dict(options=()),
     }
     report: dict = {
@@ -187,6 +271,7 @@ def run_comparison(
         "weight_store": None if weight_store is None else str(weight_store),
         "weight_store_sha256_before": store_sha256,
         "scenarios": {},
+        "gate_comparison": {},
     }
     markdown = ["# Village night report", "",
                 f"{nights} nights per scenario and policy; {model_seeds} paired rollouts per option "
@@ -194,11 +279,12 @@ def run_comparison(
     if mdn_fallback:
         markdown += [f"**subrep_mdn fell back to the scenario schedule:** {mdn_fallback}", ""]
 
-    for scenario, make_start in SCENARIOS.items():
+    for scenario in scenarios:
+        make_start = ALL_SCENARIOS[scenario]
         markdown += [f"## Scenario: {scenario}", "",
-                     "| Policy | Delivered | Casualties | Raid outcomes | Reputation | Gate changed | Regional certificates | "
-                     + " | ".join(MOTIVE_NAMES) + " |",
-                     "|---|---|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
+                     "| Policy | Delivered | Casualties | Player deaths | Raid outcomes | Reputation | Gate changed "
+                     "| Regional certificates | " + " | ".join(MOTIVE_NAMES) + " |",
+                     "|---|---|---|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
         report["scenarios"][scenario] = {}
         first_subrep: NightResult | None = None
         for policy in POLICIES:
@@ -211,7 +297,7 @@ def run_comparison(
             raids = ", ".join(f"{k} {v}" for k, v in summary["raid_outcomes"].items())
             motives = " | ".join(f"{v:.3f}" for v in summary["mean_final_phi"].values())
             markdown.append(f"| {policy} | {summary['delivered_rate']:.0%} | {summary['mean_casualties']:.2f} "
-                            f"| {raids} | {summary['mean_final_reputation']:.2f} "
+                            f"| {summary['player_deaths']} | {raids} | {summary['mean_final_reputation']:.2f} "
                             f"| {summary['gate_changed_decisions']}/{summary['decisions']} "
                             f"| {summary['regional_certificates']}/{summary['certificates']} | {motives} |")
             if verbose:
@@ -219,6 +305,9 @@ def run_comparison(
                       f"casualties {summary['mean_casualties']:.2f}  raids {summary['raid_outcomes']}  "
                       f"options {summary['options_run']}")
 
+        comparison = gate_comparison(report["scenarios"][scenario])
+        report["gate_comparison"][scenario] = comparison
+        markdown += [""] + _gate_comparison_markdown(comparison)
         _write_night_artifacts(first_subrep, report_dir, scenario)
         markdown += ["", f"### First SubRep night: {first_subrep.task_status}, "
                      f"{first_subrep.casualties} casualties, raid {first_subrep.final_state.raid_outcome}", ""]
@@ -242,6 +331,10 @@ if __name__ == "__main__":
     parser.add_argument("--mdn-checkpoint", type=Path, default=DEFAULT_MDN_CHECKPOINT)
     parser.add_argument("--weight-store", type=Path, default=None,
                         help="keep subrep_mdn's weight regions in this JSON file so they only grow")
+    parser.add_argument("--scenarios", nargs="+", choices=sorted(ALL_SCENARIOS), default=None,
+                        help="the scenarios to run (default: " + ", ".join(SCENARIOS) + ")")
+    parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORT_DIR,
+                        help="where to write the report; use a fresh folder to keep earlier reports")
     args = parser.parse_args()
-    run_comparison(nights=args.nights, model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint,
-                   weight_store=args.weight_store)
+    run_comparison(nights=args.nights, report_dir=args.report_dir, model_seeds=args.model_seeds,
+                   mdn_checkpoint=args.mdn_checkpoint, weight_store=args.weight_store, scenarios=None if args.scenarios is None else tuple(args.scenarios))

@@ -169,6 +169,8 @@ def test_the_night_report_compares_policies_at_sunrise(tmp_path):
     for scenario in SCENARIOS:
         cells = report["scenarios"][scenario]
         assert cells["ungated"]["gate_changed_decisions"] == 0
+        assert cells["ungated_mdn"]["gate_changed_decisions"] == 0
+        assert set(report["gate_comparison"][scenario]) == {"subrep", "subrep_mdn"}
         for policy in POLICIES:
             assert 0 <= cells[policy]["gate_changed_decisions"] <= cells[policy]["decisions"]
         assert cells["subrep"]["decisions"] > 0 and cells["subrep_mdn"]["decisions"] > 0
@@ -205,6 +207,77 @@ def _decision(assessments, chosen):
             for o, g, score in assessments
         ),
     )
+
+
+def test_the_harder_scenarios_start_where_their_names_say():
+    from demo.run_village_night import (
+        HARD_SCENARIOS, LATE_NIGHT_TICK, NIGHT_HORDE, PATROL_SIZE, SCENARIOS, WOUNDED_HEALTH,
+    )
+
+    assert not set(HARD_SCENARIOS) & set(SCENARIOS)
+    wounded = HARD_SCENARIOS["wounded_at_dusk"]()
+    assert partition_of(wounded) == "dusk" and wounded.player_health == WOUNDED_HEALTH and wounded.hostiles == 0
+    patrol = HARD_SCENARIOS["wounded_patrol_at_dusk"]()
+    assert partition_of(patrol) == "dusk" and patrol.player_health == WOUNDED_HEALTH
+    assert patrol.hostiles == PATROL_SIZE
+    late = HARD_SCENARIOS["late_night_attack"]()
+    assert partition_of(late) == "night_attack" and late.world_tick == LATE_NIGHT_TICK
+    assert late.hostiles == NIGHT_HORDE and late.player_health == dusk_state().player_health
+    late_wounded = HARD_SCENARIOS["late_night_wounded"]()
+    assert partition_of(late_wounded) == "night_attack" and late_wounded.player_health == WOUNDED_HEALTH
+    for make_start in HARD_SCENARIOS.values():
+        assert make_start() == make_start() and not make_start().raid_active
+
+
+def test_the_summary_counts_player_deaths():
+    from types import SimpleNamespace
+
+    from demo.run_village_night import _summarise
+
+    dead = dusk_state()
+    dead.player_health = 0.0
+    nights = [SimpleNamespace(final_state=state, task_status="failed", casualties=0, decisions=[], certificates=[])
+              for state in (dead, dusk_state())]
+    assert _summarise(nights)["player_deaths"] == 1
+
+
+def test_the_gate_comparison_pairs_each_gated_policy_with_its_ungated_twin():
+    from demo.run_village_night import gate_comparison
+
+    def cell(delivered, casualties, deaths, changed=0, decisions=10):
+        return {"delivered_rate": delivered, "mean_casualties": casualties, "player_deaths": deaths,
+                "gate_changed_decisions": changed, "decisions": decisions}
+
+    cells = {"subrep": cell(0.9, 0.1, 0, changed=3), "ungated": cell(0.8, 0.2, 2),
+             "subrep_mdn": cell(1.0, 0.0, 0), "ungated_mdn": cell(1.0, 0.0, 1)}
+    comparison = gate_comparison(cells)
+    assert comparison["subrep"] == {"ungated": "ungated", "delivered_rate": (0.9, 0.8),
+                                    "mean_casualties": (0.1, 0.2), "player_deaths": (0, 2),
+                                    "gate_changed_decisions": 3, "decisions": 10}
+    assert comparison["subrep_mdn"]["ungated"] == "ungated_mdn"
+    assert comparison["subrep_mdn"]["player_deaths"] == (0, 1)
+
+
+def test_a_comparison_runs_only_the_chosen_scenarios(tmp_path):
+    from demo.run_village_night import POLICIES, run_comparison
+
+    out = run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None,
+                         scenarios=("late_night_wounded",), verbose=False)
+    report = out["report"]
+    assert list(report["scenarios"]) == ["late_night_wounded"] == list(report["gate_comparison"])
+    assert set(report["scenarios"]["late_night_wounded"]) == set(POLICIES)
+    markdown = out["report_md"].read_text(encoding="utf-8")
+    assert "## Scenario: late_night_wounded" in markdown and "Gates on vs off, same seeds" in markdown
+    assert "Player deaths" in markdown
+
+
+@pytest.mark.parametrize("scenarios", [(), ("no_such_night",), ("calm_dusk", "no_such_night")])
+def test_unknown_or_empty_scenario_choices_are_rejected(tmp_path, scenarios):
+    from demo.run_village_night import run_comparison
+
+    with pytest.raises(ValueError, match="scenarios must be"):
+        run_comparison(nights=1, report_dir=tmp_path, model_seeds=3, mdn_checkpoint=None,
+                       scenarios=scenarios, verbose=False)
 
 
 def test_the_timeline_says_which_weightings_each_decision_was_certified_over():
