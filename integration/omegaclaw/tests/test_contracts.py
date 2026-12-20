@@ -7,9 +7,11 @@ import pytest
 from integration.omegaclaw.contracts import (
     EXCLUSION_REASONS,
     EXCLUSION_STAGES,
+    REQUEST_SCHEMA_VERSION,
     AdvisoryConcern,
     CertificateProvenance,
     CertifiedWeightRegion,
+    CvarEvidence,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -438,3 +440,91 @@ def test_a_region_for_another_number_of_objectives_is_refused():
 def test_a_malformed_region_is_refused(changes, message):
     with pytest.raises(ValueError, match=message):
         _region(**changes)
+
+
+def _cvar_evidence(**changes) -> CvarEvidence:
+    values = {
+        "cvar_value": 0.3,
+        "cvar_confidence": 0.1,
+        "cvar_samples": 1000,
+        "cvar_seed": 7,
+        "base_margin": -0.2,
+    }
+    values.update(changes)
+    return CvarEvidence(**values)
+
+
+def _cvar_skill(**changes) -> SkillEvidence:
+    values = {
+        "gate_type": "CVAR",
+        "admission_margin": 0.3,
+        "epsilon": 0.1,
+        "weight_region_type": "MDN_WX",
+        "weight_region": _region(),
+        "cvar_evidence": _cvar_evidence(),
+    }
+    values.update(changes)
+    return _skill(**values)
+
+
+def test_a_cvar_skill_sends_its_cvar_evidence_as_audit_only_evidence():
+    request = _request(_cvar_skill(), risk_budget=RiskBudget())
+
+    evidence = request.to_dict()["audit_only_certificate_evidence"]["skills"]["safe_skill"]
+
+    assert evidence["gate_type"] == "CVAR"
+    assert evidence["certificate_admission_margin"] == evidence["cvar_value"] == 0.3
+    assert (evidence["cvar_confidence"], evidence["cvar_samples"], evidence["cvar_seed"]) == (0.1, 1000, 7)
+    assert evidence["base_margin"] == -0.2
+    assert evidence["weight_region_type"] == "MDN_WX"
+    assert evidence["mdn_alpha"] == [2.0, 6.0]
+    assert request.subrep_decision.selected_skill_id == "safe_skill"
+
+
+def test_a_cvar_skill_needs_its_evidence_an_mdn_region_and_its_cvar_value_as_margin():
+    with pytest.raises(ValueError, match="CVAR skill 'safe_skill' needs its cvar_evidence"):
+        _cvar_skill(cvar_evidence=None)
+    with pytest.raises(ValueError, match="must be MDN_WX"):
+        _cvar_skill(weight_region_type="FULL_SIMPLEX", weight_region=None)
+    with pytest.raises(ValueError, match="admission_margin must equal its cvar_value"):
+        _cvar_skill(admission_margin=0.4)
+
+
+@pytest.mark.parametrize("gate_type", ["CDS", "PDS"])
+def test_only_a_cvar_skill_carries_cvar_evidence(gate_type):
+    with pytest.raises(ValueError, match=f"{gate_type} skill 'safe_skill' cannot have cvar_evidence"):
+        _skill(gate_type=gate_type, cvar_evidence=_cvar_evidence())
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        pytest.param({"cvar_value": -0.1}, "cvar_value must be non-negative", id="negative-value"),
+        pytest.param({"cvar_confidence": 0.0}, r"cvar_confidence must be in \(0, 1\]", id="zero-tail"),
+        pytest.param({"cvar_confidence": 1.5}, r"cvar_confidence must be in \(0, 1\]", id="tail-above-one"),
+        pytest.param({"cvar_samples": 5}, "cvar_samples must be at least 10", id="few-samples"),
+        pytest.param({"cvar_samples": True}, "cvar_samples must be an integer", id="bool-samples"),
+        pytest.param({"cvar_seed": -1}, "cvar_seed must be non-negative", id="negative-seed"),
+        pytest.param({"base_margin": 0.0}, "base_margin must be negative", id="base-gate-passed"),
+    ],
+)
+def test_malformed_cvar_evidence_is_refused(changes, message):
+    with pytest.raises(ValueError, match=message):
+        _cvar_evidence(**changes)
+
+
+def test_cvar_evidence_without_a_base_margin_sends_none():
+    assert "base_margin" not in _cvar_evidence(base_margin=None).to_dict()
+
+
+def test_the_request_schema_is_v5_and_a_request_without_cvar_reads_as_before():
+    assert REQUEST_SCHEMA_VERSION == "subrep.omegaclaw.explanation.request.v5"
+    with pytest.raises(ValueError, match="unsupported request schema_version"):
+        _request(schema_version="subrep.omegaclaw.explanation.request.v4")
+
+    pds_skill = _skill(skill_id="pds_skill", gate_type="PDS", delta_r=0.5, score=1.0, epsilon=0.1)
+    request = _request(admitted_skills=(_skill(), pds_skill), risk_budget=RiskBudget())
+    for evidence in request.to_dict()["audit_only_certificate_evidence"]["skills"].values():
+        assert set(evidence) == {
+            "gate_type", "certificate_admission_margin", "epsilon", "weight_region_type"
+        }

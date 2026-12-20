@@ -34,4 +34,4 @@ jobs:
         env:
           SUBREP_REQUIRE_METAMO: "1"
         run: |
-          pytest tests/ integration/omegaclaw/tests -v -rs
+          pytest tests/ integration/omegaclaw/tests integration/metamo_omegaclaw/tests -v -rs

@@ -1,6 +1,6 @@
 """A deterministic stand-in for Omega, for LunarLander decisions.
 
-The package's `SyntheticOmegaBackend` restates every exclusion in its own
+The OmegaClaw package's `SyntheticOmegaBackend` restates every exclusion in its own
 sentence. A LunarLander decision can exclude all fourteen candidates, and that
 reply then runs past the contract's explanation limit
 (`contracts.MAX_EXPLANATION_CHARS`), so a correct decision would come back
@@ -16,10 +16,8 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from ..contracts import INTEGRATION_MODE, RESPONSE_SCHEMA_VERSION, SELECTION_BASIS
-
-_BEGIN = "SUBREP_REQUEST_JSON_BEGIN\n"
-_END = "\nSUBREP_REQUEST_JSON_END"
+from integration.omegaclaw.contracts import INTEGRATION_MODE, RESPONSE_SCHEMA_VERSION, SELECTION_BASIS
+from integration.omegaclaw.metta_export import metta_to_payload
 
 
 class GroupedSyntheticBackend:
@@ -83,9 +81,15 @@ def _grouped_exclusions(exclusions: list[dict]) -> str:
 
 
 def _request_from_prompt(prompt: str) -> dict:
-    if _BEGIN not in prompt or _END not in prompt:
+    """The request between its markers, written as JSON or as MeTTa."""
+    for name, read in (("JSON", json.loads), ("METTA", metta_to_payload)):
+        begin = f"SUBREP_REQUEST_{name}_BEGIN\n"
+        end = f"\nSUBREP_REQUEST_{name}_END"
+        if begin in prompt and end in prompt:
+            payload = read(prompt.split(begin, 1)[1].split(end, 1)[0])
+            break
+    else:
         raise ValueError("prompt does not contain the SubRep request markers")
-    payload = json.loads(prompt.split(_BEGIN, 1)[1].split(_END, 1)[0])
     if not isinstance(payload, dict):
         raise ValueError("embedded request must be a JSON object")
     return payload

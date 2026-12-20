@@ -1,21 +1,24 @@
 """Explain SubRep's LunarLander decisions through OmegaClaw.
 
-Replay recorded decisions (no flights):
+Replay recorded decisions (no flights), from the direct mapping's evaluation or
+from the comparison of the direct mapping and the MDN mode:
 
-    python -m integration.omegaclaw.lunar_lander replay \\
-        --run-dir runs/lunar_lander_adaptive/frozen_settings --arm adaptive --mode held_out \\
-        [--seeds 5002,5032,5034,5008] [--backend synthetic|live] \\
-        [--audit-path PATH] [--report-path PATH]
+    python -m integration.metamo_omegaclaw replay \\
+        --run-dir runs/lunar_lander_mdn/frozen_settings --arm mdn --mode held_out \\
+        [--seeds 300139,300000,300045] [--backend synthetic|live] \\
+        [--evidence-format json|metta] [--audit-path PATH] [--report-path PATH]
 
-Run the live loop, asking for each explanation before the selected skill flies:
+Run the live loop, asking for each explanation before the selected skill flies,
+in the MDN mode (the default, with the comparison's settings) or the direct
+mapping (with the evaluation's):
 
-    python -m integration.omegaclaw.lunar_lander live \\
-        --settings experiments/lunar_lander_adaptive/frozen_settings.json \\
-        --first-seed 5000 --steps 10 --execution held_out [--backend synthetic|live] ...
+    python -m integration.metamo_omegaclaw live \\
+        [--mode mdn|direct] [--settings PATH] \\
+        --first-seed 300000 --steps 10 --execution held_out [--backend synthetic|live] ...
 
-`--arm all` and `--mode all` replay every arm that selects by score, in both
-modes. The live backend needs Omega's WebSocket channel and records the
-provider, model and Omega image it ran with; see the OmegaClaw README.
+`--arm all` and `--mode all` replay every arm of the run that selects by score,
+in both modes. The live backend needs Omega's WebSocket channel and records the
+provider, model and Omega image it ran with; see this folder's README.md.
 """
 
 from __future__ import annotations
@@ -23,16 +26,56 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from ..adapter import OmegaRecommendationAdapter
-from ..audit import JsonlAuditStore
-from ..demo import VALID_STATUSES, _subrep_commit, summarize
-from .replay import MODES, REPLAY_ARMS, explain, load_arm, replay_requests
+from integration.omegaclaw.adapter import VALID_EVIDENCE_FORMATS, OmegaRecommendationAdapter
+from integration.omegaclaw.audit import JsonlAuditStore
+from integration.omegaclaw.demo import VALID_STATUSES, summarize
+
+from .controller import LIVE_MODES
+from .replay import (
+    COMPARISON_ARMS,
+    MDN_ARMS,
+    MODES,
+    REPLAY_ARMS,
+    CvarRecomputer,
+    explain,
+    load_arm,
+    replay_requests,
+)
+from .requests import CVAR_ROUTE
 from .synthetic import GroupedSyntheticBackend
+
+# Every arm either run records that selects by score, in a fixed order.
+REPLAYABLE_ARMS = tuple(dict.fromkeys((*REPLAY_ARMS, *COMPARISON_ARMS)))
+# The settings each live mode runs with by default.
+DEFAULT_SETTINGS = {
+    "mdn": Path("experiments/lunar_lander_mdn/frozen_settings.json"),
+    "direct": Path("experiments/lunar_lander_adaptive/frozen_settings.json"),
+}
+
+def _subrep_commit() -> Optional[str]:
+    """The commit the run used, marked when tracked files differ from it; None outside git."""
+
+    def git(*arguments: str) -> str:
+        return subprocess.run(
+            ["git", *arguments], capture_output=True, check=True,
+            cwd=Path(__file__).resolve().parent, text=True, timeout=10,
+        ).stdout.strip()
+
+    try:
+        commit = git("rev-parse", "HEAD")
+        changed = git("status", "--porcelain", "--untracked-files=no")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not commit:
+        return None
+    return f"{commit} (with uncommitted changes)" if changed else commit
+
 
 MEMORY_NOTE = (
     "Omega keeps one memory for the whole run, so explanations within a run are not "
@@ -47,20 +90,26 @@ NOTE = (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m integration.omegaclaw.lunar_lander",
+        prog="python -m integration.metamo_omegaclaw",
         description="Explain SubRep's MO-LunarLander decisions through OmegaClaw.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
     replay = commands.add_parser("replay", help="explain the recorded decisions of an evaluation run")
     replay.add_argument("--run-dir", type=Path, required=True)
-    replay.add_argument("--arm", default="adaptive", choices=(*REPLAY_ARMS, "all"))
+    replay.add_argument("--arm", default="adaptive", choices=(*REPLAYABLE_ARMS, "all"),
+                        help="all: every arm of the run that selects by score")
     replay.add_argument("--mode", default="held_out", choices=(*MODES, "all"))
     replay.add_argument("--seeds", default=None,
                         help="comma-separated decision seeds; every recorded step when omitted")
 
     live = commands.add_parser("live", help="run the MetaMo loop, explaining each decision before it flies")
-    live.add_argument("--settings", type=Path, required=True, help="an evaluation settings file")
+    live.add_argument("--mode", choices=LIVE_MODES, default="mdn",
+                      help="mdn (default): the MDN mode, with the comparison's settings; "
+                      "direct: the direct mapping, with an evaluation's")
+    live.add_argument("--settings", type=Path, default=None,
+                      help="the settings file; default: the mode's frozen settings "
+                      f"({DEFAULT_SETTINGS['mdn']} or {DEFAULT_SETTINGS['direct']})")
     live.add_argument("--first-seed", type=int, required=True)
     live.add_argument("--steps", type=int, default=10)
     live.add_argument("--execution", choices=MODES, default="held_out",
@@ -70,6 +119,8 @@ def _parser() -> argparse.ArgumentParser:
 
     for command, default_name in ((replay, "lunar_lander_replay"), (live, "lunar_lander_live")):
         command.add_argument("--backend", choices=("synthetic", "live"), default="synthetic")
+        command.add_argument("--evidence-format", choices=VALID_EVIDENCE_FORMATS, default="json",
+                             help="how the request is written into the prompt; JSON by default")
         command.add_argument("--audit-path", default=f"runs/omegaclaw_lunar_lander/{default_name}.jsonl")
         command.add_argument("--report-path", default=f"runs/omegaclaw_lunar_lander/{default_name}.json")
         command.add_argument("--host", default="127.0.0.1")
@@ -107,7 +158,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.backend == "synthetic":
         return _run(args, GroupedSyntheticBackend(), audit)
 
-    from ..websocket_gateway import OmegaWebSocketGateway
+    from integration.omegaclaw.websocket_gateway import OmegaWebSocketGateway
 
     gateway = OmegaWebSocketGateway(host=args.host, port=args.port, token=args.token, path=args.path)
     with gateway:
@@ -116,11 +167,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 
 def _run(args: argparse.Namespace, backend: Any, audit: JsonlAuditStore) -> int:
-    adapter = OmegaRecommendationAdapter(backend=backend, audit_store=audit, timeout_seconds=args.timeout)
+    adapter = OmegaRecommendationAdapter(
+        backend=backend, audit_store=audit, timeout_seconds=args.timeout,
+        evidence_format=args.evidence_format,
+    )
     report: dict[str, Any] = {
         "report_type": f"omegaclaw_lunar_lander_{args.command}",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "backend": args.backend,
+        "evidence_format": args.evidence_format,
         "provider": args.provider,
         "model": args.model,
         "omega_image": args.omega_image,
@@ -149,8 +204,15 @@ def _run(args: argparse.Namespace, backend: Any, audit: JsonlAuditStore) -> int:
 
 
 def _replay(args: argparse.Namespace, recommend: Callable, report: dict) -> list[dict]:
-    arms = REPLAY_ARMS if args.arm == "all" else (args.arm,)
     modes = MODES if args.mode == "all" else (args.mode,)
+    if args.arm == "all":
+        # Every replayable arm this run recorded, in any of the modes asked for.
+        arms = tuple(
+            arm for arm in REPLAYABLE_ARMS
+            if any((Path(args.run_dir) / mode / f"{arm}.json").is_file() for mode in modes)
+        )
+    else:
+        arms = (args.arm,)
     seeds = None if args.seeds is None else [int(s) for s in args.seeds.split(",") if s.strip()]
     run_info = Path(args.run_dir) / "run_info.json"
     report["replay"] = {
@@ -164,20 +226,37 @@ def _replay(args: argparse.Namespace, recommend: Callable, report: dict) -> list
             else None
         ),
     }
+    recomputer: Optional[CvarRecomputer] = None
     results: list[dict] = []
     for mode in modes:
         for arm in arms:
-            items = replay_requests(load_arm(args.run_dir, mode, arm), seeds=seeds)
+            record = load_arm(args.run_dir, mode, arm)
+            if recomputer is None and arm in MDN_ARMS and _admits_by_cvar(record):
+                recomputer = CvarRecomputer.for_run(args.run_dir)
+            items = replay_requests(record, seeds=seeds, cvar=recomputer)
             results.extend(explain(items, recommend))
+    report["replay"]["cvar_values_recomputed"] = recomputer is not None
     return results
 
 
-def _live(args: argparse.Namespace, recommend: Callable, report: dict) -> list[dict]:
-    from experiments.lunar_lander_adaptive.run_evaluation import load_settings
+def _admits_by_cvar(record: dict) -> bool:
+    return any(
+        c["admitted"] and c.get("admission_route") == CVAR_ROUTE
+        for step in record["steps"]
+        for c in step["candidates"]
+    )
 
+
+def _live(args: argparse.Namespace, recommend: Callable, report: dict) -> list[dict]:
     from .controller import run_live
 
-    settings = load_settings(args.settings)
+    path = args.settings or DEFAULT_SETTINGS[args.mode]
+    if args.mode == "mdn":
+        from experiments.lunar_lander_mdn.loop import load_settings
+    else:
+        from experiments.lunar_lander_adaptive.run_evaluation import load_settings
+
+    settings = load_settings(path)
     offset = 0 if args.execution == "same_seed" else int(settings["held_out_execution_offset"])
     run = run_live(
         settings,
@@ -186,9 +265,11 @@ def _live(args: argparse.Namespace, recommend: Callable, report: dict) -> list[d
         flight_seed_offset=offset,
         explain=recommend,
         candidates=args.candidates,
+        mode=args.mode,
     )
     report["live"] = {
-        "settings": str(args.settings),
+        "mode": run["mode"],
+        "settings": str(path),
         "settings_content": settings,
         "first_seed": args.first_seed,
         "steps": args.steps,

@@ -1,0 +1,2777 @@
+{
+ "description": "Recorded decisions from the final LunarLander evaluation run (runs/lunar_lander_adaptive/frozen_settings, settings sha256 6df6cee749f486e67ecc95b0eb665821a4f66f6a89a86573c14c466e2eee1629), builder fields only: each step's seeds, signal, modulators, PDS tolerance and selection, and each candidate's id, deltas and verdicts.",
+ "arm_records": [
+  {
+   "arm": "adaptive",
+   "mode": "held_out",
+   "steps": [
+    {
+     "step": 2,
+     "seed": 5002,
+     "execution_seed": 15002,
+     "signal": {
+      "weights": [
+       0.46903155379464123,
+       0.5309684462053588
+      ],
+      "epsilon": 0.23640179569095623,
+      "alpha": 0.24153439061447046
+     },
+     "modulators": {
+      "securing": 0.32730685946209415,
+      "threshold": 0.47433702538242883,
+      "approach": 0.8366226973789694
+     },
+     "pds_tolerance": 71.13330032340872,
+     "selected": "ppo_deterministic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        290.58941650390625,
+        -94.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        291.6236267089844,
+        -95.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -430.9525451660156,
+        -53.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -534.5419921875,
+        -100.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -280.7533874511719,
+        -52.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -43.305694580078125,
+        -49.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -82.73106384277344,
+        -40.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        76.77024841308594,
+        -69.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        287.7122802734375,
+        -118.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        293.2094421386719,
+        -113.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        187.0523223876953,
+        -249.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        188.37921142578125,
+        -262.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        292.1329345703125,
+        -121.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        189.7421875,
+        -268.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      }
+     ]
+    },
+    {
+     "step": 32,
+     "seed": 5032,
+     "execution_seed": 15032,
+     "signal": {
+      "weights": [
+       0.3125226166696685,
+       0.6874773833303315
+      ],
+      "epsilon": 0.3212590166381061,
+      "alpha": 0.2695997537597492
+     },
+     "modulators": {
+      "securing": 0.19493092521824912,
+      "threshold": 0.758296314391784,
+      "approach": 0.9961569336270284
+     },
+     "pds_tolerance": 96.66683810640612,
+     "selected": "ppo_deterministic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        382.4750671386719,
+        -294.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        385.53997802734375,
+        -329.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -505.27960205078125,
+        -79.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -550.0643310546875,
+        -101.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -858.7515258789062,
+        -83.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -85.31253814697266,
+        -91.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -308.6724548339844,
+        -58.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        -43.04401397705078,
+        -87.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        396.9353942871094,
+        -596.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        295.16241455078125,
+        -317.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        297.1654357910156,
+        -463.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        302.10052490234375,
+        -370.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        291.7750244140625,
+        -359.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        245.49557495117188,
+        -765.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      }
+     ]
+    },
+    {
+     "step": 34,
+     "seed": 5034,
+     "execution_seed": 15034,
+     "signal": {
+      "weights": [
+       0.34447582029717716,
+       0.6555241797028228
+      ],
+      "epsilon": 0.28695643693846895,
+      "alpha": 0.22673208838402314
+     },
+     "modulators": {
+      "securing": 0.2758051066433745,
+      "threshold": 0.801121742772229,
+      "approach": 0.9863923979790936
+     },
+     "pds_tolerance": 86.3451918747853,
+     "selected": null,
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        389.487548828125,
+        -331.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        328.1831359863281,
+        -407.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -580.2749633789062,
+        -77.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -547.20849609375,
+        -88.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -352.70599365234375,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -87.4142837524414,
+        -92.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -239.66436767578125,
+        -60.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        25.347843170166016,
+        -60.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        404.66326904296875,
+        -440.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        296.95361328125,
+        -490.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        302.1910095214844,
+        -501.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        20.098453521728516,
+        -216.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        198.09402465820312,
+        -582.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        230.31170654296875,
+        -524.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      }
+     ]
+    },
+    {
+     "step": 8,
+     "seed": 5008,
+     "execution_seed": 15008,
+     "signal": {
+      "weights": [
+       0.30074165717977325,
+       0.6992583428202268
+      ],
+      "epsilon": 0.3656607861786247,
+      "alpha": 0.3959419691527226
+     },
+     "modulators": {
+      "securing": 0.08048658655475763,
+      "threshold": 0.34859408512951034,
+      "approach": 0.9892771040026387
+     },
+     "pds_tolerance": 110.02733056114816,
+     "selected": null,
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 0.0,
+       "delta_n": [
+        -158.66299438476562,
+        -124.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 0.0,
+       "delta_n": [
+        -152.11871337890625,
+        -115.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -395.49688720703125,
+        -54.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -504.3363342285156,
+        -88.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -293.0226745605469,
+        -55.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -127.82034301757812,
+        -50.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        5.568235397338867,
+        -39.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        22.89345932006836,
+        -81.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 0.0,
+       "delta_n": [
+        -161.06556701660156,
+        -233.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        195.9902801513672,
+        -277.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 0.0,
+       "delta_n": [
+        -158.57289123535156,
+        -476.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        -158.6976776123047,
+        -167.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 0.0,
+       "delta_n": [
+        -165.05154418945312,
+        -135.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        -154.4642333984375,
+        -140.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "arm": "fixed",
+   "mode": "held_out",
+   "steps": [
+    {
+     "step": 2,
+     "seed": 5002,
+     "execution_seed": 15002,
+     "signal": {
+      "weights": [
+       0.6324768113161516,
+       0.3675231886838483
+      ],
+      "epsilon": 0.1,
+      "alpha": 0.1
+     },
+     "modulators": null,
+     "pds_tolerance": 30.09,
+     "selected": "ppo_stochastic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        290.58941650390625,
+        -94.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        291.6236267089844,
+        -95.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -430.9525451660156,
+        -53.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -534.5419921875,
+        -100.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -280.7533874511719,
+        -52.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -43.305694580078125,
+        -49.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -82.73106384277344,
+        -40.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        76.77024841308594,
+        -69.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        287.7122802734375,
+        -118.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        293.2094421386719,
+        -113.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        187.0523223876953,
+        -249.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        188.37921142578125,
+        -262.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        292.1329345703125,
+        -121.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        189.7421875,
+        -268.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "arm": "adaptive",
+   "mode": "same_seed",
+   "steps": [
+    {
+     "step": 2,
+     "seed": 5002,
+     "signal": {
+      "weights": [
+       0.48184917719364145,
+       0.5181508228063586
+      ],
+      "epsilon": 0.22262851742536582,
+      "alpha": 0.2289172262644835
+     },
+     "modulators": {
+      "securing": 0.35434800738585204,
+      "threshold": 0.46855645580441163,
+      "approach": 0.8218386018985331
+     },
+     "pds_tolerance": 66.98892089329257,
+     "selected": "ppo_deterministic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        290.58941650390625,
+        -94.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        291.6236267089844,
+        -95.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -430.9525451660156,
+        -53.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -534.5419921875,
+        -100.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -280.7533874511719,
+        -52.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -43.305694580078125,
+        -49.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -82.73106384277344,
+        -40.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        76.77024841308594,
+        -69.0
+       ],
+       "admitted": false,
+       "task_failure": true
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        287.7122802734375,
+        -118.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        293.2094421386719,
+        -113.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        187.0523223876953,
+        -249.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        188.37921142578125,
+        -262.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        292.1329345703125,
+        -121.0
+       ],
+       "admitted": true,
+       "task_failure": false
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        189.7421875,
+        -268.0
+       ],
+       "admitted": false,
+       "task_failure": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "mdn_source": {
+  "run": "runs/lunar_lander_mdn/frozen_settings",
+  "settings_sha256": "3165026ab176caf1926965e5322e9c7dc160cab4ddded1cb6a734658054725ff",
+  "checkpoint_sha256": "d4f8efb3da62fe8ce91a91da4f3f5ebfe9f4c2833becd37433d5e5a66abd6b8d",
+  "cvar_seed": 1,
+  "cvar_samples": 1000,
+  "command": "python integration/metamo_omegaclaw/tests/data/extract_lunar_lander_mdn_steps.py runs/lunar_lander_mdn/frozen_settings"
+ },
+ "mdn_arm_records": [
+  {
+   "arm": "mdn",
+   "mode": "held_out",
+   "steps": [
+    {
+     "step": 9,
+     "seed": 300139,
+     "flight_seed": 310139,
+     "signal": {
+      "weights": [
+       0.4248314908707439,
+       0.5751685091292561
+      ],
+      "epsilon": 0.36080861682005905,
+      "alpha": 0.3452824092958837
+     },
+     "metamo_weights": [
+      0.3423822167418887,
+      0.6576177832581114
+     ],
+     "pds_tolerance": 108.56731280115577,
+     "modulators": {
+      "securing": 0.09244729612932699,
+      "threshold": 0.5776310376208766,
+      "approach": 0.9889376763589494
+     },
+     "psi": [
+      -0.004485798068344593,
+      1.4184359312057495,
+      -0.4543914198875427,
+      0.33402493596076965,
+      0.005204826593399048,
+      0.1029263511300087,
+      0.0,
+      0.0,
+      0.7,
+      0.4720000000000001,
+      0.308,
+      0.6080000000000001,
+      0.4960000000000001,
+      0.6,
+      0.505,
+      0.309,
+      0.9922319166418295,
+      0.9969420118082593,
+      0.9889376763589494,
+      0.987348273620352,
+      0.5776310376208766,
+      0.09244729612932699,
+      0.7371953622244477,
+      0.8713401764390043,
+      0.1,
+      0.295,
+      1.0,
+      1.0
+     ],
+     "mdn": {
+      "mean": [
+       0.4248314908707439,
+       0.5751685091292561
+      ],
+      "concentration": [
+       8.318607330322266,
+       11.262350082397461
+      ],
+      "concentration_sum": 19.580957412719727,
+      "support": [
+       0.9999569058418274,
+       0.9812485575675964
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.3423822167418887,
+       0.6576177832581114
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       -0.004485798068344593,
+       1.4184359312057495,
+       -0.4543914198875427,
+       0.33402493596076965,
+       0.005204826593399048,
+       0.1029263511300087,
+       0.0,
+       0.0,
+       0.7,
+       0.4720000000000001,
+       0.308,
+       0.6080000000000001,
+       0.4960000000000001,
+       0.6,
+       0.505,
+       0.309,
+       0.9922319166418295,
+       0.9969420118082593,
+       0.9889376763589494,
+       0.987348273620352,
+       0.5776310376208766,
+       0.09244729612932699,
+       0.7371953622244477,
+       0.8713401764390043,
+       0.1,
+       0.295,
+       1.0,
+       1.0
+      ]
+     },
+     "selected": "ppo_stochastic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 0.0,
+       "delta_n": [
+        -164.90284729003906,
+        -153.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        256.11090087890625,
+        -363.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -786.692138671875,
+        -81.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -839.0032348632812,
+        -126.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -605.0506591796875,
+        -80.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -133.26712036132812,
+        -87.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -278.2274475097656,
+        -63.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        -166.66378784179688,
+        -75.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 0.0,
+       "delta_n": [
+        -146.1438751220703,
+        -487.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        167.20501708984375,
+        -441.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        165.08575439453125,
+        -491.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        -169.03875732421875,
+        -199.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 0.0,
+       "delta_n": [
+        -160.33938598632812,
+        -172.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        -141.61337280273438,
+        -185.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      }
+     ]
+    },
+    {
+     "step": 0,
+     "seed": 300000,
+     "flight_seed": 310000,
+     "signal": {
+      "weights": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "epsilon": 0.1,
+      "alpha": 0.1
+     },
+     "metamo_weights": [
+      0.6324768113161516,
+      0.3675231886838483
+     ],
+     "pds_tolerance": 30.09,
+     "modulators": {
+      "securing": 0.5,
+      "threshold": 0.5,
+      "approach": 0.5
+     },
+     "psi": [
+      -0.0012736320495605469,
+      1.420041799545288,
+      -0.12902988493442535,
+      0.40541499853134155,
+      0.0014827250270172954,
+      0.029227212071418762,
+      0.0,
+      0.0,
+      0.7,
+      0.4,
+      0.3,
+      0.5,
+      0.4,
+      0.6,
+      0.5,
+      0.3,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "mdn": {
+      "mean": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "concentration": [
+       11.423869132995605,
+       8.770503997802734
+      ],
+      "concentration_sum": 20.19437313079834,
+      "support": [
+       0.9999974370002747,
+       0.9680870771408081
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.6324768113161516,
+       0.3675231886838483
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       -0.0012736320495605469,
+       1.420041799545288,
+       -0.12902988493442535,
+       0.40541499853134155,
+       0.0014827250270172954,
+       0.029227212071418762,
+       0.0,
+       0.0,
+       0.7,
+       0.4,
+       0.3,
+       0.5,
+       0.4,
+       0.6,
+       0.5,
+       0.3,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "selected": "ppo_stochastic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.0057067871094,
+        -92.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        327.4970703125,
+        -91.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -710.8359985351562,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -1727.6932373046875,
+        -211.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -590.5040283203125,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -181.69430541992188,
+        -91.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -296.0687561035156,
+        -58.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        65.0803451538086,
+        -64.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        321.3074951171875,
+        -228.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        223.54348754882812,
+        -276.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        220.19720458984375,
+        -305.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        224.6696319580078,
+        -304.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.13409423828125,
+        -240.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        229.2254638671875,
+        -296.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      }
+     ]
+    },
+    {
+     "step": 5,
+     "seed": 300045,
+     "flight_seed": 310045,
+     "signal": {
+      "weights": [
+       0.4597563827443857,
+       0.5402436172556143
+      ],
+      "epsilon": 0.29310888515725253,
+      "alpha": 0.26252144255772575
+     },
+     "metamo_weights": [
+      0.42687826226092995,
+      0.5731217377390699
+     ],
+     "pds_tolerance": 88.19646354381727,
+     "modulators": {
+      "securing": 0.2587542679721479,
+      "threshold": 0.652937212997634,
+      "approach": 0.9830529617305583
+     },
+     "psi": [
+      0.003768444061279297,
+      1.4212031364440918,
+      0.3816854655742645,
+      0.45701736211776733,
+      -0.004359875805675983,
+      -0.08645744621753693,
+      0.0,
+      0.0,
+      0.7,
+      0.43000000000000005,
+      0.308,
+      0.545,
+      0.44000000000000006,
+      0.6,
+      0.505,
+      0.309,
+      0.9908997368960927,
+      0.9977462736569404,
+      0.9830529617305583,
+      0.9862953297368807,
+      0.652937212997634,
+      0.2587542679721479,
+      0.8536362102011386,
+      0.9262283491757815,
+      0.1,
+      0.28,
+      1.0,
+      1.0
+     ],
+     "mdn": {
+      "mean": [
+       0.4597563827443857,
+       0.5402436172556143
+      ],
+      "concentration": [
+       9.303503036499023,
+       10.932220458984375
+      ],
+      "concentration_sum": 20.2357234954834,
+      "support": [
+       0.9999658465385437,
+       0.9728803634643555
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.42687826226092995,
+       0.5731217377390699
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       0.003768444061279297,
+       1.4212031364440918,
+       0.3816854655742645,
+       0.45701736211776733,
+       -0.004359875805675983,
+       -0.08645744621753693,
+       0.0,
+       0.0,
+       0.7,
+       0.43000000000000005,
+       0.308,
+       0.545,
+       0.44000000000000006,
+       0.6,
+       0.505,
+       0.309,
+       0.9908997368960927,
+       0.9977462736569404,
+       0.9830529617305583,
+       0.9862953297368807,
+       0.652937212997634,
+       0.2587542679721479,
+       0.8536362102011386,
+       0.9262283491757815,
+       0.1,
+       0.28,
+       1.0,
+       1.0
+      ]
+     },
+     "selected": null,
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 0.0,
+       "delta_n": [
+        -77.37506866455078,
+        -168.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 0.0,
+       "delta_n": [
+        -46.973350524902344,
+        -180.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -596.8543701171875,
+        -84.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -684.163330078125,
+        -104.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -718.3700561523438,
+        -81.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        0.18010520935058594,
+        -77.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -281.4380187988281,
+        -61.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        66.08195495605469,
+        -62.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 0.0,
+       "delta_n": [
+        -27.73433494567871,
+        -213.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 0.0,
+       "delta_n": [
+        -50.76972961425781,
+        -228.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        224.1343994140625,
+        -273.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        227.01759338378906,
+        -290.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 0.0,
+       "delta_n": [
+        -61.587989807128906,
+        -185.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 0.0,
+       "delta_n": [
+        -51.777183532714844,
+        -211.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      }
+     ]
+    },
+    {
+     "step": 7,
+     "seed": 300047,
+     "flight_seed": 310047,
+     "signal": {
+      "weights": [
+       0.5475526310728646,
+       0.45244736892713544
+      ],
+      "epsilon": 0.16753547635937366,
+      "alpha": 0.10980824149142795
+     },
+     "metamo_weights": [
+      0.5735302657340384,
+      0.4264697342659617
+     ],
+     "pds_tolerance": 50.41142483653553,
+     "modulators": {
+      "securing": 0.5013127774390145,
+      "threshold": 0.7886361743397284,
+      "approach": 0.8403029366748971
+     },
+     "psi": [
+      0.005190086551010609,
+      1.4138073921203613,
+      0.5256792306900024,
+      0.1283058077096939,
+      -0.006007167510688305,
+      -0.11907406896352768,
+      0.0,
+      0.0,
+      0.7,
+      0.43600000000000005,
+      0.316,
+      0.554,
+      0.44800000000000006,
+      0.6,
+      0.51,
+      0.318,
+      0.9355864229645281,
+      0.9775882532160853,
+      0.8403029366748971,
+      0.9852942976124409,
+      0.7886361743397284,
+      0.5013127774390145,
+      0.7129382584177885,
+      0.9162799798601136,
+      0.1,
+      0.208,
+      1.0,
+      1.0
+     ],
+     "mdn": {
+      "mean": [
+       0.5475526310728646,
+       0.45244736892713544
+      ],
+      "concentration": [
+       10.671201705932617,
+       8.817704200744629
+      ],
+      "concentration_sum": 19.488905906677246,
+      "support": [
+       0.9999750852584839,
+       0.9633289575576782
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.5735302657340384,
+       0.4264697342659617
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       0.005190086551010609,
+       1.4138073921203613,
+       0.5256792306900024,
+       0.1283058077096939,
+       -0.006007167510688305,
+       -0.11907406896352768,
+       0.0,
+       0.0,
+       0.7,
+       0.43600000000000005,
+       0.316,
+       0.554,
+       0.44800000000000006,
+       0.6,
+       0.51,
+       0.318,
+       0.9355864229645281,
+       0.9775882532160853,
+       0.8403029366748971,
+       0.9852942976124409,
+       0.7886361743397284,
+       0.5013127774390145,
+       0.7129382584177885,
+       0.9162799798601136,
+       0.1,
+       0.208,
+       1.0,
+       1.0
+      ]
+     },
+     "selected": "ppo_waste_main_12",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        306.6617736816406,
+        -166.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        277.08892822265625,
+        -98.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -412.44866943359375,
+        -71.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -576.8759765625,
+        -91.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -470.5722351074219,
+        -68.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -331.24371337890625,
+        -62.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -179.5561981201172,
+        -48.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        33.519287109375,
+        -78.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        277.15057373046875,
+        -87.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        218.11460876464844,
+        -278.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 200.0,
+       "delta_n": [
+        313.84130859375,
+        -211.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 200.0,
+       "delta_n": [
+        315.5225524902344,
+        -220.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        274.44830322265625,
+        -168.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 200.0,
+       "delta_n": [
+        297.81683349609375,
+        -257.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "arm": "mdn_full_simplex",
+   "mode": "held_out",
+   "steps": [
+    {
+     "step": 0,
+     "seed": 300000,
+     "flight_seed": 310000,
+     "signal": {
+      "weights": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "epsilon": 0.1,
+      "alpha": 0.1
+     },
+     "metamo_weights": [
+      0.6324768113161516,
+      0.3675231886838483
+     ],
+     "pds_tolerance": 30.09,
+     "modulators": {
+      "securing": 0.5,
+      "threshold": 0.5,
+      "approach": 0.5
+     },
+     "psi": [
+      -0.0012736320495605469,
+      1.420041799545288,
+      -0.12902988493442535,
+      0.40541499853134155,
+      0.0014827250270172954,
+      0.029227212071418762,
+      0.0,
+      0.0,
+      0.7,
+      0.4,
+      0.3,
+      0.5,
+      0.4,
+      0.6,
+      0.5,
+      0.3,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "mdn": {
+      "mean": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "concentration": [
+       11.423869132995605,
+       8.770503997802734
+      ],
+      "concentration_sum": 20.19437313079834,
+      "support": [
+       0.9999974370002747,
+       0.9680870771408081
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.6324768113161516,
+       0.3675231886838483
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       -0.0012736320495605469,
+       1.420041799545288,
+       -0.12902988493442535,
+       0.40541499853134155,
+       0.0014827250270172954,
+       0.029227212071418762,
+       0.0,
+       0.0,
+       0.7,
+       0.4,
+       0.3,
+       0.5,
+       0.4,
+       0.6,
+       0.5,
+       0.3,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "selected": "ppo_stochastic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.0057067871094,
+        -92.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        327.4970703125,
+        -91.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -710.8359985351562,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -1727.6932373046875,
+        -211.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -590.5040283203125,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -181.69430541992188,
+        -91.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -296.0687561035156,
+        -58.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        65.0803451538086,
+        -64.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        321.3074951171875,
+        -228.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        223.54348754882812,
+        -276.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        220.19720458984375,
+        -305.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        224.6696319580078,
+        -304.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.13409423828125,
+        -240.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        229.2254638671875,
+        -296.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "CVAR",
+       "gate_verdicts": {
+        "pds": false,
+        "cvar": true
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "arm": "mdn_selection",
+   "mode": "held_out",
+   "steps": [
+    {
+     "step": 0,
+     "seed": 300000,
+     "flight_seed": 310000,
+     "signal": {
+      "weights": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "epsilon": 0.1,
+      "alpha": 0.1
+     },
+     "metamo_weights": [
+      0.6324768113161516,
+      0.3675231886838483
+     ],
+     "pds_tolerance": 30.09,
+     "modulators": {
+      "securing": 0.5,
+      "threshold": 0.5,
+      "approach": 0.5
+     },
+     "psi": [
+      -0.0012736320495605469,
+      1.420041799545288,
+      -0.12902988493442535,
+      0.40541499853134155,
+      0.0014827250270172954,
+      0.029227212071418762,
+      0.0,
+      0.0,
+      0.7,
+      0.4,
+      0.3,
+      0.5,
+      0.4,
+      0.6,
+      0.5,
+      0.3,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.5,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "mdn": {
+      "mean": [
+       0.565695654873937,
+       0.4343043451260629
+      ],
+      "concentration": [
+       11.423869132995605,
+       8.770503997802734
+      ],
+      "concentration_sum": 20.19437313079834,
+      "support": [
+       0.9999974370002747,
+       0.9680870771408081
+      ],
+      "inside_own_region": true,
+      "metamo_weights": [
+       0.6324768113161516,
+       0.3675231886838483
+      ],
+      "metamo_inside_region": true,
+      "refused": false,
+      "psi": [
+       -0.0012736320495605469,
+       1.420041799545288,
+       -0.12902988493442535,
+       0.40541499853134155,
+       0.0014827250270172954,
+       0.029227212071418762,
+       0.0,
+       0.0,
+       0.7,
+       0.4,
+       0.3,
+       0.5,
+       0.4,
+       0.6,
+       0.5,
+       0.3,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.5,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0,
+       0.0
+      ]
+     },
+     "selected": "ppo_stochastic",
+     "candidates": [
+      {
+       "skill_id": "ppo_deterministic",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.0057067871094,
+        -92.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true
+       }
+      },
+      {
+       "skill_id": "ppo_stochastic",
+       "delta_r": 200.0,
+       "delta_n": [
+        327.4970703125,
+        -91.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true
+       }
+      },
+      {
+       "skill_id": "left_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -710.8359985351562,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "main_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -1727.6932373046875,
+        -211.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "right_engine",
+       "delta_r": 0.0,
+       "delta_n": [
+        -590.5040283203125,
+        -82.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "random",
+       "delta_r": 0.0,
+       "delta_n": [
+        -181.69430541992188,
+        -91.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_then_side_tradeoff",
+       "delta_r": 0.0,
+       "delta_n": [
+        -296.0687561035156,
+        -58.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_noisy_actions",
+       "delta_r": 0.0,
+       "delta_n": [
+        65.0803451538086,
+        -64.0
+       ],
+       "admitted": false,
+       "task_failure": true,
+       "admission_route": null,
+       "gate_verdicts": null
+      },
+      {
+       "skill_id": "ppo_waste_main_12",
+       "delta_r": 200.0,
+       "delta_n": [
+        321.3074951171875,
+        -228.0
+       ],
+       "admitted": true,
+       "task_failure": false,
+       "admission_route": "PDS",
+       "gate_verdicts": {
+        "pds": true
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_15",
+       "delta_r": 100.0,
+       "delta_n": [
+        223.54348754882812,
+        -276.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_18",
+       "delta_r": 100.0,
+       "delta_n": [
+        220.19720458984375,
+        -305.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_main_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        224.6696319580078,
+        -304.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_15",
+       "delta_r": 200.0,
+       "delta_n": [
+        326.13409423828125,
+        -240.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false
+       }
+      },
+      {
+       "skill_id": "ppo_waste_side_20",
+       "delta_r": 100.0,
+       "delta_n": [
+        229.2254638671875,
+        -296.0
+       ],
+       "admitted": false,
+       "task_failure": false,
+       "admission_route": null,
+       "gate_verdicts": {
+        "pds": false
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

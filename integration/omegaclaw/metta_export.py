@@ -4,7 +4,7 @@ It is plain text, written and read without hyperon, so it works wherever SubRep 
 The shape follows ``certification/metta_bridge.py`` (``(Certificate (field value) ...)``):
 
     (subrep-explanation-request
-      (schema_version "subrep.omegaclaw.explanation.request.v4")
+      (schema_version "subrep.omegaclaw.explanation.request.v5")
       (objective_order (list "safety" "efficiency"))
       (subrep_decision (selected_skill_id "skill_safety") (abstain False) ...)
       (exclusions (list (record (skill_id "x") (stage "OPERATOR") ...)))

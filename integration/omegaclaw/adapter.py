@@ -202,8 +202,8 @@ EXCLUSION_STAGE_RULES = {
         "exceeded a risk budget."
     ),
     CERTIFICATION_STAGE: (
-        "CERTIFICATION: the skill failed the SubRep CDS/PDS certification gates and "
-        "holds no certificate. Do not call it an operator exclusion."
+        "CERTIFICATION: the skill failed the SubRep certification gates (CDS, PDS or "
+        "CVaR) and holds no certificate. Do not call it an operator exclusion."
     ),
     RUNTIME_ADMISSIBILITY_STAGE: (
         "RUNTIME_ADMISSIBILITY: the skill holds a certificate, but the runtime "
@@ -276,6 +276,7 @@ def build_recommendation_prompt(request: RecommendationRequest, evidence_format:
         f"(7) {_evidence_label_rule(request.evidence_label)}\n"
         f"{_context_rule(request)}"
         f"{_region_rule(request)}"
+        f"{_cvar_rule(request)}"
         f"{_alternatives_rule(request)}"
         "RESPONSE: (8) Return exact dotted request paths in evidence_refs; every reference "
         "must exist in the request. For a selection, cite subrep_decision.selected_score "
@@ -407,6 +408,21 @@ def _region_rule(request: RecommendationRequest) -> str:
         "for weights in its region: wx_support_values gives, in objective_order, the largest "
         "weight each objective may have there. certification_context and mdn_alpha record "
         "the context and the MDN output the region came from. Describe the region only with "
+        "these values, and do not use them to rank or abstain.\n"
+    )
+
+
+def _cvar_rule(request: RecommendationRequest) -> str:
+    """Say what a CVAR admission is, only when the request carries one."""
+
+    if not any(skill.gate_type == "CVAR" for skill in request.admitted_skills):
+        return ""
+    return (
+        "CVAR: a CVAR skill in audit_only_certificate_evidence.skills was rejected by its "
+        "base gate, whose own margin is base_margin, and admitted by CVaR alone: cvar_value, "
+        "at least 0, is the average of the lowest cvar_confidence share of its scores over "
+        "cvar_samples weights drawn from the MDN distribution given by mdn_alpha. It is "
+        "certified for that distribution, not for every weighting. Describe it only with "
         "these values, and do not use them to rank or abstain.\n"
     )
 
