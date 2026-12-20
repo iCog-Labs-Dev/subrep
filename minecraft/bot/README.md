@@ -59,9 +59,16 @@ last step of `return_route` end at the player start. `move_perimeter`, and
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
 is opened and closed the same way on every walk past it, and so is the
 settlement's door at `settlement.door`, which keeps mobs out while the bot
-waits there for sunrise. If a mob holds the bot in a doorway, it tries once
-more, and it shuts the door or gate even when it is still stuck; the step is
-then refused with `walk_through_timeout`. `build_gate` fills
+waits there for sunrise. If a mob holds the bot in a doorway, it backs out
+and tries again, up to 3 attempts, then shuts the door or gate behind it; the
+step is refused with `doorway_blocked`, naming the opening, the attempts and
+where the bot stands. It never shuts a door on itself: wedged in the frame,
+it leaves the door open and the reason ends in `left open`. A bot that barely
+moves is given up on early (`walk_through_stalled` after 2 s in a doorway,
+`movement_stalled` after 6 s on a pathfinder walk, which may stand still while
+it plans), and all the movement in one action shares a 30 s budget
+(`action_deadline_exceeded`), so a slow walk is refused before the Python
+client's 35 s timeout instead of stopping the night as a broken link. `build_gate` fills
 the other gaps first, places each gate from inside the wall and then returns
 to that square, so it never ends outside the wall or on the road. `shoot`
 fires one arrow at the nearest hostile in the village and is refused in the

@@ -231,3 +231,14 @@ def test_live_undefined_path_is_not_ok() -> None:
     with pytest.raises(error.HTTPError) as raised:
         request.urlopen(http_request, timeout=5)
     assert raised.value.code != 200
+
+
+def test_the_bot_answers_every_action_before_the_client_gives_up() -> None:
+    import re
+    from pathlib import Path
+
+    # The bot bounds each /act by its deadline so a slow move is a refusal, not
+    # a reply the client has already abandoned as a broken link.
+    source = (Path(__file__).resolve().parents[1] / "minecraft" / "bot" / "index.js").read_text(encoding="utf-8")
+    deadline_ms = int(re.search(r"^const ACTION_DEADLINE_MS = (\d+);$", source, re.MULTILINE).group(1))
+    assert 0 < deadline_ms < SidecarClient().timeout * 1000
