@@ -301,3 +301,72 @@ def test_the_gap_report_needs_real_nights_and_their_step_logs(tmp_path):
 def test_bad_night_counts_and_seeds_are_rejected(tmp_path, kwargs):
     with pytest.raises(ValueError):
         real_nights.run_real_nights(report_dir=tmp_path, verbose=False, **kwargs)
+
+
+class _AlternatingRegions:
+    """MDN stand-in whose region alternates between a narrow and a wide band, recording each one served."""
+
+    def __init__(self):
+        self.calls = 0
+        self.served = {}
+
+    def __call__(self, state):
+        from village_sim.night import partition_context
+
+        weights = scenario_weights(state)
+        region = np.minimum(1.0, weights + (0.05 if self.calls % 2 == 0 else 0.15))
+        self.calls += 1
+        self.served.setdefault(tuple(partition_context(state)), []).append(region)
+        return WeightView(source="mdn", weights=weights, support_values=region,
+                          alpha=50.0 * weights, context=np.zeros(3))
+
+
+def _run_with_store(tmp_path, store_file, nights, model, monkeypatch, fail_on_step=False):
+    monkeypatch.setattr(real_nights, "load_weight_model", lambda path: (model, None))
+    return real_nights.run_real_nights(
+        nights=nights, report_dir=tmp_path, model_seeds=3, weight_store=store_file, verbose=False,
+        make_world=lambda snapshot_id: _FakeServerWorld(snapshot_id, fail_on_step=fail_on_step),
+    )
+
+
+def test_real_nights_grow_each_situations_region_and_record_the_store(tmp_path, monkeypatch):
+    import hashlib
+
+    from utils.weight_set_store import WeightSetStore
+
+    store_file = tmp_path / "real_store.json"
+    model = _AlternatingRegions()
+    _run_with_store(tmp_path, store_file, 1, model, monkeypatch)
+    after_first = hashlib.sha256(store_file.read_bytes()).hexdigest()
+    out = _run_with_store(tmp_path, store_file, 2, model, monkeypatch)
+
+    records = out["report"]["nights"]
+    assert [r["weight_store"] for r in records] == [str(store_file)] * 2
+    assert records[0]["weight_store_sha256_before"] is None
+    assert records[1]["weight_store_sha256_before"] == after_first
+    stored = WeightSetStore.load(store_file)
+    assert len(model.served) > 0
+    for context, regions in model.served.items():
+        assert np.allclose(stored.get_support_values(np.asarray(context)), np.max(regions, axis=0), atol=1e-7)
+    assert "regions growing in" in out["report_md"].read_text(encoding="utf-8")
+
+
+def test_without_a_store_real_nights_record_none(tmp_path, region_weights):
+    records = _run(tmp_path, [])["report"]["nights"]
+    assert all(r["weight_store"] is None and r["weight_store_sha256_before"] is None for r in records)
+
+
+def test_a_resumed_run_refuses_another_weight_store(tmp_path, monkeypatch):
+    _run_with_store(tmp_path, tmp_path / "a.json", 1, _AlternatingRegions(), monkeypatch)
+    with pytest.raises(ValueError, match="use another report directory"):
+        _run_with_store(tmp_path, tmp_path / "b.json", 1, _AlternatingRegions(), monkeypatch)
+
+
+def test_a_failed_night_leaves_the_weight_store_as_it_was(tmp_path, monkeypatch):
+    store_file = tmp_path / "real_store.json"
+    _run_with_store(tmp_path, store_file, 1, _AlternatingRegions(), monkeypatch)
+    before = store_file.read_bytes()
+    with pytest.raises(RuntimeError, match="sidecar link failed"):
+        _run_with_store(tmp_path, store_file, 2, _AlternatingRegions(), monkeypatch, fail_on_step=True)
+    assert store_file.read_bytes() == before
+    assert not (tmp_path / "run_real_1.json").exists()

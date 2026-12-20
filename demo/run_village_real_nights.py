@@ -13,6 +13,12 @@ A night's files are written as soon as it ends, and nights already in the
 report directory are skipped, so an interrupted run resumes where it stopped.
 A failed night raises and leaves no files.
 
+With --weight-store, the MDN's weight region W_x of each situation only grows
+across nights (the element-wise maximum of every region served so far), as
+--weight-store does for demo/run_village_night.py. The store is saved after
+each completed night, so an interrupted run keeps the growth of the nights it
+finished, and each night records the store's sha256 from before it ran.
+
 With --gaps-only it runs nothing on the server. It replays every logged real
 step in the simulator, from the same observed state, and reports where the
 two differ: per action (ticks, state changes, refusals) and per option
@@ -22,13 +28,14 @@ parameter is changed.
 Usage (in WSL, with the server and bot set up; see minecraft/bot/README.md):
     python -m demo.run_village_real_nights [--nights N] [--first-seed S] [--model-seeds K]
                                            [--mdn-checkpoint PATH] [--snapshot-id ID]
-                                           [--report-dir PATH]
+                                           [--report-dir PATH] [--weight-store PATH]
     python -m demo.run_village_real_nights --gaps-only [--gap-sim-seeds K] [--logs-dir PATH]
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import time
@@ -48,6 +55,7 @@ from demo.run_village_night import (
     _write_night_artifacts,
     weights_over,
 )
+from utils.weight_set_store import WeightSetStore
 from village_sim.env import VillageEnv
 from village_sim.motives import MOTIVE_NAMES
 from village_sim.night import Choice, NightResult, NightRunner
@@ -178,6 +186,7 @@ def run_real_nights(
     mdn_checkpoint: Path | None = DEFAULT_MDN_CHECKPOINT,
     snapshot_id: str = DEFAULT_SNAPSHOT_ID,
     make_world: Callable[[str], object] = _minecraft_world,
+    weight_store: Path | None = None,
     verbose: bool = True,
 ) -> dict:
     """Run and certify ``nights`` real nights, seeds ``first_seed`` onwards, and write the report."""
@@ -191,9 +200,15 @@ def run_real_nights(
     if mdn_fallback:
         # A real night costs half an hour of server time; never spend it on the wrong policy.
         raise ValueError(f"the MDN checkpoint {mdn_checkpoint} cannot be used: {mdn_fallback}")
-    runner = NightRunner(model_seeds=model_seeds, gated=True, weight_model=mdn_weights)
+    store = None
+    if weight_store is not None:
+        weight_store = Path(weight_store)
+        store = (WeightSetStore.load(weight_store) if weight_store.exists()
+                 else WeightSetStore(num_objectives=len(MOTIVE_NAMES)))
+    runner = NightRunner(model_seeds=model_seeds, gated=True, weight_model=mdn_weights, weight_store=store)
     # Every night in one report must be certified the same way, so a resumed run checks these.
-    settings = {"model_seeds": model_seeds, "mdn_checkpoint": str(mdn_checkpoint), "snapshot_id": snapshot_id}
+    settings = {"model_seeds": model_seeds, "mdn_checkpoint": str(mdn_checkpoint), "snapshot_id": snapshot_id,
+                "weight_store": None if weight_store is None else str(weight_store)}
 
     records = []
     for seed in range(first_seed, first_seed + nights):
@@ -210,6 +225,8 @@ def run_real_nights(
                 print(f"night {seed}: already done, skipped")
             continue
         _seed_everything(seed)
+        store_sha256 = (hashlib.sha256(weight_store.read_bytes()).hexdigest()
+                        if weight_store is not None and weight_store.exists() else None)
         world = _ResetRecorder(make_world(snapshot_id))
         started = time.monotonic()
         try:
@@ -220,7 +237,12 @@ def run_real_nights(
         if world.reset_info["snapshot_id"] != snapshot_id:
             raise ValueError(f"the world restored {world.reset_info['snapshot_id']!r}, not {snapshot_id!r}")
         record = _night_record(night, world.reset_info, time.monotonic() - started, settings)
+        record["weight_store_sha256_before"] = store_sha256
         _write_night_artifacts(night, report_dir, name)
+        if store is not None:
+            # Saved with the night, before the record that marks it complete, so a resumed run
+            # starts from the region every finished night left.
+            store.save(weight_store)
         # Written last: its presence marks the night as complete.
         record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         records.append(record)
@@ -232,7 +254,8 @@ def run_real_nights(
     markdown = [
         "# Real village night report", "",
         f"{len(records)} nights on the real server from the {snapshot_id} snapshot; "
-        f"{model_seeds} paired simulator rollouts per option at each decision; MDN weights.", "",
+        f"{model_seeds} paired simulator rollouts per option at each decision; MDN weights"
+        + (f", regions growing in {weight_store}" if weight_store is not None else "") + ".", "",
         REGIONAL_NOTE, "",
         "| Seed | Run | Outcome | Casualties | Player | Raid | Reputation | Decisions | Gate changed "
         "| Regional certificates | Steps | Minutes |",
@@ -400,10 +423,12 @@ if __name__ == "__main__":
                         help="compare the logged real nights with the simulator; run nothing on the server")
     parser.add_argument("--gap-sim-seeds", type=int, default=GAP_SIM_SEEDS)
     parser.add_argument("--logs-dir", type=Path, default=DEFAULT_LOGS_DIR)
+    parser.add_argument("--weight-store", type=Path, default=None,
+                        help="keep the MDN weight regions in this JSON file so they only grow across nights")
     args = parser.parse_args()
     if args.gaps_only:
         measure_gaps(args.report_dir, args.logs_dir, sim_seeds=args.gap_sim_seeds)
     else:
         run_real_nights(nights=args.nights, report_dir=args.report_dir, first_seed=args.first_seed,
                         model_seeds=args.model_seeds, mdn_checkpoint=args.mdn_checkpoint,
-                        snapshot_id=args.snapshot_id)
+                        snapshot_id=args.snapshot_id, weight_store=args.weight_store)

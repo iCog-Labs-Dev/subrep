@@ -96,7 +96,10 @@ While a night runs, the terminal prints each decision as it is made: the
 weights, the options each gate passed or refused, and the pick. Real nights
 certify over the MDN weight region W_x, so the pick and the report mark their
 certificates "regional W_x": worst case over that region, not an approval under
-every possible weighting.
+every possible weighting. With `--weight-store FILE` each situation's region
+only grows across nights (and across runs that reuse the file), as in the
+simulator's `demo.run_village_night --weight-store`; each night records the
+file's sha256 from before it ran.
 
 `env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
 about 9 seconds per step on the local server. A night's files are written to
