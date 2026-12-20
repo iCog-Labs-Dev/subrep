@@ -88,6 +88,15 @@ def _ungated_choice(decision: Decision) -> str:
     return PROTECTED_WAIT.option_id if option_id is None or score <= 0.0 else option_id
 
 
+REGIONAL_NOTE = ("Certificates marked regional were judged at the worst case over the MDN weight region W_x, "
+                 "not over every possible weighting; full simplex means every weighting.")
+
+
+def weights_over(support_values) -> str:
+    """Which weightings a decision's certificates cover: the MDN region W_x, or the whole simplex."""
+    return "full simplex" if support_values is None else "regional W_x"
+
+
 def _chosen_gate(decision: Decision) -> str:
     gates = {a.option_id: a.gate for a in decision.assessments}
     return gates.get(decision.chosen) or ""
@@ -106,13 +115,15 @@ def _summarise(results: list[NightResult]) -> dict:
         "options_run": dict(sorted(chosen.items())),
         "decisions": sum(len(r.decisions) for r in results),
         "gate_changed_decisions": sum(d.chosen != _ungated_choice(d) for r in results for d in r.decisions),
+        "certificates": sum(len(r.certificates) for r in results),
+        "regional_certificates": sum(c.weight_region_type == "MDN_WX" for r in results for c in r.certificates),
     }
 
 
 def _timeline_markdown(night: NightResult) -> list[str]:
     lines = [
-        "| Tick | Situation | Admitted | Chosen | Gate | Ungated pick | Score | Steps | Events |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Tick | Situation | Admitted | Chosen | Gate | Weights over | Ungated pick | Score | Steps | Events |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for d in night.decisions:
         if d.chosen == PROTECTED_WAIT.option_id and not d.assessments and not d.events:
@@ -120,7 +131,7 @@ def _timeline_markdown(night: NightResult) -> list[str]:
         admitted = ", ".join(a.option_id.removesuffix("_v1") for a in d.assessments if a.gate) or "none"
         score = "" if d.score is None else f"{d.score:.3f}"
         lines.append(f"| {d.world_tick} | {d.partition} | {admitted} | {d.chosen.removesuffix('_v1')} "
-                     f"| {_chosen_gate(d)} | {_ungated_choice(d).removesuffix('_v1')} "
+                     f"| {_chosen_gate(d)} | {weights_over(d.support_values)} | {_ungated_choice(d).removesuffix('_v1')} "
                      f"| {score} | {d.steps} | {', '.join(d.events)} |")
     return lines
 
@@ -179,15 +190,15 @@ def run_comparison(
     }
     markdown = ["# Village night report", "",
                 f"{nights} nights per scenario and policy; {model_seeds} paired rollouts per option "
-                "at each decision; every night runs to sunrise.", ""]
+                "at each decision; every night runs to sunrise.", "", REGIONAL_NOTE, ""]
     if mdn_fallback:
         markdown += [f"**subrep_mdn fell back to the scenario schedule:** {mdn_fallback}", ""]
 
     for scenario, make_start in SCENARIOS.items():
         markdown += [f"## Scenario: {scenario}", "",
-                     "| Policy | Delivered | Casualties | Raid outcomes | Reputation | Gate changed | "
+                     "| Policy | Delivered | Casualties | Raid outcomes | Reputation | Gate changed | Regional certificates | "
                      + " | ".join(MOTIVE_NAMES) + " |",
-                     "|---|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
+                     "|---|---|---|---|---|---|---|" + "---|" * len(MOTIVE_NAMES)]
         report["scenarios"][scenario] = {}
         first_subrep: NightResult | None = None
         for policy in POLICIES:
@@ -201,7 +212,8 @@ def run_comparison(
             motives = " | ".join(f"{v:.3f}" for v in summary["mean_final_phi"].values())
             markdown.append(f"| {policy} | {summary['delivered_rate']:.0%} | {summary['mean_casualties']:.2f} "
                             f"| {raids} | {summary['mean_final_reputation']:.2f} "
-                            f"| {summary['gate_changed_decisions']}/{summary['decisions']} | {motives} |")
+                            f"| {summary['gate_changed_decisions']}/{summary['decisions']} "
+                            f"| {summary['regional_certificates']}/{summary['certificates']} | {motives} |")
             if verbose:
                 print(f"{scenario:13s} {policy:8s} delivered {summary['delivered_rate']:.0%}  "
                       f"casualties {summary['mean_casualties']:.2f}  raids {summary['raid_outcomes']}  "

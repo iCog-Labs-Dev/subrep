@@ -10,7 +10,7 @@ import demo.run_village_real_nights as real_nights
 from village_sim.env import VillageEnv
 from village_sim.night import Assessment, Choice
 from village_sim.state import dusk_state
-from village_sim.weights import ScenarioWeights
+from village_sim.weights import ScenarioWeights, WeightView, scenario_weights
 
 
 class _FakeServerWorld:
@@ -59,6 +59,18 @@ def schedule_weights(monkeypatch):
     monkeypatch.setattr(real_nights, "load_weight_model", lambda path: (ScenarioWeights(), None))
 
 
+def _region_weights(state):
+    """The schedule's weights with a W_x region around them, as the MDN serves."""
+    weights = scenario_weights(state)
+    return WeightView(source="mdn", weights=weights, support_values=np.minimum(1.0, weights + 0.05),
+                      alpha=50.0 * weights, context=np.zeros(3))
+
+
+@pytest.fixture
+def region_weights(monkeypatch):
+    monkeypatch.setattr(real_nights, "load_weight_model", lambda path: (_region_weights, None))
+
+
 def _run(tmp_path, worlds, **kwargs):
     def make_world(snapshot_id):
         world = _FakeServerWorld(snapshot_id, **kwargs)
@@ -91,6 +103,25 @@ def test_real_nights_write_their_files_and_record_each_reset(tmp_path, schedule_
         assert isinstance(record["player_alive"], bool)
     markdown = out["report_md"].read_text(encoding="utf-8")
     assert "run-0" in markdown and "### Night 1" in markdown and "Ungated pick" in markdown
+    assert all(record["regional_certificates"] == 0 for record in records)
+    assert real_nights.REGIONAL_NOTE in markdown and "| full simplex |" in markdown
+
+
+def test_certificates_over_the_mdn_region_are_counted_and_shown_as_regional(tmp_path, region_weights):
+    out = _run(tmp_path, [])
+
+    records = out["report"]["nights"]
+    assert sum(record["certificates"] for record in records) > 0
+    assert all(record["regional_certificates"] == record["certificates"] for record in records)
+    markdown = out["report_md"].read_text(encoding="utf-8")
+    assert "| regional W_x |" in markdown and "| full simplex |" not in markdown
+    for record in records:
+        assert f"| {record['regional_certificates']}/{record['certificates']} |" in markdown
+
+
+def test_a_night_recorded_before_the_regional_count_shows_a_dash():
+    assert real_nights._regional_cell({"certificates": 4}) == "-"
+    assert real_nights._regional_cell({"certificates": 4, "regional_certificates": 3}) == "3/4"
 
 
 def _assessment(option_id, gate, score):
@@ -113,8 +144,15 @@ def test_a_choice_is_shown_with_its_weights_gates_and_pick():
         "· Sustainability 0.05 · Infrastructure 0.05",
         "  passed   safe_sprint_path_follow CDS +1.445 · swing_gate_barricade PDS +0.010",
         "  refused  torch_corridor -0.119",
-        "  chosen   safe_sprint_path_follow (CDS, score +1.445)",
+        "  chosen   safe_sprint_path_follow (CDS over full simplex, score +1.445)",
     ]
+
+
+def test_a_choice_certified_over_the_mdn_region_is_shown_as_regional():
+    choice = Choice(index=0, world_tick=12000, partition="dusk", weights=(1 / 6,) * 6,
+                    assessments=(_assessment("golem_then_torches_v1", "CDS", 0.039),),
+                    chosen="golem_then_torches_v1", score=0.039, support_values=(0.4,) * 6)
+    assert real_nights.choice_lines(choice)[-1] == "  chosen   golem_then_torches (CDS over regional W_x, score +0.039)"
 
 
 def test_a_protected_wait_is_shown_as_nothing_beating_waiting():

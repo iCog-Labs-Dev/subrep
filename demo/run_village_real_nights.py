@@ -42,9 +42,11 @@ import torch
 
 from demo.run_village_night import (
     DEFAULT_MDN_CHECKPOINT,
+    REGIONAL_NOTE,
     _timeline_markdown,
     _ungated_choice,
     _write_night_artifacts,
+    weights_over,
 )
 from village_sim.env import VillageEnv
 from village_sim.motives import MOTIVE_NAMES
@@ -127,10 +129,18 @@ def _night_record(night: NightResult, reset_info: dict, wall_seconds: float, set
         "steps": sum(d.steps for d in night.decisions),
         "options_run": dict(sorted(chosen.items())),
         "certificates": len(night.certificates),
+        "regional_certificates": sum(c.weight_region_type == "MDN_WX" for c in night.certificates),
         "wall_seconds": round(wall_seconds, 1),
         # Kept with the record so a resumed run can still report every night's timeline.
         "timeline_markdown": _timeline_markdown(night),
     }
+
+
+def _regional_cell(record: dict) -> str:
+    """Regional over all certificates; nights recorded before the count existed show a dash."""
+    if "regional_certificates" not in record:
+        return "-"
+    return f"{record['regional_certificates']}/{record['certificates']}"
 
 
 def choice_lines(choice: Choice) -> list[str]:
@@ -145,7 +155,7 @@ def choice_lines(choice: Choice) -> list[str]:
         chosen = f"{name(choice.chosen)} (no certified skill beats waiting)"
     else:
         gate = next(a.gate for a in passed if a.option_id == choice.chosen)
-        chosen = f"{name(choice.chosen)} ({gate}, score {choice.score:+.3f})"
+        chosen = f"{name(choice.chosen)} ({gate} over {weights_over(choice.support_values)}, score {choice.score:+.3f})"
     return [
         f"decision {choice.index} · tick {choice.world_tick} · {choice.partition}",
         f"  weights  {weights}",
@@ -223,13 +233,15 @@ def run_real_nights(
         "# Real village night report", "",
         f"{len(records)} nights on the real server from the {snapshot_id} snapshot; "
         f"{model_seeds} paired simulator rollouts per option at each decision; MDN weights.", "",
-        "| Seed | Run | Outcome | Casualties | Player | Raid | Reputation | Decisions | Gate changed | Steps | Minutes |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        REGIONAL_NOTE, "",
+        "| Seed | Run | Outcome | Casualties | Player | Raid | Reputation | Decisions | Gate changed "
+        "| Regional certificates | Steps | Minutes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in records:
         markdown.append(f"| {r['seed']} | {r['run_id']} | {r['task_status']} | {r['casualties']} "
                         f"| {'alive' if r['player_alive'] else 'died'} | {r['raid_outcome']} | {r['final_reputation']:.2f} | {r['decisions']} "
-                        f"| {r['gate_changed_decisions']} | {r['steps']} | {r['wall_seconds'] / 60:.1f} |")
+                        f"| {r['gate_changed_decisions']} | {_regional_cell(r)} | {r['steps']} | {r['wall_seconds'] / 60:.1f} |")
     markdown.append("")
     for r in records:
         markdown += [f"### Night {r['seed']}", ""] + r["timeline_markdown"] + [""]

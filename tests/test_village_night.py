@@ -174,6 +174,13 @@ def test_the_night_report_compares_policies_at_sunrise(tmp_path):
         assert cells["subrep"]["decisions"] > 0 and cells["subrep_mdn"]["decisions"] > 0
     markdown = out["report_md"].read_text(encoding="utf-8")
     assert "First SubRep night" in markdown and "Ungated pick" in markdown and "Gate changed" in markdown
+    for scenario in SCENARIOS:
+        # Without an MDN checkpoint every policy certifies over the full simplex.
+        for policy in POLICIES:
+            cell = report["scenarios"][scenario][policy]
+            assert cell["regional_certificates"] == 0 <= cell["certificates"]
+        assert report["scenarios"][scenario]["subrep"]["certificates"] > 0
+    assert "Regional certificates" in markdown and "Weights over" in markdown
 
 
 def test_the_walkthrough_starts_at_dusk_with_a_patrol_and_no_raid():
@@ -198,6 +205,35 @@ def _decision(assessments, chosen):
             for o, g, score in assessments
         ),
     )
+
+
+def test_the_timeline_says_which_weightings_each_decision_was_certified_over():
+    from types import SimpleNamespace
+
+    from dataclasses import replace
+
+    from demo.run_village_night import _timeline_markdown, weights_over
+
+    full = _decision([("safe_v1", "CDS", 0.2)], chosen="safe_v1")
+    regional = replace(full, support_values=(0.4,) * 6)
+    assert weights_over(full.support_values) == "full simplex"
+    assert weights_over(regional.support_values) == "regional W_x"
+    header, _, full_row, regional_row = _timeline_markdown(SimpleNamespace(decisions=[full, regional]))
+    assert header.split(" | ")[5] == "Weights over"
+    assert full_row.split(" | ")[5] == "full simplex" and regional_row.split(" | ")[5] == "regional W_x"
+
+
+def test_the_summary_counts_regional_certificates():
+    from types import SimpleNamespace
+
+    from demo.run_village_night import _summarise
+
+    night = SimpleNamespace(
+        final_state=dusk_state(), task_status="delivered", casualties=0, decisions=[],
+        certificates=[SimpleNamespace(weight_region_type=t) for t in ("MDN_WX", "MDN_WX", "FULL_SIMPLEX")],
+    )
+    summary = _summarise([night])
+    assert summary["certificates"] == 3 and summary["regional_certificates"] == 2
 
 
 def test_the_report_names_the_admitting_gate_and_the_ungated_pick():
