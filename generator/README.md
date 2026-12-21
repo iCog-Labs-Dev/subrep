@@ -359,6 +359,53 @@ collect it first with the held-out command under *Candidate-Set Data
 Collection* above. A legacy checkpoint will raise
 `IncompatibleCheckpointError` here rather than producing wrong geometry.
 
+## Runtime Skill Selection
+
+The MDN exposes a Dirichlet `alpha` vector and support values defining the
+priority region `W = {w in simplex : w_i <= s_i}`. The runtime selector supports two scoring modes:
+
+- **Mean** (default): scores at one priority vector. Without a fixed region,
+  this is derived from the MDN's `alpha`; with a fixed two-objective region, it
+  uses the interval midpoint.
+- **Robust**: scores the least-favorable estimated outcome over the selected
+  region, `r_hat + min_{w in W} w . n_hat`. It requires raw payoff and motive
+  estimates for each candidate, measured in consistent discounted-return units.
+
+The region also determines which certified candidates are eligible; a skill
+must pass its CDS/PDS gate over the region, not merely at its midpoint. For
+MO-LunarLander, objective 0 is safety and objective 1 is fuel:
+
+```bash
+# Default mean-mode full pipeline
+python -m demo.run_full_pipeline
+
+# Robust scoring over a safety-weight interval from 0.2 to 0.8
+python -m demo.run_full_pipeline --selection-mode robust --priority-region 0.2:0.8
+```
+
+To compare both modes over multiple ranges, run:
+
+```bash
+python -m demo.compare_lunar_selection_modes --out-dir demo/artifacts/robust_selection
+```
+
+The comparison defaults to regions `0:1`, `0.2:0.8`, and `0.6:0.8`, with 10
+baseline episodes, 10 estimation episodes per policy, and 20 evaluation
+episodes per region and mode. `--region LO:HI` is repeatable; providing it
+replaces the default region set. `--smoke` reduces those counts to 2, 2, and 3
+episodes for a quick pipeline check. Use a separate `--out-dir` for smoke
+results so they do not overwrite a normal comparison.
+
+The full pipeline writes the selected mode's artifacts to its default output
+paths: mean artifacts remain under `data/` and `demo/artifacts/`, while robust
+artifacts use `data/robust_*` and `demo/artifacts/robust/`. Each run also saves
+the Phase 5 decisions, scores, weights, and errors to `selection_results.json`
+beside its admission report. The comparison demo writes its config, candidate
+estimates, per-decision logs, episode results, summary, and report to the
+specified output directory. See
+[`../docs/ROBUST_SKILL_SELECTION.md`](../docs/ROBUST_SKILL_SELECTION.md) for
+the scoring contract and detailed output list.
+
 ## Tests
 
 ```bash

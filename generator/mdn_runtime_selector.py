@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Any, Optional
 
 import numpy as np
 import torch
@@ -11,16 +11,24 @@ import torch
 from generator.mdn import MotiveDecompositionNetwork
 from library.skill_library import SkillLibrary
 from library.skill_metadata import SkillEntry
-from library.skill_selector import select_best_skill_entry
+from library.skill_selector import score_skill_entry, select_best_skill_entry
 from utils.mdn_checkpoint_loader import load_mdn_checkpoint
 from utils.mdn_contracts import CandidateSkillRecord, MDNDecisionRecord
 from utils.mdn_logging import build_decision_record
 from utils.mdn_reward import compute_mdn_utility
 from utils.mdn_selection import (
+    NoEligibleSkillError,
+    PriorityRegion,
     alpha_to_mean_weights,
+    partition_by_region_eligibility,
+    score_candidate,
+    score_candidate_robust,
     select_best_candidate,
+    select_best_candidate_robust,
 )
 from utils.support_geometry import make_basis_query_directions
+
+SELECTION_MODES = ("mean", "robust")
 
 
 @dataclass(frozen=True)
@@ -35,6 +43,23 @@ class SelectionResult:
     behavior_probability: float
     candidate_skills: tuple[CandidateSkillRecord, ...]
     context: tuple[float, ...]
+    # Decision-log fields. Defaults keep existing constructors valid.
+    selection_mode: str = "mean"
+    priority_region: tuple[float, ...] | None = None  # support values s of the region used
+    scores: dict[str, float] = field(default_factory=dict)  # eligible skills, active mode
+    rejected: dict[str, str] = field(default_factory=dict)  # skill_id -> reason
+
+    def to_log_dict(self) -> dict[str, Any]:
+        """JSON-safe summary of the decision: mode, region, scores, selected skill."""
+        return {
+            "selection_mode": self.selection_mode,
+            "priority_region": None if self.priority_region is None else list(self.priority_region),
+            "weights_used": [float(v) for v in self.weights_used],
+            "scores": {k: float(v) for k, v in self.scores.items()},
+            "rejected": dict(self.rejected),
+            "selected_skill_id": self.selected_skill_id,
+            "selected_score": float(self.selected_score),
+        }
 
     def build_decision_record(
         self,
@@ -95,6 +120,9 @@ class MDNRuntimeSelector:
         self,
         observation: np.ndarray,
         candidate_skills: tuple[CandidateSkillRecord, ...] | list[CandidateSkillRecord],
+        *,
+        selection_mode: str = "mean",
+        priority_region: PriorityRegion | None = None,
     ) -> SelectionResult:
         """Run MDN inference and select the best certified skill.
 
@@ -102,24 +130,56 @@ class MDNRuntimeSelector:
             observation: Current environment observation — must match MDN input_dim.
             candidate_skills: All candidate skills (certified and uncertified).
                 Only certified candidates are eligible for selection.
+            selection_mode: "mean" (default) scores delta_r + w^T delta_n at one
+                priority vector. "robust" scores r_hat + min_{w in W} w^T n_hat
+                from the raw estimates on each candidate record.
+            priority_region: Optional fixed region W. When given, mean mode uses
+                its reference weights and both modes only consider skills that
+                pass the exact gate check over W. When omitted, mean mode is
+                unchanged and robust mode uses the MDN's own support region.
 
         Returns:
             SelectionResult with selected skill, weights, alpha, support_values,
             and deterministic behavior_probability for IPS logging.
 
         Raises:
-            ValueError: If no certified candidates are available.
-            ValueError: If observation shape does not match the MDN input_dim.
+            NoEligibleSkillError (a ValueError): no eligible candidate.
+            MissingEstimatesError (a ValueError): robust mode without raw estimates.
+            ValueError: observation shape does not match the MDN input_dim.
         """
+        _validate_selection_mode(selection_mode)
         obs = self._validate_observation(observation)
 
         certified = [c for c in candidate_skills if c.is_certified]
         if not certified:
-            raise ValueError("select() requires at least one certified candidate skill")
+            raise NoEligibleSkillError("select() requires at least one certified candidate skill")
 
         alpha_np, support_np, weights = self._infer_mdn(obs)
+        region_support: tuple[float, ...] | None = None
+        if priority_region is not None:
+            _check_region_dimension(priority_region, len(support_np))
+            support_np = np.asarray(priority_region.support_values, dtype=np.float64)
+            weights = np.asarray(priority_region.reference_weights, dtype=np.float64)
+            region_support = priority_region.support_values
+        elif selection_mode == "robust":
+            region_support = tuple(float(v) for v in support_np)
 
-        selected_skill_id, selected_score = select_best_candidate(certified, weights)
+        rejected = {c.skill_id: "not_certified" for c in candidate_skills if not c.is_certified}
+        eligible = certified
+        if region_support is not None:
+            eligible, region_rejected = partition_by_region_eligibility(certified, region_support)
+            rejected.update(region_rejected)
+            if not eligible:
+                raise NoEligibleSkillError(
+                    f"no certified skill passes the region check over support {list(region_support)}"
+                )
+
+        if selection_mode == "robust":
+            selected_skill_id, selected_score = select_best_candidate_robust(eligible, region_support)
+            scores = {c.skill_id: score_candidate_robust(c, region_support) for c in eligible}
+        else:
+            selected_skill_id, selected_score = select_best_candidate(eligible, weights)
+            scores = {c.skill_id: score_candidate(c, weights) for c in eligible}
 
         return SelectionResult(
             selected_skill_id=selected_skill_id,
@@ -128,18 +188,36 @@ class MDNRuntimeSelector:
             alpha=alpha_np,
             support_values=support_np,
             behavior_probability=1.0,
-            candidate_skills=tuple(certified),
+            candidate_skills=tuple(eligible),
             context=tuple(float(v) for v in obs),
+            selection_mode=selection_mode,
+            priority_region=region_support,
+            scores=scores,
+            rejected=rejected,
         )
 
     def select_from_library(
         self,
         observation: np.ndarray,
         skill_library: SkillLibrary,
+        *,
+        selection_mode: str = "mean",
+        priority_region: PriorityRegion | None = None,
     ) -> SelectionResult:
-        """Run MDN inference and select from stored, admissible SkillLibrary entries."""
+        """Run MDN inference and select from stored, admissible SkillLibrary entries.
+
+        ``selection_mode`` and ``priority_region`` behave as in ``select()``.
+        Admissibility is always evaluated over the region actually used (the
+        fixed one if given, else the MDN's support region), never at the mean
+        weight alone. Robust mode needs entries stored with raw estimates.
+        """
+        _validate_selection_mode(selection_mode)
         obs = self._validate_observation(observation)
         alpha_np, support_np, weights = self._infer_mdn(obs)
+        if priority_region is not None:
+            _check_region_dimension(priority_region, len(support_np))
+            support_np = np.asarray(priority_region.support_values, dtype=np.float64)
+            weights = np.asarray(priority_region.reference_weights, dtype=np.float64)
         support_directions = make_basis_query_directions(len(support_np))
         admissible_entries = skill_library.query_admissible(
             current_weight=weights,
@@ -147,15 +225,19 @@ class MDNRuntimeSelector:
             support_values=support_np,
         )
         if not admissible_entries:
-            raise ValueError("select_from_library() requires at least one admissible stored skill")
+            raise NoEligibleSkillError("select_from_library() requires at least one admissible stored skill")
 
-        selected_skill_id, selected_score = select_best_skill_entry(
-            admissible_entries,
-            weights,
-        )
         candidate_records = tuple(
             _candidate_record_from_entry(entry) for entry in admissible_entries
         )
+        if selection_mode == "robust":
+            region_support = tuple(float(v) for v in support_np)
+            selected_skill_id, selected_score = select_best_candidate_robust(candidate_records, region_support)
+            scores = {c.skill_id: score_candidate_robust(c, region_support) for c in candidate_records}
+        else:
+            region_support = None if priority_region is None else priority_region.support_values
+            selected_skill_id, selected_score = select_best_skill_entry(admissible_entries, weights)
+            scores = {e.skill_id: score_skill_entry(e, weights) for e in admissible_entries}
 
         return SelectionResult(
             selected_skill_id=selected_skill_id,
@@ -166,6 +248,14 @@ class MDNRuntimeSelector:
             behavior_probability=1.0,
             candidate_skills=candidate_records,
             context=tuple(float(v) for v in obs),
+            selection_mode=selection_mode,
+            priority_region=region_support,
+            scores=scores,
+            rejected={
+                e.skill_id: "not_admissible"
+                for e in skill_library.get_admitted_skills()
+                if e.skill_id not in scores
+            },
         )
 
     def _validate_observation(self, observation: np.ndarray) -> np.ndarray:
@@ -237,7 +327,21 @@ def _candidate_record_from_entry(entry: SkillEntry) -> CandidateSkillRecord:
         admission_margin=entry.admission_margin,
         epsilon=entry.epsilon,
         baseline_id=entry.certificate.baseline_id,
+        estimated_payoff=entry.estimated_payoff,
+        estimated_motives=entry.estimated_motives,
     )
+
+
+def _validate_selection_mode(selection_mode: str) -> None:
+    if selection_mode not in SELECTION_MODES:
+        raise ValueError(f"selection_mode must be one of {SELECTION_MODES}, got {selection_mode!r}")
+
+
+def _check_region_dimension(region: PriorityRegion, num_objectives: int) -> None:
+    if len(region.support_values) != num_objectives:
+        raise ValueError(
+            f"priority_region has {len(region.support_values)} objectives but the MDN has {num_objectives}"
+        )
 
 
 def _validate_loaded_model_shape(

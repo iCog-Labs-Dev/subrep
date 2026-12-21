@@ -26,6 +26,11 @@ class SkillEntry:
     wx_support_directions: Optional[tuple[tuple[float, ...], ...]] = None
     wx_support_values: Optional[tuple[float, ...]] = None
 
+    # Optional raw outcome estimates (discounted returns, same units for all
+    # skills) used only by robust selection. Certificates stay unchanged.
+    estimated_payoff: Optional[float] = None
+    estimated_motives: Optional[tuple[float, ...]] = None
+
     def __post_init__(self) -> None:
         """post-init validation to ensure gate_type is valid and matches the certificate."""
         valid_gates = {"CDS", "PDS"}
@@ -41,6 +46,9 @@ class SkillEntry:
             raise ValueError(
                 f"weight_region_type must be one of {_VALID_WEIGHT_REGIONS}, got '{self.weight_region_type}'"
             )
+
+        if (self.estimated_payoff is None) != (self.estimated_motives is None):
+            raise ValueError("estimated_payoff and estimated_motives must be provided together")
 
         if self.weight_region_type == MDN_WX:
             _missing = []
@@ -104,6 +112,9 @@ class SkillEntry:
             data["wx_support_directions"] = [list(d) for d in self.wx_support_directions]
         if self.wx_support_values is not None:
             data["wx_support_values"] = list(self.wx_support_values)
+        if self.estimated_payoff is not None:
+            data["estimated_payoff"] = float(self.estimated_payoff)
+            data["estimated_motives"] = [float(v) for v in self.estimated_motives]
 
         return data
 
@@ -132,6 +143,13 @@ class SkillEntry:
         if wx_support_values is not None:
             wx_support_values = tuple(float(v) for v in wx_support_values)
 
+        estimated_payoff = data.get("estimated_payoff")
+        estimated_motives = data.get("estimated_motives")
+        if estimated_payoff is not None:
+            estimated_payoff = float(estimated_payoff)
+        if estimated_motives is not None:
+            estimated_motives = tuple(float(v) for v in estimated_motives)
+
         return cls(
             skill_id=data["skill_id"],
             gate_type=data["gate_type"],
@@ -145,4 +163,6 @@ class SkillEntry:
             mdn_alpha=mdn_alpha,
             wx_support_directions=wx_support_directions,
             wx_support_values=wx_support_values,
+            estimated_payoff=estimated_payoff,
+            estimated_motives=estimated_motives,
         )

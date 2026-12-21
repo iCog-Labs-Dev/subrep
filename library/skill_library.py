@@ -71,13 +71,7 @@ def _validate_wx_geometry(support_directions: np.ndarray, support_values: np.nda
     return sd, sv
 
 def _support_values_feasible(support_values: np.ndarray) -> bool:
-    """Check runtime feasibility of MDN-predicted support values.
-
-    Kept permanently as defense in depth. SASP makes infeasible output
-    mathematically impossible at the head, so a False here means a regression
-    somewhere else (a refactor, a new head, a checkpoint mismatch) -- which is
-    exactly why this check must not be deleted as unreachable.
-    """
+    """Check whether MDN-predicted support values satisfy W_x bounds."""
     sv = np.asarray(support_values, dtype=np.float64)
     if sv.ndim != 1 or sv.size < 2:
         return False
@@ -90,25 +84,11 @@ def _support_values_feasible(support_values: np.ndarray) -> bool:
     return True
 
 def support_values_feasible(support_values: np.ndarray) -> bool:
-    """Public entry point for the W_x feasibility test.
-
-    Exists so consumers outside this package (the demo pipeline, the Streamlit
-    app) share one definition of feasibility instead of re-deriving the
-    expression inline or importing a private name.
-    """
+    """Return whether support values satisfy the W_x feasibility constraints."""
     return _support_values_feasible(support_values)
 
 def _compute_wx_worst_case(delta_n: np.ndarray, support_directions: np.ndarray, support_values: np.ndarray,) -> float:
-    """Compute h_{W_x}(-Δn) = max_{w ∈ W_x} w · (-Δn) exactly, for any M.
-
-    Delegates to the shared exact greedy solver (O(M log M)) instead of
-    enumerating vertices, whose count grows combinatorially with M.
-
-    At M = 2 this returns exactly the same value as the legacy two-vertex
-    enumeration: with s_i in [0, 1], W_x is the segment w_0 in [1 - s_1, s_0],
-    whose endpoints are precisely the vertices [s_0, 1-s_0] and [1-s_1, s_1]
-    that the old code built by hand.
-    """
+    """Compute h_{W_x}(-Δn) = max_{w in W_x} w · (-Δn)."""
     _, sv = _validate_wx_geometry(support_directions, support_values)
     neg_delta_n = -np.asarray(delta_n, dtype=np.float64).reshape(-1)
 
@@ -119,22 +99,17 @@ def _compute_wx_worst_case(delta_n: np.ndarray, support_directions: np.ndarray, 
 
     return greedy_support_function(neg_delta_n, sv)
 
-# _build_wx_weight_set was removed here. It reconstructed the two vertices of a
-# two-objective W_x, and existed only to hand a WeightSet to the admission gates.
-# Certificate re-verification now evaluates the support function directly via
-# _compute_wx_worst_case, which is exact at every M, so no vertex enumeration
-# remains on any certification path.
+# Legacy two-objective W_x vertex construction is replaced by support-function
+# evaluation in _compute_wx_worst_case.
 
 class SkillLibrary:
-    """ In-memory store of certified skills """
+    """In-memory store of certified skills."""
 
     def __init__(self, cert_store=None, save_path: str = "data/library.json") -> None:
         self.cert_store = cert_store
         self.save_path = save_path
         self._skills: Dict[str, SkillEntry] = {}
-        # Counted rather than merely logged: a silent exclusion of every
-        # MDN_WX skill was the original bug's worst property. Expected to stay
-        # at zero under SASP; any nonzero reading is a regression signal.
+        # Counted separately from warning logs for runtime regression detection.
         self.infeasible_support_events: int = 0
 
     def add_skill(
@@ -148,9 +123,14 @@ class SkillLibrary:
         mdn_alpha: Optional[tuple[float, ...]] = None,
         wx_support_directions: Optional[tuple[tuple[float, ...], ...]] = None,
         wx_support_values: Optional[tuple[float, ...]] = None,
+        estimated_payoff: Optional[float] = None,
+        estimated_motives: Optional[tuple[float, ...]] = None,
     ) -> bool:
-        """Add a certified skill to the library"""
-        # 1. Identity & Store Check
+        """Add a certified skill to the library.
+
+        Estimated payoff and motives are optional outcomes used by robust
+        skill selection.
+        """
         if skill_id != certificate.skill_id:
             return False
             
@@ -158,8 +138,6 @@ class SkillLibrary:
             if not self.cert_store.contains(certificate.skill_id):
                 return False
 
-        # 2. Mathematical Check (The "Chain of Safety")
-        # We re-verify the certificate's math at the library entry point.
         if certificate.gate_type == "CDS":
             gate = CDSGate()
         elif certificate.gate_type == "PDS":
@@ -169,13 +147,7 @@ class SkillLibrary:
 
         delta_n_vec = np.asarray(certificate.delta_n, dtype=np.float64)
 
-        # Re-verify the certificate's math at the library entry point.
-        #
-        # For MDN_WX we evaluate the region's support function directly rather
-        # than materializing vertices, so this works at any M. The gates test
-        # Δr + min_w(w·Δn) >= -ε, and min_w(w·Δn) = -h_{W_x}(-Δn), so the
-        # condition below is identical -- at M = 2 it is exactly the value the
-        # previous two-vertex WeightSet produced.
+        # MDN_WX certificates use the region support function for verification.
         if weight_region_type == MDN_WX:
             if wx_support_directions is None or wx_support_values is None:
                 raise ValueError(
@@ -203,6 +175,8 @@ class SkillLibrary:
             mdn_alpha=mdn_alpha,
             wx_support_directions=wx_support_directions,
             wx_support_values=wx_support_values,
+            estimated_payoff=estimated_payoff,
+            estimated_motives=estimated_motives,
         )
 
         self._skills[skill_id] = entry
@@ -237,7 +211,7 @@ class SkillLibrary:
         """
 
         warnings.warn(
-            "query_by_weights() is deprecated for mixed libraries.Use query_admissible() which handles both FULL_SIMPLEX and MDN_WX skills.",
+            "query_by_weights() is deprecated for mixed libraries. Use query_admissible() for FULL_SIMPLEX and MDN_WX skills.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -289,7 +263,7 @@ class SkillLibrary:
                 logger.warning(
                     "Infeasible support values (event #%d, outside [0,1] or sum < 1): %s. "
                     "Excluding MDN_WX skills for this step. "
-                    "This should be impossible under SASP - investigate immediately.",
+                    "SASP output is expected to satisfy these bounds.",
                     self.infeasible_support_events,
                     np.asarray(support_values).tolist(),
                 )
