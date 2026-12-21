@@ -6,6 +6,7 @@ Run with:
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from demo.run_full_pipeline import (
     PDS_EPSILON,
     _noisy_ppo_policy,
     _ppo_then_burst_policy,
+    _resolve_output_paths,
+    _save_selection_results,
     run_pipeline,
 )
 
@@ -34,6 +37,58 @@ class _FakeEnv:
 
 class TestEndToEndPipeline:
     """Validate the complete pipeline execution with MDN and report integration."""
+
+    def test_output_paths_follow_selection_mode(self):
+        mean_paths = _resolve_output_paths("mean", None, None, None, None)
+        robust_paths = _resolve_output_paths("robust", None, None, None, None)
+
+        assert mean_paths == (
+            "data/certificates.metta",
+            "data/library.json",
+            "demo/artifacts/admission_report.json",
+            "demo/artifacts/admission_report.md",
+        )
+        assert robust_paths == (
+            "data/robust_certificates.metta",
+            "data/robust_library.json",
+            "demo/artifacts/robust/admission_report.json",
+            "demo/artifacts/robust/admission_report.md",
+        )
+
+        assert _resolve_output_paths(
+            "robust",
+            "custom/certificates.metta",
+            "custom/library.json",
+            "custom/report.json",
+            "custom/report.md",
+        ) == (
+            "custom/certificates.metta",
+            "custom/library.json",
+            "custom/report.json",
+            "custom/report.md",
+        )
+
+    def test_selection_results_are_saved_beside_admission_report(self, tmp_path):
+        report_path = tmp_path / "robust" / "admission_report.json"
+        decision = {
+            "observation_index": 1,
+            "status": "selected",
+            "selected_skill_id": "skill_a",
+            "selected_score": 1.25,
+        }
+
+        output_path = _save_selection_results(
+            str(report_path),
+            "robust",
+            None,
+            [decision],
+        )
+
+        assert Path(output_path) == report_path.with_name("selection_results.json")
+        payload = json.loads(Path(output_path).read_text(encoding="utf-8"))
+        assert payload["selection_mode"] == "robust"
+        assert payload["fixed_priority_region"] is None
+        assert payload["decisions"] == [decision]
 
     def test_ppo_then_burst_policy_resets_between_episodes(self):
         """Burst policy: PPO, then a bounded burst, then PPO again; reset restarts the count."""
