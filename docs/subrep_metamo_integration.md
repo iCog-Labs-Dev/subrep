@@ -809,6 +809,17 @@ found no measurable difference from the direct mapping in landing or fuel: 271 a
 300, three of the extra five from CVaR admitting a skill where the direct mapping abstained
 (`docs/lunar_lander_mdn_comparison.md`).
 
+### Explaining decisions through OmegaClaw
+
+`integration/metamo_omegaclaw/` sends this loop's decisions to OmegaClaw for an
+explanation, in both modes (the MDN mode, the default, and the direct mapping), either
+recorded by a run or live, after SubRep selects and before the selected skill flies. A skill
+admitted by the PDS gate over the MDN's region, or by CVaR alone, is sent with that
+certificate: its region, and for CVaR its CVaR evidence. OmegaClaw's reply is checked and
+logged and never changes the pick, the flight or MetaMo's update. Its README
+(`integration/metamo_omegaclaw/README.md`) describes the mapping, how to run it, and its
+limitations.
+
 ---
 
 ## 6. One step, end to end

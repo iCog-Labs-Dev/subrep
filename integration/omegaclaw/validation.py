@@ -254,6 +254,15 @@ def _unsupported_concern(
             )
         return None
 
+    if concern.code == "CVAR_ONLY_ADMISSION":
+        required = {f"{certificate_prefix}.gate_type", f"{certificate_prefix}.cvar_value"}
+        if selected.gate_type != "CVAR" or not required.issubset(refs):
+            return (
+                "CVAR_ONLY_ADMISSION requires a selected skill admitted by CVaR alone and its "
+                "gate_type and cvar_value refs"
+            )
+        return None
+
     if concern.code == "LOW_CERTIFICATE_MARGIN":
         if f"{certificate_prefix}.certificate_admission_margin" not in refs:
             return "LOW_CERTIFICATE_MARGIN must cite the selected skill's certificate margin"

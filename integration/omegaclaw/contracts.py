@@ -14,7 +14,7 @@ from typing import Any, Mapping
 from .alternatives import SkillTerms, alternative_conditions
 
 
-REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v4"
+REQUEST_SCHEMA_VERSION = "subrep.omegaclaw.explanation.request.v5"
 RESPONSE_SCHEMA_VERSION = "subrep.omegaclaw.explanation.response.v1"
 AUDIT_SCHEMA_VERSION = "subrep.omegaclaw.explanation.audit.v4"
 SELECTION_RULE = "MAX_FINAL_SELECTION_SCORE"
@@ -31,9 +31,11 @@ VALID_ADVISORY_CONCERN_CODES = {
     "PDS_EPSILON_USED",
     "LOW_CERTIFICATE_MARGIN",
     "HIGH_PRIORITY_OBJECTIVE_DECLINE",
+    "CVAR_ONLY_ADMISSION",
 }
 VALID_EVIDENCE_LABELS = {"OBSERVED", "SYNTHETIC"}
-VALID_GATE_TYPES = {"CDS", "PDS"}
+# CVAR names a skill the CVaR gate admitted after its base gate (CDS or PDS) rejected it.
+VALID_GATE_TYPES = {"CDS", "PDS", "CVAR"}
 VALID_WEIGHT_REGION_TYPES = {"FULL_SIMPLEX", "MDN_WX"}
 VALID_OUTCOME_STATUSES = {
     "accepted",
@@ -324,6 +326,62 @@ class CertifiedWeightRegion:
 
 
 @dataclass(frozen=True)
+class CvarEvidence:
+    """The CVaR evidence of a CVAR skill, copied from its CVAR certificate.
+
+    The CVaR gate averages the lowest `cvar_confidence` share of the scores
+    delta_r + w . delta_n over `cvar_samples` weights w drawn from the MDN's
+    Dirichlet distribution (the skill's weight_region.mdn_alpha), from `cvar_seed`.
+    That average, `cvar_value`, is at least 0, and is the skill's admission
+    margin. `base_margin` is the base gate's own margin: negative, because the
+    base gate did not admit the skill. The fields mirror the certificate's
+    (certification/certificate_schema.py), so the value can be computed again.
+    """
+
+    cvar_value: float
+    cvar_confidence: float
+    cvar_samples: int
+    cvar_seed: int
+    base_margin: float | None = None
+
+    def __post_init__(self) -> None:
+        value = _finite(self.cvar_value, "cvar_value")
+        if value < 0.0:
+            raise ValueError(f"cvar_value must be non-negative, got {value}")
+        object.__setattr__(self, "cvar_value", value)
+        confidence = _finite(self.cvar_confidence, "cvar_confidence")
+        if not 0.0 < confidence <= 1.0:
+            raise ValueError(f"cvar_confidence must be in (0, 1], got {confidence}")
+        object.__setattr__(self, "cvar_confidence", confidence)
+        for name in ("cvar_samples", "cvar_seed"):
+            number = getattr(self, name)
+            if isinstance(number, bool) or not isinstance(number, int):
+                raise ValueError(f"{name} must be an integer, got {number!r}")
+        if self.cvar_samples < 10:
+            raise ValueError(f"cvar_samples must be at least 10, got {self.cvar_samples}")
+        if self.cvar_seed < 0:
+            raise ValueError(f"cvar_seed must be non-negative, got {self.cvar_seed}")
+        if self.base_margin is not None:
+            base_margin = _finite(self.base_margin, "base_margin")
+            if base_margin >= 0.0:
+                raise ValueError(
+                    f"base_margin must be negative: the base gate did not admit the skill, got {base_margin}"
+                )
+            object.__setattr__(self, "base_margin", base_margin)
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "cvar_value": self.cvar_value,
+            "cvar_confidence": self.cvar_confidence,
+            "cvar_samples": self.cvar_samples,
+            "cvar_seed": self.cvar_seed,
+        }
+        if self.base_margin is not None:
+            payload["base_margin"] = self.base_margin
+        return payload
+
+
+@dataclass(frozen=True)
 class SkillEvidence:
     """SubRep-owned evidence for one locally admitted recommendation option."""
 
@@ -338,6 +396,7 @@ class SkillEvidence:
     evidence_label: str = "OBSERVED"
     provenance: CertificateProvenance | None = None
     weight_region: CertifiedWeightRegion | None = None
+    cvar_evidence: CvarEvidence | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "skill_id", _non_empty(self.skill_id, "skill_id"))
@@ -378,6 +437,7 @@ class SkillEvidence:
             raise ValueError("objective_deltas must not be empty")
         object.__setattr__(self, "objective_deltas", MappingProxyType(deltas))
         self._check_weight_region()
+        self._check_cvar_evidence()
 
         label = _non_empty(self.evidence_label, "evidence_label").upper()
         if label not in VALID_EVIDENCE_LABELS:
@@ -398,6 +458,31 @@ class SkillEvidence:
             raise ValueError(
                 f"weight_region has {len(region.wx_support_values)} objectives but "
                 f"{self.skill_id!r} has {len(self.objective_deltas)}"
+            )
+
+    def _check_cvar_evidence(self) -> None:
+        """A CVAR skill carries its CVaR evidence and MDN region; no other skill carries CVaR evidence.
+
+        As on a CVAR certificate (validate_cvar_certificate), the CVaR is taken over the
+        MDN's distribution, so the skill is MDN_WX, and its admission margin is its CVaR value.
+        """
+
+        evidence = self.cvar_evidence
+        if evidence is not None and not isinstance(evidence, CvarEvidence):
+            raise ValueError("cvar_evidence must be a CvarEvidence or None")
+        if self.gate_type != "CVAR":
+            if evidence is not None:
+                raise ValueError(f"{self.gate_type} skill {self.skill_id!r} cannot have cvar_evidence")
+            return
+        if evidence is None:
+            raise ValueError(f"CVAR skill {self.skill_id!r} needs its cvar_evidence")
+        if self.weight_region_type != "MDN_WX":
+            raise ValueError(
+                f"CVAR skill {self.skill_id!r} must be MDN_WX: its CVaR is taken over the MDN distribution"
+            )
+        if self.admission_margin != evidence.cvar_value:
+            raise ValueError(
+                f"CVAR skill {self.skill_id!r} admission_margin must equal its cvar_value"
             )
 
 
@@ -712,6 +797,8 @@ class RecommendationRequest:
                         "epsilon": skill.epsilon,
                         "weight_region_type": skill.weight_region_type,
                         **(skill.weight_region.to_dict() if skill.weight_region else {}),
+                        # Only on CVAR skills, so every other request reads as before.
+                        **(skill.cvar_evidence.to_dict() if skill.cvar_evidence else {}),
                     }
                     for skill in self.admitted_skills
                 },

@@ -5,7 +5,8 @@
 SubRep and Omega have different responsibilities:
 
 - **SubRep** executes candidate policies, compares them with a baseline, certifies
-  them with CDS/PDS, stores certificates, and decides which skills are admissible.
+  them with CDS/PDS (or CVaR, when its base gate rejects a skill), stores
+  certificates, and decides which skills are admissible.
 - **Omega** is a stateful neural-symbolic agent. The sibling checkout currently
   identifies itself as `Omega`, although the task and some upstream artifacts use
   the OmegaClaw name.
@@ -75,7 +76,11 @@ Each request contains:
   certificate it also carries the certified region, copied from the certificate:
   `wx_support_values` (the largest weight each objective may have, in
   `objective_order`), `wx_support_directions`, `mdn_alpha` and the
-  `certification_context` the region was predicted from,
+  `certification_context` the region was predicted from. A `CVAR` certificate, for
+  a skill the CVaR gate admitted after its base gate rejected it, is always
+  `MDN_WX` and also carries its CVaR evidence: `cvar_value` (its admission
+  margin, at least 0), the tail level `cvar_confidence`, `cvar_samples`,
+  `cvar_seed`, and the base gate's own negative `base_margin`,
 - explicit exclusions and SubRep-owned reason codes,
 - an evidence label, either `OBSERVED` or `SYNTHETIC`,
 - `context`, in three groups that are never mixed:
@@ -196,6 +201,9 @@ finding with a category:
     safety first, so safety dominates" (`OBJECTIVE_ORDER_AS_PRIORITY`). Priority traced
     to the weights, or denied, is accepted.
 - An advisory concern must also cite the evidence that supports its code.
+  `CVAR_ONLY_ADMISSION`, for a pick only the CVaR gate admitted, cites the selected
+  skill's `gate_type` and `cvar_value`, as `PDS_EPSILON_USED` cites its `gate_type`
+  and `epsilon`.
 
 A rejected response gets one correction prompt that quotes its findings. The factual
 checks match known kinds of wrong statements, one clause at a time, and ignore
@@ -555,6 +563,13 @@ Keep `OUT` relative: the script turns off Git Bash path conversion, so an absolu
 `/c/...` path is written under `C:\c\`. Keep the host awake for the whole run. The
 run reports, audit trail and review sheet behind the table above are kept outside the
 repository, like all generated data.
+
+## MetaMo → SubRep → Omega on MO-LunarLander
+
+The scenarios above use synthetic evidence. `integration/metamo_omegaclaw/` sends Omega
+real decisions through this package's contract: those of the MetaMo loop on
+MO-LunarLander, in both of its modes, recorded or made live. Its README describes the
+mapping, how to run it, and its limitations.
 
 ## Tests
 
