@@ -7,12 +7,16 @@ SkillLibrary.
 
 Usage:
     python -m demo.run_full_pipeline
+    python -m demo.run_full_pipeline --selection-mode robust [--priority-region LO:HI]
 """
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import torch
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 
@@ -36,7 +40,7 @@ from utils.admission_report import (
 from utils.mdn_stub import load_mdn_or_stub, StubMDN
 from generator.mdn_runtime_selector import MDNRuntimeSelector
 from utils.mdn_contracts import CandidateSkillRecord
-from utils.mdn_selection import alpha_to_mean_weights
+from utils.mdn_selection import PriorityRegion, alpha_to_mean_weights
 from data_collector.collect_candidate_sets import CandidatePolicy, build_default_candidate_policies
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -48,6 +52,8 @@ SEED                = 42
 PDS_EPSILON         = 5.0
 CERT_FILE           = "data/certificates.metta"
 LIBRARY_FILE        = "data/library.json"
+ROBUST_CERT_FILE    = "data/robust_certificates.metta"
+ROBUST_LIBRARY_FILE = "data/robust_library.json"
 ENV_NAME            = "MO-LunarLander-v3"
 VERSION             = "0.1.0"
 # Single source for the baseline label: the certificate records it, and the
@@ -56,6 +62,8 @@ BASELINE_ID         = "idle_policy_v1"
 MDN_CHECKPOINT_PATH = "models/mdn_policy_best.pth"  # Will fallback to stub if not found
 REPORT_JSON_PATH    = "demo/artifacts/admission_report.json"
 REPORT_MD_PATH      = "demo/artifacts/admission_report.md"
+ROBUST_REPORT_JSON_PATH = "demo/artifacts/robust/admission_report.json"
+ROBUST_REPORT_MD_PATH   = "demo/artifacts/robust/admission_report.md"
 # ──────────────────────────────────────────────────────────────────────────────
 
 
@@ -179,8 +187,69 @@ def _make_certificate(
     )
 
 
-def run_pipeline() -> dict:
-    """Run the full 10-episode certification pipeline and return statistics."""
+def _resolve_output_paths(
+    selection_mode: str,
+    cert_file: str | None,
+    library_file: str | None,
+    report_json_path: str | None,
+    report_md_path: str | None,
+) -> tuple[str, str, str, str]:
+    """Resolve mode-specific output paths and explicit overrides."""
+    if selection_mode == "robust":
+        return (
+            cert_file or ROBUST_CERT_FILE,
+            library_file or ROBUST_LIBRARY_FILE,
+            report_json_path or ROBUST_REPORT_JSON_PATH,
+            report_md_path or ROBUST_REPORT_MD_PATH,
+        )
+    return (
+        cert_file or CERT_FILE,
+        library_file or LIBRARY_FILE,
+        report_json_path or REPORT_JSON_PATH,
+        report_md_path or REPORT_MD_PATH,
+    )
+
+
+def _save_selection_results(
+    report_json_path: str,
+    selection_mode: str,
+    priority_region: PriorityRegion | None,
+    decisions: list[dict],
+) -> str:
+    """Save selection decisions beside the mode-specific admission report."""
+    output_path = Path(report_json_path).with_name("selection_results.json")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "selection_mode": selection_mode,
+        "fixed_priority_region": (
+            list(priority_region.support_values) if priority_region is not None else None
+        ),
+        "decisions": decisions,
+    }
+    output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return str(output_path)
+
+
+def run_pipeline(
+    selection_mode: str = "mean",
+    priority_region: PriorityRegion | None = None,
+    cert_file: str | None = None,
+    library_file: str | None = None,
+    report_json_path: str | None = None,
+    report_md_path: str | None = None,
+) -> dict:
+    """Run the full 10-episode certification pipeline and return statistics.
+
+    ``selection_mode`` ("mean" by default, or "robust") and ``priority_region``
+    only affect the Phase 5 MDN selection demo.
+    """
+    cert_file, library_file, report_json_path, report_md_path = _resolve_output_paths(
+        selection_mode,
+        cert_file,
+        library_file,
+        report_json_path,
+        report_md_path,
+    )
     print("=" * 60)
     print("  SubRep End-to-End Pipeline Demo")
     print("=" * 60)
@@ -224,7 +293,7 @@ def run_pipeline() -> dict:
     # ── 2. Stores ──────────────────────────────────────────────────────────────
     print("[Init] Initializing CertificateStore (MeTTa) and SkillLibrary...")
     cert_store = CertificateStore()
-    library = SkillLibrary(cert_store=cert_store, save_path=LIBRARY_FILE)
+    library = SkillLibrary(cert_store=cert_store, save_path=library_file)
     selector = SkillSelector(library=library, seed=SEED)
 
     # ── 3. Candidate Loop ─────────────────────────────────────────────────────
@@ -347,7 +416,14 @@ def run_pipeline() -> dict:
             store_added = cert_store.add(cert)
             lib_added = False
             if store_added:
-                lib_added = library.add_skill(skill_id, cert, candidate.policy_fn)
+                lib_added = library.add_skill(
+                    skill_id,
+                    cert,
+                    candidate.policy_fn,
+                    # Raw rollout returns, kept for optional robust selection.
+                    estimated_payoff=float(payoff),
+                    estimated_motives=tuple(float(v) for v in motives),
+                )
 
                 if not lib_added:
                     # ROLLBACK: library rejected — remove from cert_store to stay in sync
@@ -445,10 +521,10 @@ def run_pipeline() -> dict:
     # ── 4. Persistence ─────────────────────────────────────────────────────────
     print("\n[Save] Persisting pipeline state to disk...")
     os.makedirs("data", exist_ok=True)
-    cert_store.save_to_file(CERT_FILE)
-    library.save(LIBRARY_FILE)
-    print(f"[Save] certificates → {CERT_FILE}")
-    print(f"[Save] library      → {LIBRARY_FILE}")
+    cert_store.save_to_file(cert_file)
+    library.save(library_file)
+    print(f"[Save] certificates → {cert_file}")
+    print(f"[Save] library      → {library_file}")
 
     # ── 4.5. Generate Admission Report ─────────────────────────────────────────
     print("\n[Report] Generating admission report...")
@@ -500,12 +576,13 @@ def run_pipeline() -> dict:
         )
         print(f"[Report] MDN source: {mdn_source}")
     
-    report.save_json(REPORT_JSON_PATH)
-    report.save_markdown(REPORT_MD_PATH)
-    print(f"[Report] JSON report → {REPORT_JSON_PATH}")
-    print(f"[Report] MD report   → {REPORT_MD_PATH}")
+    report.save_json(report_json_path)
+    report.save_markdown(report_md_path)
+    print(f"[Report] JSON report → {report_json_path}")
+    print(f"[Report] MD report   → {report_md_path}")
 
     # ── 5. Phase 5 — MDN Selection Demo ────────────────────────────────────────
+    selection_decisions = []
     if library.count() > 0:
         print("\n" + "=" * 60)
         print("  Phase 5 — MDN-Based Skill Selection Demo")
@@ -534,16 +611,47 @@ def run_pipeline() -> dict:
         
         for idx, obs in enumerate(eval_observations, 1):
             try:
-                result = mdn_selector.select_from_library(obs, library)
+                result = mdn_selector.select_from_library(
+                    obs, library, selection_mode=selection_mode, priority_region=priority_region
+                )
+                decision = {
+                    "observation_index": idx,
+                    "observation": [float(value) for value in obs],
+                    "status": "selected",
+                    **result.to_log_dict(),
+                    "alpha": [float(value) for value in result.alpha],
+                    "support_values": [float(value) for value in result.support_values],
+                }
+                selection_decisions.append(decision)
                 print(f"  Obs {idx}: Selected skill '{result.selected_skill_id}' "
                       f"(score={result.selected_score:.4f}, "
                       f"alpha=[{result.alpha[0]:.2f}, {result.alpha[1]:.2f}])")
+                if selection_mode != "mean" or priority_region is not None:
+                    log = result.to_log_dict()
+                    print(f"          mode={log['selection_mode']} region={log['priority_region']} "
+                          f"scores={ {k: round(v, 4) for k, v in log['scores'].items()} }")
             except Exception as e:
+                selection_decisions.append(
+                    {
+                        "observation_index": idx,
+                        "observation": [float(value) for value in obs],
+                        "status": "failed",
+                        "error": str(e),
+                    }
+                )
                 print(f"  Obs {idx}: Selection failed - {e}")
         
         print("\n[MDN] Selection demo complete")
     else:
         print("\n[MDN] Skipping MDN selection demo (library is empty)")
+
+    selection_results_path = _save_selection_results(
+        report_json_path,
+        selection_mode,
+        priority_region,
+        selection_decisions,
+    )
+    print(f"[Report] Selection results → {selection_results_path}")
 
     # ── 5. Summary ─────────────────────────────────────────────────────────────
     total = admitted + rejected
@@ -578,5 +686,41 @@ def run_pipeline() -> dict:
     }
 
 
+def _parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run the end-to-end SubRep pipeline demo.")
+    parser.add_argument(
+        "--selection-mode",
+        choices=("mean", "robust"),
+        default="mean",
+        help="skill-selection rule for the Phase 5 demo (default: mean)",
+    )
+    parser.add_argument(
+        "--priority-region",
+        metavar="LO:HI",
+        help="fixed range of the weight on objective 0 (safety); default: the MDN's own region",
+    )
+    parser.add_argument("--cert-file", default=None, help="certificate output path")
+    parser.add_argument("--library-file", default=None, help="library output path")
+    parser.add_argument("--report-json", default=None, help="JSON report output path")
+    parser.add_argument("--report-md", default=None, help="Markdown report output path")
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> dict:
+    args = _parse_args(argv)
+    region = None
+    if args.priority_region:
+        low, _, high = args.priority_region.partition(":")
+        region = PriorityRegion.from_weight_interval(float(low), float(high))
+    return run_pipeline(
+        selection_mode=args.selection_mode,
+        priority_region=region,
+        cert_file=args.cert_file,
+        library_file=args.library_file,
+        report_json_path=args.report_json,
+        report_md_path=args.report_md,
+    )
+
+
 if __name__ == "__main__":
-    run_pipeline()
+    main()
