@@ -86,6 +86,58 @@ The demo pipeline:
   while a contextual MDN_WX skill can be correctly rejected under shifted
   runtime support geometry.
 
+### Mean and robust skill selection
+
+The pipeline uses mean selection by default. Mean mode scores skills at one
+priority vector; robust mode scores each eligible skill by its least-favorable
+estimated payoff and motive outcome over a priority region. Robust selection
+does not replace CDS/PDS certification: candidates must still be certified and
+pass the applicable region checks. Robust estimates come from candidate
+rollouts and use the same discounted-return units across candidates.
+
+For MO-LunarLander, objective 0 is safety and objective 1 is fuel. Use
+`--priority-region LO:HI` to set the range of safety weights for robust
+selection:
+
+```bash
+# Robust selection over the MDN-predicted region
+python -m demo.run_full_pipeline --selection-mode robust
+
+# Robust selection over safety weights from 0.2 to 0.8
+python -m demo.run_full_pipeline --selection-mode robust --priority-region 0.2:0.8
+```
+
+The comparison demo runs mean and robust selection on the same policies,
+regions, certification settings, and evaluation seeds. It uses three regions
+by default (`0:1`, `0.2:0.8`, and `0.6:0.8`); pass `--region LO:HI` once or
+more to choose a single region or a custom set. `--smoke` is a short
+end-to-end check (2 baseline, 2 estimation, and 3 evaluation episodes) rather
+than a full comparison (10, 10, and 20 episodes respectively):
+
+```bash
+python -m demo.compare_lunar_selection_modes --smoke \
+  --out-dir demo/artifacts/robust_selection/smoke
+
+python -m demo.compare_lunar_selection_modes \
+  --out-dir demo/artifacts/robust_selection
+```
+
+The full pipeline keeps mean and robust outputs separate:
+
+| Output | Mean (default) | Robust |
+|---|---|---|
+| Certificates | `data/certificates.metta` | `data/robust_certificates.metta` |
+| Skill library | `data/library.json` | `data/robust_library.json` |
+| Admission report | `demo/artifacts/admission_report.json` and `.md` | `demo/artifacts/robust/admission_report.json` and `.md` |
+| Selection decisions | `demo/artifacts/selection_results.json` | `demo/artifacts/robust/selection_results.json` |
+
+The comparison demo writes `config.json`, `candidate_estimates.json`,
+`decisions.jsonl`, `evaluation_episodes.csv`, `summary.json`, and `REPORT.md`
+to its `--out-dir`. Running smoke and normal comparisons with separate output
+directories preserves both sets of results. See
+[`docs/ROBUST_SKILL_SELECTION.md`](docs/ROBUST_SKILL_SELECTION.md) for scoring,
+eligibility, region, and output details.
+
 To open the Streamlit demo app:
 
 ```bash
