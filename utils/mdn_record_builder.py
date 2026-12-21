@@ -76,8 +76,17 @@ def build_candidate_skill_record(
     baseline_id: str | None = None,
     epsilon: float | None = None,
     weight_set: WeightSet | None = None,
+    support_values: np.ndarray | None = None,
 ) -> CandidateSkillRecord:
-    """Build a certified-candidate record from baseline-relative improvements."""
+    """Build a certified-candidate record from baseline-relative improvements.
+
+    Certification still uses the baseline improvements (delta_r, delta_n). The
+    raw skill_payoff / skill_motives are also kept on the record as
+    estimated_payoff / estimated_motives, in the same units as the baseline
+    statistics (discounted returns), for optional robust selection.
+    ``support_values`` optionally certifies over a W_x region instead of the
+    full simplex and takes precedence over ``weight_set``.
+    """
     calculator = ImprovementCalculator(baseline_stats)
     delta_r, delta_n = calculator.compute_improvements(skill_payoff=skill_payoff, skill_motives=skill_motives)
 
@@ -85,15 +94,19 @@ def build_candidate_skill_record(
     if gate_type_normalized == "CDS":
         gate = CDSGate()
         effective_epsilon = 0.0
-        admission_margin = gate.get_admission_margin(delta_r, delta_n, weight_set=weight_set)
+        admission_margin = gate.get_admission_margin(
+            delta_r, delta_n, weight_set=weight_set, support_values=support_values
+        )
     elif gate_type_normalized == "PDS":
         gate = PDSGate(epsilon=0.1 if epsilon is None else float(epsilon))
         effective_epsilon = gate.get_epsilon()
-        admission_margin = gate.get_admission_margin(delta_r, delta_n, weight_set=weight_set)
+        admission_margin = gate.get_admission_margin(
+            delta_r, delta_n, weight_set=weight_set, support_values=support_values
+        )
     else:
         raise ValueError(f"gate_type must be 'CDS' or 'PDS', got {gate_type!r}")
 
-    is_certified = gate.admit(delta_r, delta_n, weight_set=weight_set)
+    is_certified = gate.admit(delta_r, delta_n, weight_set=weight_set, support_values=support_values)
     return CandidateSkillRecord(
         skill_id=skill_id,
         delta_r=delta_r,
@@ -104,7 +117,43 @@ def build_candidate_skill_record(
         admission_margin=admission_margin,
         epsilon=effective_epsilon,
         baseline_id=baseline_id,
+        estimated_payoff=float(skill_payoff),
+        estimated_motives=tuple(float(v) for v in np.asarray(skill_motives, dtype=np.float64).reshape(-1)),
     )
+
+
+def build_candidate_skill_record_any_gate(
+    *,
+    skill_id: str,
+    skill_payoff: float,
+    skill_motives,
+    baseline_stats: dict[str, Any],
+    metadata: Optional[dict[str, Any]] = None,
+    baseline_id: str | None = None,
+    epsilon: float | None = None,
+    weight_set: WeightSet | None = None,
+    support_values: np.ndarray | None = None,
+) -> CandidateSkillRecord:
+    """Certify a skill if either gate admits it.
+
+    CDS is tried first; if it does not admit, PDS is tried. When neither admits,
+    the (uncertified) PDS record is returned so its margin stays inspectable.
+    """
+    common = dict(
+        skill_id=skill_id,
+        skill_payoff=skill_payoff,
+        skill_motives=skill_motives,
+        baseline_stats=baseline_stats,
+        metadata=metadata,
+        baseline_id=baseline_id,
+        epsilon=epsilon,
+        weight_set=weight_set,
+        support_values=support_values,
+    )
+    cds_record = build_candidate_skill_record(gate_type="CDS", **common)
+    if cds_record.is_certified:
+        return cds_record
+    return build_candidate_skill_record(gate_type="PDS", **common)
 
 
 def build_candidate_skill_records(
