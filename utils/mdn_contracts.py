@@ -27,6 +27,12 @@ class CandidateSkillRecord:
     admission_margin: float | None = None
     epsilon: float | None = None
     baseline_id: str | None = None
+    # Raw (not baseline-subtracted) outcome estimates, in the same units for
+    # every candidate: discounted returns of the estimation rollouts. Optional
+    # so records without them keep working in mean mode; robust selection
+    # requires both fields.
+    estimated_payoff: float | None = None
+    estimated_motives: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.skill_id, str) or not self.skill_id.strip():
@@ -69,6 +75,23 @@ class CandidateSkillRecord:
 
         if not isinstance(self.metadata, dict):
             raise ValueError(f"metadata must be a dict, got {type(self.metadata).__name__}")
+
+        if (self.estimated_payoff is None) != (self.estimated_motives is None):
+            raise ValueError("estimated_payoff and estimated_motives must be provided together")
+        if self.estimated_payoff is not None:
+            estimated_payoff = float(self.estimated_payoff)
+            if not isfinite(estimated_payoff):
+                raise ValueError(f"estimated_payoff must be finite, got {self.estimated_payoff}")
+            estimated_motives = tuple(float(v) for v in self.estimated_motives)
+            if len(estimated_motives) != len(delta_n):
+                raise ValueError(
+                    f"estimated_motives length {len(estimated_motives)} must match "
+                    f"delta_n length {len(delta_n)}"
+                )
+            if not all(isfinite(v) for v in estimated_motives):
+                raise ValueError(f"estimated_motives must contain only finite values, got {estimated_motives}")
+            object.__setattr__(self, "estimated_payoff", estimated_payoff)
+            object.__setattr__(self, "estimated_motives", estimated_motives)
 
 
 @dataclass(frozen=True)
