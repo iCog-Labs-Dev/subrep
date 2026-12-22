@@ -152,6 +152,14 @@ def test_a_casualty_scales_safety_down_by_the_share_of_villagers_lost():
     assert phi(_night_state(villager_health=(0.0,) * 4))[SAFETY] == 0.0
 
 
+def test_a_dead_player_has_no_safety_and_a_wounded_one_keeps_it():
+    # Safety is about villager and player death (the paper, section 2.1), so a
+    # player death after delivery is not worth only its share of health.
+    assert phi(_night_state(player_health=0.0))[SAFETY] == 0.0
+    wounded = phi(_night_state(player_health=6.0))[SAFETY]
+    assert 0.0 < wounded < phi(_night_state())[SAFETY]
+
+
 def test_shelter_rises_with_light_walls_and_golems():
     base = shelter(dusk_state(), PARAMS)
     lit = dusk_state()
