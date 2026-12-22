@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import time
 from collections import Counter, defaultdict
@@ -176,6 +177,34 @@ def choice_lines(choice: Choice) -> list[str]:
 
 def _print_choice(choice: Choice) -> None:
     print("\n".join(choice_lines(choice)), flush=True)
+    live_decisions = os.environ.get("SUBREP_LIVE_DECISIONS")
+    if live_decisions:
+        def name(option_id: str) -> str:
+            return option_id.removesuffix("_v1")
+
+        chosen_gate = next(
+            (assessment.gate for assessment in choice.assessments if assessment.option_id == choice.chosen),
+            None,
+        )
+        decision = {
+            "index": choice.index,
+            "tick": choice.world_tick,
+            "phase": choice.partition,
+            "weights": dict(zip(MOTIVE_NAMES, choice.weights)),
+            "passed": [
+                {"name": name(a.option_id), "gate": a.gate, "score": a.score}
+                for a in choice.assessments if a.gate
+            ],
+            "refused": [
+                {"name": name(a.option_id), "score": a.score}
+                for a in choice.assessments if not a.gate
+            ],
+            "chosen": name(choice.chosen),
+            "chosen_gate": chosen_gate,
+            "chosen_score": choice.score,
+        }
+        with open(live_decisions, "a", encoding="utf-8") as decisions_file:
+            decisions_file.write(json.dumps(decision) + "\n")
 
 
 def run_real_nights(
