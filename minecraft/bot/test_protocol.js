@@ -52,6 +52,12 @@ async function main() {
   // bot wedged in a door frame, or to stop the pathfinder from moving at all.
   const doorwayTrapPath = path.join(mockDir, "doorway-trap");
   const pathStallsPath = path.join(mockDir, "path-stalls");
+  // Written by the test to knock the bot that many blocks sideways (along z)
+  // each time it starts through an opening, as a zombie's hit does, or to put
+  // the bot at "x,y,z" before the next action.
+  const knockbackPath = path.join(mockDir, "knockback");
+  const placeBotPath = path.join(mockDir, "place-bot");
+  const [settleX, settleY, settleZ] = areas.settlement.door;
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
     const EventEmitter = require("events");
@@ -69,8 +75,18 @@ async function main() {
     });
     bot._client = new EventEmitter();
     bot.username = "protocol_bot";
+    let botPosition = position(${librarianAt});
     bot.entity = {
-      position: position(${librarianAt}),
+      get position() {
+        const fs = require("fs");
+        if (fs.existsSync(${JSON.stringify(placeBotPath)})) {
+          const [x, y, z] = fs.readFileSync(${JSON.stringify(placeBotPath)}, "utf8").split(",").map(Number);
+          fs.rmSync(${JSON.stringify(placeBotPath)});
+          botPosition = position(x, y, z);
+        }
+        return botPosition;
+      },
+      set position(value) { botPosition = value; },
       attributes: {
         "generic.armor": {
           value: 0,
@@ -158,6 +174,7 @@ async function main() {
     };
     let hallDoorOpen = false;
     let roadGateOpen = false;
+    let settlementDoorOpen = false;
     // Blocks the bot placed; a carved pumpkin on iron turns them into a golem
     // at once, and the server then reports the pumpkin as not placed.
     const placed = new Map();
@@ -168,6 +185,9 @@ async function main() {
       }
       if (point.x === ${gateX} && point.y === ${gateY} && point.z === ${gateZ}) {
         return { name: "oak_fence_gate", getProperties: () => ({ open: roadGateOpen }) };
+      }
+      if (point.x === ${settleX} && point.y === ${settleY} && point.z === ${settleZ}) {
+        return { name: "spruce_door", getProperties: () => ({ open: settlementDoorOpen }) };
       }
       const key = \`\${point.x},\${point.y},\${point.z}\`;
       if (placed.has(key)) return { ...placed.get(key), position: point };
@@ -195,6 +215,10 @@ async function main() {
         roadGateOpen = !roadGateOpen;
         console.log(\`mock road gate open=\${roadGateOpen}\`);
       }
+      if (block.name === "spruce_door") {
+        settlementDoorOpen = !settlementDoorOpen;
+        console.log(\`mock settlement door open=\${settlementDoorOpen}\`);
+      }
     };
     // The mock pathfinder arrives at its goal at once, unless a path-stalls file
     // makes it stand still without ever reaching it.
@@ -212,9 +236,20 @@ async function main() {
     // once when it looks at a target up to 3 blocks away, as when it steps
     // through a door or gate, and stays put on longer walks.
     let lookTarget = null;
-    bot.lookAt = async (point) => { lookTarget = point; };
+    let forwardHeld = false;
+    const near = (point) => Math.hypot(point.x - bot.entity.position.x, point.z - bot.entity.position.z) <= 3;
+    // Knocked off line, the bot gets through only by aiming at the opening again
+    // while it walks.
+    bot.lookAt = async (point) => {
+      lookTarget = point;
+      if (forwardHeld && require("fs").existsSync(${JSON.stringify(knockbackPath)}) && near(point)) {
+        bot.entity.position = position(point.x, bot.entity.position.y, point.z);
+        setImmediate(() => bot.emit("physicsTick"));
+      }
+    };
     bot.nearestEntity = () => null;
     bot.setControlState = (control, enabled) => {
+      if (control === "forward") forwardHeld = enabled;
       if (control === "forward" && enabled) {
         const here = bot.entity.position;
         // A doorway-blocks count holds the bot in that many doorways, as a mob
@@ -222,7 +257,11 @@ async function main() {
         const fs = require("fs");
         const blocks = fs.existsSync(${JSON.stringify(doorwayBlocksPath)})
           ? Number(fs.readFileSync(${JSON.stringify(doorwayBlocksPath)}, "utf8")) : 0;
-        if (fs.existsSync(${JSON.stringify(doorwayTrapPath)})) {
+        if (fs.existsSync(${JSON.stringify(knockbackPath)}) && lookTarget && near(lookTarget)) {
+          const shift = Number(fs.readFileSync(${JSON.stringify(knockbackPath)}, "utf8"));
+          bot.entity.position = position(here.x, here.y, here.z + shift);
+          setImmediate(() => bot.emit("physicsTick"));
+        } else if (fs.existsSync(${JSON.stringify(doorwayTrapPath)})) {
           const [trapX, trapY, trapZ] = fs.readFileSync(${JSON.stringify(doorwayTrapPath)}, "utf8").split(",").map(Number);
           bot.entity.position = position(trapX + 0.5, trapY, trapZ + 0.5);
           setImmediate(() => bot.emit("physicsTick"));
@@ -574,6 +613,32 @@ async function main() {
     assert.strictEqual(stalled.body.reason, "movement_stalled");
     assert.ok(Date.now() - started < 15000, `stall took ${Date.now() - started} ms`);
     fs.rmSync(pathStallsPath);
+    // Knocked sideways in the hall doorway on every attempt, the bot aims at the
+    // doorway again as it walks, gets through and shuts the door behind it.
+    const settlementStates = () => [...childOutput.matchAll(/mock settlement door open=(true|false)/g)].map((match) => match[1]);
+    fs.writeFileSync(placeBotPath, areas.hall.player_start.join(","));
+    fs.writeFileSync(knockbackPath, "-2");
+    const knocked = await request("POST", `${base}/act`, token, {
+      action: "move_perimeter",
+      message_id: "protocol-act-31",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(knocked.body.status, "ok", knocked.body.reason);
+    assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
+    fs.rmSync(knockbackPath);
+    // Knocked past the settlement door to the outside of its wall, the bot does
+    // not stand there: the next sprint step walks back to the door and goes in.
+    fs.writeFileSync(placeBotPath, `${settleX + 1.5},${settleY},${areas.settlement.bounds.min[2] - 1.5}`);
+    const outsideWall = await request("POST", `${base}/act`, token, {
+      action: "sprint_route",
+      message_id: "protocol-act-32",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(outsideWall.body.status, "ok", outsideWall.body.reason);
+    assert.deepStrictEqual(outsideWall.body.position, [settleX + 1, settleY, settleZ]);
+    assert.deepStrictEqual(settlementStates(), ["true", "false"]);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));

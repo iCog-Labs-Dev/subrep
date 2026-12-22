@@ -59,7 +59,11 @@ last step of `return_route` end at the player start. `move_perimeter`, and
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
 is opened and closed the same way on every walk past it, and so is the
 settlement's door at `settlement.door`, which keeps mobs out while the bot
-waits there for sunrise. If a mob holds the bot in a doorway, it backs out
+waits there for sunrise. While stepping through, the bot aims at the doorway
+again on every tick, so a hit that knocks it sideways does not send it on past
+the wall. A bot knocked past the settlement door to the outside of its wall
+walks back to the door and goes in on its next road step, instead of standing
+there. If a mob holds the bot in a doorway, it backs out
 and tries again, up to 3 attempts, then shuts the door or gate behind it; the
 step is refused with `doorway_blocked`, naming the opening, the attempts and
 where the bot stands. It never shuts a door on itself: wedged in the frame,

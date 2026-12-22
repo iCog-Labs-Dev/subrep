@@ -185,8 +185,9 @@ function loadRouteWaypoints() {
     console.error(`Invalid hall.door or hall.bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
-  if (!isPosition(settlementDoor)) {
-    console.error(`Invalid settlement.door in ${AREAS_PATH}`);
+  const settlementBounds = areas.settlement.bounds;
+  if (!isPosition(settlementDoor) || !settlementBounds || !isPosition(settlementBounds.min) || !isPosition(settlementBounds.max)) {
+    console.error(`Invalid settlement.door or settlement.bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
   if (!villageBounds || !isPosition(villageBounds.min) || !isPosition(villageBounds.max)) {
@@ -210,6 +211,7 @@ function loadRouteWaypoints() {
     hallStart,
     hallDoor,
     settlementDoor,
+    settlementBounds,
     hallBounds,
     villageBounds,
     wallLine,
@@ -244,6 +246,7 @@ const CURE_STAND_SPOT = [
 ];
 const HALL_DOOR = AREAS_DATA.hallDoor;
 const SETTLEMENT_DOOR = AREAS_DATA.settlementDoor;
+const SETTLEMENT_BOUNDS = AREAS_DATA.settlementBounds;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
 const PERIMETER_WALL_LINE = AREAS_DATA.wallLine;
@@ -644,14 +647,18 @@ function previousRouteWaypoint() {
   return HALL_START[0] < currentX ? HALL_START : undefined;
 }
 
-function insideHall() {
+function insideBounds(bounds) {
   const position = bot.entity.position;
   const x = Math.floor(position.x);
   const z = Math.floor(position.z);
   return (
-    HALL_BOUNDS.min[0] <= x && x <= HALL_BOUNDS.max[0]
-    && HALL_BOUNDS.min[2] <= z && z <= HALL_BOUNDS.max[2]
+    bounds.min[0] <= x && x <= bounds.max[0]
+    && bounds.min[2] <= z && z <= bounds.max[2]
   );
+}
+
+function insideHall() {
+  return insideBounds(HALL_BOUNDS);
 }
 
 function isDoorOrGate(block) {
@@ -704,7 +711,12 @@ function walkStraightTo(x, y, z) {
       const position = bot.entity.position;
       if (Math.floor(position.x) === x && Math.floor(position.z) === z) {
         finish(observation());
+        return;
       }
+      // A hit knocks the bot sideways; aiming again each tick keeps it heading
+      // into the doorway instead of walking on past the wall. The next tick aims
+      // again, so one aim that fails changes nothing and need not stop the walk.
+      bot.lookAt(new Vec3(x + 0.5, position.y, z + 0.5), true).catch(() => {});
     }
     timer = setTimeout(() => finish(
       timeLeft < WALK_THROUGH_TIMEOUT_MS ? deadlineExceeded() : { status: "error", reason: "walk_through_timeout" },
@@ -832,6 +844,12 @@ function closedRouteGateAhead(direction) {
 async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
   const waypoint = chooseWaypoint();
   if (!waypoint) {
+    // Past the last waypoint but outside the settlement, as after a mob knocks
+    // the bot along its wall at the door: go back to the door and in.
+    if (chooseWaypoint === nextRouteWaypoint && !insideBounds(SETTLEMENT_BOUNDS)) {
+      const entered = await passOpening(SETTLEMENT_DOOR, 1);
+      return entered.status === "ok" ? observation() : entered;
+    }
     return observation();
   }
   if (waypoint === HALL_START) {
