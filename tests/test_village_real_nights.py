@@ -362,6 +362,26 @@ def test_a_resumed_run_refuses_another_weight_store(tmp_path, monkeypatch):
         _run_with_store(tmp_path, tmp_path / "b.json", 1, _AlternatingRegions(), monkeypatch)
 
 
+def test_each_night_records_the_store_it_left_and_a_resume_continues_from_it(tmp_path, monkeypatch):
+    import hashlib
+
+    store_file = tmp_path / "real_store.json"
+    _run_with_store(tmp_path, store_file, 1, _AlternatingRegions(), monkeypatch)
+    first = json.loads((tmp_path / "run_real_0.json").read_text(encoding="utf-8"))
+    assert first["weight_store_sha256_after"] == hashlib.sha256(store_file.read_bytes()).hexdigest()
+    records = _run_with_store(tmp_path, store_file, 2, _AlternatingRegions(), monkeypatch)["report"]["nights"]
+    assert records[1]["weight_store_sha256_before"] == first["weight_store_sha256_after"]
+
+
+def test_a_resumed_run_refuses_a_store_changed_since_the_last_finished_night(tmp_path, monkeypatch):
+    store_file = tmp_path / "real_store.json"
+    _run_with_store(tmp_path, store_file, 1, _AlternatingRegions(), monkeypatch)
+    store_file.write_bytes(store_file.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="changed since night 0 finished"):
+        _run_with_store(tmp_path, store_file, 2, _AlternatingRegions(), monkeypatch)
+    assert not (tmp_path / "run_real_1.json").exists()
+
+
 def test_a_failed_night_leaves_the_weight_store_as_it_was(tmp_path, monkeypatch):
     store_file = tmp_path / "real_store.json"
     _run_with_store(tmp_path, store_file, 1, _AlternatingRegions(), monkeypatch)

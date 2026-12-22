@@ -17,7 +17,8 @@ With --weight-store, the MDN's weight region W_x of each situation only grows
 across nights (the element-wise maximum of every region served so far), as
 --weight-store does for demo/run_village_night.py. The store is saved after
 each completed night, so an interrupted run keeps the growth of the nights it
-finished, and each night records the store's sha256 from before it ran.
+finished, and each night records the store's sha256 from before and after it
+ran. A resumed run refuses a store that changed since the last finished night.
 
 With --gaps-only it runs nothing on the server. It replays every logged real
 step in the simulator, from the same observed state, and reports where the
@@ -227,6 +228,13 @@ def run_real_nights(
         _seed_everything(seed)
         store_sha256 = (hashlib.sha256(weight_store.read_bytes()).hexdigest()
                         if weight_store is not None and weight_store.exists() else None)
+        # A store edited, or saved by a night that never finished, since the last
+        # finished night would start this one from a region no finished night left.
+        # Records written before the after-hash existed carry none to compare.
+        left = records[-1].get("weight_store_sha256_after") if records else None
+        if left is not None and store_sha256 != left:
+            raise ValueError(f"the weight store {weight_store} changed since night {records[-1]['seed']} finished; "
+                             "restore it or use another report directory")
         world = _ResetRecorder(make_world(snapshot_id))
         started = time.monotonic()
         try:
@@ -243,6 +251,9 @@ def run_real_nights(
             # Saved with the night, before the record that marks it complete, so a resumed run
             # starts from the region every finished night left.
             store.save(weight_store)
+            record["weight_store_sha256_after"] = hashlib.sha256(weight_store.read_bytes()).hexdigest()
+        else:
+            record["weight_store_sha256_after"] = None
         # Written last: its presence marks the night as complete.
         record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         records.append(record)
