@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("hyperon")
 
-from demo.run_village_night import run_comparison
+from demo.run_village_night import POLICIES, SCENARIOS, run_comparison
 from demo.run_village_pipeline import run_pipeline
 from utils.village_demo_data import (
     certification_matrix,
@@ -56,7 +56,7 @@ def test_the_certification_matrix_has_a_cell_per_option_and_situation(artifacts)
 
 def test_policy_comparison_covers_every_scenario_and_policy(artifacts):
     rows = policy_comparison(artifacts["night_report"])
-    assert len(rows) == 3 * 4
+    assert len(rows) == len(SCENARIOS) * len(POLICIES)
     assert all(set(MOTIVE_NAMES) <= set(row) for row in rows)
     for row in rows:
         changed, decisions = (int(n) for n in row["gate changed"].split("/"))

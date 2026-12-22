@@ -11,6 +11,24 @@ const TOKEN = process.env.SUBREP_BOT_TOKEN;
 const MAX_BODY_BYTES = 1024 * 1024;
 const RATE_WINDOW_MS = 1000;
 const RATE_LIMIT = 10;
+// An /act reply must reach the Python sidecar client before it gives up after
+// 35 s (env/minecraft/sidecar_client.py); a later reply stops the night as a
+// broken link, so every movement in an action shares this budget.
+const ACTION_DEADLINE_MS = 30000;
+const MOVE_TIMEOUT_MS = 30000;
+const WALK_THROUGH_TIMEOUT_MS = 5000;
+// A bot that crosses less than STALL_DISTANCE blocks of ground in a window is
+// stuck: STALL_MS when walking straight through a doorway, PATH_STALL_MS on a
+// pathfinder walk, which can stand still while it plans (up to 5 s by default).
+const STALL_DISTANCE = 0.05;
+const STALL_MS = 2000;
+const PATH_STALL_MS = 6000;
+const DOORWAY_ATTEMPTS = 3;
+// A refused doorway names the hostiles within this many blocks of the bot,
+// nearest first and at most this many, since the step log counts mobs but
+// does not say where they stood.
+const DOORWAY_MOB_RADIUS = 6;
+const DOORWAY_MOB_LIMIT = 5;
 const RUN_TOKEN_EXPIRES_AT = Number(process.env.SUBREP_BOT_TOKEN_EXPIRES_AT || 0) || Date.now() + 3600000;
 const AREAS_PATH = path.resolve(__dirname, "../world/areas.json");
 const PROFILE_PATH = path.resolve(
@@ -172,8 +190,9 @@ function loadRouteWaypoints() {
     console.error(`Invalid hall.door or hall.bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
-  if (!isPosition(settlementDoor)) {
-    console.error(`Invalid settlement.door in ${AREAS_PATH}`);
+  const settlementBounds = areas.settlement.bounds;
+  if (!isPosition(settlementDoor) || !settlementBounds || !isPosition(settlementBounds.min) || !isPosition(settlementBounds.max)) {
+    console.error(`Invalid settlement.door or settlement.bounds in ${AREAS_PATH}`);
     process.exit(1);
   }
   if (!villageBounds || !isPosition(villageBounds.min) || !isPosition(villageBounds.max)) {
@@ -197,6 +216,7 @@ function loadRouteWaypoints() {
     hallStart,
     hallDoor,
     settlementDoor,
+    settlementBounds,
     hallBounds,
     villageBounds,
     wallLine,
@@ -231,6 +251,7 @@ const CURE_STAND_SPOT = [
 ];
 const HALL_DOOR = AREAS_DATA.hallDoor;
 const SETTLEMENT_DOOR = AREAS_DATA.settlementDoor;
+const SETTLEMENT_BOUNDS = AREAS_DATA.settlementBounds;
 const HALL_BOUNDS = AREAS_DATA.hallBounds;
 const VILLAGE_BOUNDS = AREAS_DATA.villageBounds;
 const PERIMETER_WALL_LINE = AREAS_DATA.wallLine;
@@ -302,8 +323,18 @@ const raidBossBars = new Set();
 // Deaths since this bot joined. A respawned bot has full health again, so the
 // observation reports deaths and the environment treats any as health 0.
 let deaths = 0;
+// Where the bot last died: read before it respawns, so a step it died in can
+// name the spot rather than the respawn point.
+let lastDeathAt = null;
 bot.on("death", () => {
   deaths += 1;
+  lastDeathAt = formatPosition(bot.entity.position);
+  // A dead bot's action is over: let go of the controls and the pathfinder so
+  // it does not walk on from the respawn point.
+  for (const control of ["forward", "sprint", "jump"]) {
+    bot.setControlState(control, false);
+  }
+  bot.pathfinder.stop();
 });
 let pendingBookTrade = null;
 let fastTrading = false;
@@ -539,23 +570,87 @@ bot._client.on("boss_bar", (packet) => {
   }
 });
 
-function moveTo(x, y, z) {
-  const position = bot.entity.position;
-  if (
-    Math.floor(position.x) === x
-    && Math.floor(position.y) === y
-    && Math.floor(position.z) === z
-  ) {
-    return observation();
+let actionDeadline = Infinity;
+// Deaths when the current /act began; any more means the bot died during it.
+let actionStartDeaths = 0;
+
+function diedDuringAction() {
+  return deaths > actionStartDeaths;
+}
+
+// The time left for the current /act, capped at `ms`; none once the bot has
+// died in it, so every later movement in the action is refused at once.
+function budget(ms) {
+  if (diedDuringAction()) {
+    return 0;
   }
+  return Math.min(ms, actionDeadline - Date.now());
+}
+
+// A step the bot died in is refused as a death, whatever the action reported,
+// since the action went on from the respawn point or not at all.
+function afterAction(result, action) {
+  return diedDuringAction()
+    ? { status: "error", reason: `player_died: at ${lastDeathAt} during ${action}` }
+    : result;
+}
+
+function formatPosition(position) {
+  return `${position.x.toFixed(1)},${position.y.toFixed(1)},${position.z.toFixed(1)}`;
+}
+
+// The hostiles and raiders within DOORWAY_MOB_RADIUS of the bot, nearest first,
+// as "name x,y,z (distance)", or "none".
+function mobsNear() {
+  const here = bot.entity.position;
+  const mobs = Object.values(bot.entities)
+    .filter((entity) => HOSTILE_TYPES.has(entity.name) || RAIDER_TYPES.has(entity.name))
+    .map((entity) => ({ entity, distance: entity.position.distanceTo(here) }))
+    .filter(({ distance }) => distance <= DOORWAY_MOB_RADIUS)
+    .sort((left, right) => left.distance - right.distance)
+    .slice(0, DOORWAY_MOB_LIMIT);
+  if (mobs.length === 0) {
+    return "none";
+  }
+  return mobs
+    .map(({ entity, distance }) => `${entity.name} ${formatPosition(entity.position)} (${distance.toFixed(1)})`)
+    .join(", ");
+}
+
+function deadlineExceeded() {
+  return { status: "error", reason: "action_deadline_exceeded" };
+}
+
+// Call onStall once the bot has crossed less than STALL_DISTANCE of ground in a window.
+function watchStall(windowMs, onStall) {
+  let last = { x: bot.entity.position.x, z: bot.entity.position.z };
+  return setInterval(() => {
+    const here = bot.entity.position;
+    if (Math.hypot(here.x - last.x, here.z - last.z) < STALL_DISTANCE) {
+      onStall();
+    }
+    last = { x: here.x, z: here.z };
+  }, windowMs);
+}
+
+// Walk to `goal` with the pathfinder, giving up when stuck, out of time or without a path.
+function followGoal(goal) {
   if (!movements) {
     throw new Error("bot is not ready");
+  }
+  const timeLeft = budget(MOVE_TIMEOUT_MS);
+  if (timeLeft <= 0) {
+    return Promise.resolve(deadlineExceeded());
   }
   return new Promise((resolve) => {
     const timeout = setTimeout(() => {
       cleanup();
-      resolve({ status: "error", reason: "movement_timeout" });
-    }, 30000);
+      resolve(timeLeft < MOVE_TIMEOUT_MS ? deadlineExceeded() : { status: "error", reason: "movement_timeout" });
+    }, timeLeft);
+    const stall = watchStall(PATH_STALL_MS, () => {
+      cleanup();
+      resolve({ status: "error", reason: "movement_stalled" });
+    });
     const onGoalReached = () => {
       cleanup();
       resolve(observation());
@@ -568,6 +663,7 @@ function moveTo(x, y, z) {
     };
     function cleanup() {
       clearTimeout(timeout);
+      clearInterval(stall);
       bot.removeListener("goal_reached", onGoalReached);
       bot.removeListener("path_update", onPathUpdate);
       bot.pathfinder.stop();
@@ -575,8 +671,20 @@ function moveTo(x, y, z) {
     bot.once("goal_reached", onGoalReached);
     bot.on("path_update", onPathUpdate);
     bot.pathfinder.setMovements(movements);
-    bot.pathfinder.setGoal(new goals.GoalBlock(x, y, z));
+    bot.pathfinder.setGoal(goal);
   });
+}
+
+function moveTo(x, y, z) {
+  const position = bot.entity.position;
+  if (
+    Math.floor(position.x) === x
+    && Math.floor(position.y) === y
+    && Math.floor(position.z) === z
+  ) {
+    return observation();
+  }
+  return followGoal(new goals.GoalBlock(x, y, z));
 }
 
 function nextRouteWaypoint() {
@@ -594,14 +702,18 @@ function previousRouteWaypoint() {
   return HALL_START[0] < currentX ? HALL_START : undefined;
 }
 
-function insideHall() {
+function insideBounds(bounds) {
   const position = bot.entity.position;
   const x = Math.floor(position.x);
   const z = Math.floor(position.z);
   return (
-    HALL_BOUNDS.min[0] <= x && x <= HALL_BOUNDS.max[0]
-    && HALL_BOUNDS.min[2] <= z && z <= HALL_BOUNDS.max[2]
+    bounds.min[0] <= x && x <= bounds.max[0]
+    && bounds.min[2] <= z && z <= bounds.max[2]
   );
+}
+
+function insideHall() {
+  return insideBounds(HALL_BOUNDS);
 }
 
 function isDoorOrGate(block) {
@@ -630,10 +742,21 @@ async function setOpening(position, open) {
 // Walk straight into the block at (x, z). Pathfinding treats doors and gates
 // as walls even when they are open, so the bot steps through them by itself.
 function walkStraightTo(x, y, z) {
+  const timeLeft = budget(WALK_THROUGH_TIMEOUT_MS);
+  if (timeLeft <= 0) {
+    return Promise.resolve(deadlineExceeded());
+  }
   return new Promise((resolve) => {
+    let done = false;
     let timer = null;
+    let stall = null;
     const finish = (result) => {
+      if (done) {
+        return;
+      }
+      done = true;
       clearTimeout(timer);
+      clearInterval(stall);
       bot.removeListener("physicsTick", check);
       bot.setControlState("forward", false);
       bot.setControlState("jump", false);
@@ -643,10 +766,21 @@ function walkStraightTo(x, y, z) {
       const position = bot.entity.position;
       if (Math.floor(position.x) === x && Math.floor(position.z) === z) {
         finish(observation());
+        return;
       }
+      // A hit knocks the bot sideways; aiming again each tick keeps it heading
+      // into the doorway instead of walking on past the wall. The next tick aims
+      // again, so one aim that fails changes nothing and need not stop the walk.
+      bot.lookAt(new Vec3(x + 0.5, position.y, z + 0.5), true).catch(() => {});
     }
-    timer = setTimeout(() => finish({ status: "error", reason: "walk_through_timeout" }), 5000);
+    timer = setTimeout(() => finish(
+      timeLeft < WALK_THROUGH_TIMEOUT_MS ? deadlineExceeded() : { status: "error", reason: "walk_through_timeout" },
+    ), timeLeft);
+    stall = watchStall(STALL_MS, () => finish({ status: "error", reason: "walk_through_stalled" }));
     bot.lookAt(new Vec3(x + 0.5, bot.entity.position.y, z + 0.5), true).then(() => {
+      if (done) {
+        return;
+      }
       bot.on("physicsTick", check);
       bot.setControlState("forward", true);
       // The hall's carpet is a sixteenth of a block above the doorway, and the
@@ -657,11 +791,17 @@ function walkStraightTo(x, y, z) {
   });
 }
 
+function inOpening(position) {
+  const here = bot.entity.position;
+  return Math.floor(here.x) === position[0] && Math.floor(here.z) === position[2];
+}
+
 // Go through the door or gate at `position` along x (`direction` +1 is east)
 // and close it behind, as a player does, so no mob follows through.
 async function passOpening(position, direction) {
   const [x, y, z] = position;
-  const before = await moveTo(x - direction, y, z);
+  const approach = [x - direction, y, z];
+  const before = await moveTo(...approach);
   if (before.status !== "ok") {
     return before;
   }
@@ -669,15 +809,37 @@ async function passOpening(position, direction) {
   if (opened.status !== "ok") {
     return opened;
   }
-  let after = await walkStraightTo(x + direction, y, z);
-  if (after.status !== "ok") {
-    // A mob can push the bot off line in the doorway; one more try from where it stands.
+  let after = null;
+  let attempts = 0;
+  while (attempts < DOORWAY_ATTEMPTS) {
+    attempts += 1;
     after = await walkStraightTo(x + direction, y, z);
+    if (after.status === "ok" || after.reason === "action_deadline_exceeded") {
+      break;
+    }
+    if (attempts < DOORWAY_ATTEMPTS) {
+      // A mob can push the bot off line in the doorway: back out and line up again.
+      await walkStraightTo(...approach);
+    }
   }
-  // Shut it even when the bot is stuck: an open door lets mobs through, and
-  // the next route step finds the closed opening ahead and passes it again.
-  const closed = await setOpening(position, false);
-  return after.status !== "ok" ? after : closed;
+  // Never shut the door on the bot itself: back out of the doorway first. A bot
+  // that cannot leaves it open, since a door shut on it traps it in the frame.
+  if (inOpening(position)) {
+    await walkStraightTo(...approach);
+  }
+  const trapped = inOpening(position);
+  // Otherwise shut it even when the bot is stuck: an open door lets mobs
+  // through, and the next route step finds the closed opening and passes again.
+  const closed = trapped ? { status: "ok" } : await setOpening(position, false);
+  if (after.status !== "ok") {
+    return {
+      status: "error",
+      reason: `doorway_blocked: ${position.join(",")} after ${attempts} attempts at `
+        + `${formatPosition(bot.entity.position)}${trapped ? ", left open" : ""} (${after.reason}); `
+        + `mobs near: ${mobsNear()}`,
+    };
+  }
+  return closed;
 }
 
 // The hall is the simulator's protected place: a closed shelter that the bot
@@ -737,6 +899,12 @@ function closedRouteGateAhead(direction) {
 async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
   const waypoint = chooseWaypoint();
   if (!waypoint) {
+    // Past the last waypoint but outside the settlement, as after a mob knocks
+    // the bot along its wall at the door: go back to the door and in.
+    if (chooseWaypoint === nextRouteWaypoint && !insideBounds(SETTLEMENT_BOUNDS)) {
+      const entered = await passOpening(SETTLEMENT_DOOR, 1);
+      return entered.status === "ok" ? observation() : entered;
+    }
     return observation();
   }
   if (waypoint === HALL_START) {
@@ -761,11 +929,15 @@ async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
     bot.setControlState("sprint", sprint);
     let outcome;
     try {
+      const timeLeft = budget(MOVE_TIMEOUT_MS);
+      if (timeLeft <= 0) {
+        return deadlineExceeded();
+      }
       outcome = await walkUntil(
         startAge,
         100,
         () => Boolean(gate) && direction * (gate[0] + 0.5 - bot.entity.position.x) <= 1.5,
-        30000,
+        timeLeft,
       );
     } catch (error) {
       return { status: "error", reason: `route_tick_wait_failed: ${error.message}` };
@@ -851,35 +1023,7 @@ function moveNear(x, y, z, radius) {
   if (bot.entity.position.distanceTo(target) <= radius) {
     return observation();
   }
-  if (!movements) {
-    throw new Error("bot is not ready");
-  }
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      cleanup();
-      resolve({ status: "error", reason: "movement_timeout" });
-    }, 30000);
-    const onGoalReached = () => {
-      cleanup();
-      resolve(observation());
-    };
-    const onPathUpdate = (result) => {
-      if (result.status === "noPath") {
-        cleanup();
-        resolve({ status: "error", reason: "no_path" });
-      }
-    };
-    function cleanup() {
-      clearTimeout(timeout);
-      bot.removeListener("goal_reached", onGoalReached);
-      bot.removeListener("path_update", onPathUpdate);
-      bot.pathfinder.stop();
-    }
-    bot.once("goal_reached", onGoalReached);
-    bot.on("path_update", onPathUpdate);
-    bot.pathfinder.setMovements(movements);
-    bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
-  });
+  return followGoal(new goals.GoalNear(x, y, z, radius));
 }
 
 async function craftTorches() {
@@ -1454,43 +1598,49 @@ async function handle(request, response) {
     if (request.url === "/observe") {
       sendJson(response, 200, envelope(observation(), body));
     } else if (request.url === "/act") {
-      if (body.action === "wait") {
-        sendJson(response, 200, envelope(await waitInVillage(), body));
-      } else if (body.action === "move_hall") {
-        sendJson(response, 200, envelope(await enterHall(), body));
-      } else if (body.action === "move_perimeter") {
-        sendJson(response, 200, envelope(await movePerimeter(), body));
-      } else if (body.action === "walk_route") {
-        sendJson(response, 200, envelope(await moveRoute(false), body));
-      } else if (body.action === "sprint_route") {
-        sendJson(response, 200, envelope(await moveRoute(true), body));
-      } else if (body.action === "return_route") {
-        sendJson(response, 200, envelope(await moveRoute(false, previousRouteWaypoint), body));
-      } else if (body.action === "craft_torches") {
-        sendJson(response, 200, envelope(await craftTorches(), body));
-      } else if (body.action === "place_torch") {
-        sendJson(response, 200, envelope(await placeTorch(), body));
-      } else if (body.action === "build_gate") {
-        sendJson(response, 200, envelope(await buildGate(), body));
-      } else if (body.action === "build_golem") {
-        sendJson(response, 200, envelope(await buildGolem(), body));
-      } else if (body.action === "buy_book") {
-        sendJson(response, 200, envelope(await buyBook(), body));
-      } else if (body.action === "cheap_trade") {
-        sendJson(response, 200, envelope(await cheapTrade(), body));
-      } else if (body.action === "set_trade_hotkeys") {
-        fastTrading = true;
-        sendJson(response, 200, envelope(observation(), body));
-      } else if (body.action === "cure_villager") {
-        sendJson(response, 200, envelope(await cureVillager(), body));
-      } else if (body.action === "shoot") {
-        sendJson(response, 200, envelope(await shoot(), body));
-      } else if (body.action === "eat") {
-        sendJson(response, 200, envelope(await eat(), body));
-      } else if (body.action === "deliver") {
-        sendJson(response, 200, envelope(await deliver(), body));
-      } else {
-        sendJson(response, 400, envelope({ status: "error", reason: "unknown_action" }, body));
+      actionDeadline = Date.now() + ACTION_DEADLINE_MS;
+      actionStartDeaths = deaths;
+      try {
+        if (body.action === "wait") {
+          sendJson(response, 200, envelope(afterAction(await waitInVillage(), body.action), body));
+        } else if (body.action === "move_hall") {
+          sendJson(response, 200, envelope(afterAction(await enterHall(), body.action), body));
+        } else if (body.action === "move_perimeter") {
+          sendJson(response, 200, envelope(afterAction(await movePerimeter(), body.action), body));
+        } else if (body.action === "walk_route") {
+          sendJson(response, 200, envelope(afterAction(await moveRoute(false), body.action), body));
+        } else if (body.action === "sprint_route") {
+          sendJson(response, 200, envelope(afterAction(await moveRoute(true), body.action), body));
+        } else if (body.action === "return_route") {
+          sendJson(response, 200, envelope(afterAction(await moveRoute(false, previousRouteWaypoint), body.action), body));
+        } else if (body.action === "craft_torches") {
+          sendJson(response, 200, envelope(afterAction(await craftTorches(), body.action), body));
+        } else if (body.action === "place_torch") {
+          sendJson(response, 200, envelope(afterAction(await placeTorch(), body.action), body));
+        } else if (body.action === "build_gate") {
+          sendJson(response, 200, envelope(afterAction(await buildGate(), body.action), body));
+        } else if (body.action === "build_golem") {
+          sendJson(response, 200, envelope(afterAction(await buildGolem(), body.action), body));
+        } else if (body.action === "buy_book") {
+          sendJson(response, 200, envelope(afterAction(await buyBook(), body.action), body));
+        } else if (body.action === "cheap_trade") {
+          sendJson(response, 200, envelope(afterAction(await cheapTrade(), body.action), body));
+        } else if (body.action === "set_trade_hotkeys") {
+          fastTrading = true;
+          sendJson(response, 200, envelope(observation(), body));
+        } else if (body.action === "cure_villager") {
+          sendJson(response, 200, envelope(afterAction(await cureVillager(), body.action), body));
+        } else if (body.action === "shoot") {
+          sendJson(response, 200, envelope(afterAction(await shoot(), body.action), body));
+        } else if (body.action === "eat") {
+          sendJson(response, 200, envelope(afterAction(await eat(), body.action), body));
+        } else if (body.action === "deliver") {
+          sendJson(response, 200, envelope(afterAction(await deliver(), body.action), body));
+        } else {
+          sendJson(response, 400, envelope({ status: "error", reason: "unknown_action" }, body));
+        }
+      } finally {
+        actionDeadline = Infinity;
       }
     } else {
       sendJson(response, 200, envelope({ status: "ok" }, body));

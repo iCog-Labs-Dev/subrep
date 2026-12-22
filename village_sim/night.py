@@ -123,6 +123,8 @@ class Choice:
     assessments: tuple[Assessment, ...]
     chosen: str
     score: float | None
+    # The region W_x the options were certified over; None means the full simplex.
+    support_values: tuple[float, ...] | None = None
 
 
 @dataclass
@@ -464,6 +466,8 @@ class NightRunner:
                     assessments=tuple(assessments),
                     chosen=chosen_id,
                     score=score,
+                    support_values=None if view.support_values is None
+                    else tuple(float(v) for v in view.support_values),
                 ))
             run = chosen.new_run(state, mission)
             if chosen is PROTECTED_WAIT:

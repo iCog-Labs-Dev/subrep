@@ -59,9 +59,24 @@ last step of `return_route` end at the player start. `move_perimeter`, and
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
 is opened and closed the same way on every walk past it, and so is the
 settlement's door at `settlement.door`, which keeps mobs out while the bot
-waits there for sunrise. If a mob holds the bot in a doorway, it tries once
-more, and it shuts the door or gate even when it is still stuck; the step is
-then refused with `walk_through_timeout`. `build_gate` fills
+waits there for sunrise. While stepping through, the bot aims at the doorway
+again on every tick, so a hit that knocks it sideways does not send it on past
+the wall. A bot knocked past the settlement door to the outside of its wall
+walks back to the door and goes in on its next road step, instead of standing
+there. If a mob holds the bot in a doorway, it backs out
+and tries again, up to 3 attempts, then shuts the door or gate behind it; the
+step is refused with `doorway_blocked`, naming the opening, the attempts,
+where the bot stands and, after `mobs near:`, the hostiles within 6 blocks of
+it, nearest first (at most 5, each as name, position and distance, or `none`).
+A bot that dies during an action lets go of its controls and makes no further
+move in it, and the step is refused as `player_died: at <x,y,z> during
+<action>`, naming where it died rather than where it respawned. It never shuts a door on itself: wedged in the frame,
+it leaves the door open and the reason ends in `left open`. A bot that barely
+moves is given up on early (`walk_through_stalled` after 2 s in a doorway,
+`movement_stalled` after 6 s on a pathfinder walk, which may stand still while
+it plans), and all the movement in one action shares a 30 s budget
+(`action_deadline_exceeded`), so a slow walk is refused before the Python
+client's 35 s timeout instead of stopping the night as a broken link. `build_gate` fills
 the other gaps first, places each gate from inside the wall and then returns
 to that square, so it never ends outside the wall or on the road. `shoot`
 fires one arrow at the nearest hostile in the village and is refused in the
@@ -93,7 +108,13 @@ python -m demo.run_village_real_nights --gaps-only    # compare with the simulat
 ```
 
 While a night runs, the terminal prints each decision as it is made: the
-weights, the options each gate passed or refused, and the pick.
+weights, the options each gate passed or refused, and the pick. Real nights
+certify over the MDN weight region W_x, so the pick and the report mark their
+certificates "regional W_x": worst case over that region, not an approval under
+every possible weighting. With `--weight-store FILE` each situation's region
+only grows across nights (and across runs that reuse the file), as in the
+simulator's `demo.run_village_night --weight-store`; each night records the
+file's sha256 from before it ran.
 
 `env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
 about 9 seconds per step on the local server. A night's files are written to

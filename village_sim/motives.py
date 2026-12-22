@@ -39,16 +39,19 @@ def shelter(state: VillageState, params: VillageModelParams) -> float:
 
 
 def safety(state: VillageState, mission: VillageMission, params: VillageModelParams) -> float:
-    """Villager survival times the mean of the other safety terms.
+    """Villager and player survival times the mean of the other safety terms.
 
     Survival is the share of protected villagers alive, so every casualty
-    scales Safety down. The other terms, equally weighted, are the health of
+    scales Safety down, and is zero once the player is dead: the paper defines
+    Safety by villager and player death, so a player death is not worth only
+    its share of health. The other terms, equally weighted, are the health of
     the living villagers, player health, armor, hostile proximity, raid
     intensity (raiders present and still to come, as a share of a full raid)
     and threat exposure.
     """
     alive = state.villagers_alive
-    survival = alive / mission.protected_villagers
+    player_alive = 1.0 if state.player_health > 0.0 else 0.0
+    survival = player_alive * alive / mission.protected_villagers
     villager_health = sum(state.villager_health) / (20.0 * alive) if alive else 0.0
     player = state.player_health / 20.0
     armor = state.armor / 20.0
