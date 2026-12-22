@@ -24,6 +24,11 @@ const STALL_DISTANCE = 0.05;
 const STALL_MS = 2000;
 const PATH_STALL_MS = 6000;
 const DOORWAY_ATTEMPTS = 3;
+// A refused doorway names the hostiles within this many blocks of the bot,
+// nearest first and at most this many, since the step log counts mobs but
+// does not say where they stood.
+const DOORWAY_MOB_RADIUS = 6;
+const DOORWAY_MOB_LIMIT = 5;
 const RUN_TOKEN_EXPIRES_AT = Number(process.env.SUBREP_BOT_TOKEN_EXPIRES_AT || 0) || Date.now() + 3600000;
 const AREAS_PATH = path.resolve(__dirname, "../world/areas.json");
 const PROFILE_PATH = path.resolve(
@@ -318,8 +323,18 @@ const raidBossBars = new Set();
 // Deaths since this bot joined. A respawned bot has full health again, so the
 // observation reports deaths and the environment treats any as health 0.
 let deaths = 0;
+// Where the bot last died: read before it respawns, so a step it died in can
+// name the spot rather than the respawn point.
+let lastDeathAt = null;
 bot.on("death", () => {
   deaths += 1;
+  lastDeathAt = formatPosition(bot.entity.position);
+  // A dead bot's action is over: let go of the controls and the pathfinder so
+  // it does not walk on from the respawn point.
+  for (const control of ["forward", "sprint", "jump"]) {
+    bot.setControlState(control, false);
+  }
+  bot.pathfinder.stop();
 });
 let pendingBookTrade = null;
 let fastTrading = false;
@@ -556,10 +571,50 @@ bot._client.on("boss_bar", (packet) => {
 });
 
 let actionDeadline = Infinity;
+// Deaths when the current /act began; any more means the bot died during it.
+let actionStartDeaths = 0;
 
-// The time left for the current /act, capped at `ms`.
+function diedDuringAction() {
+  return deaths > actionStartDeaths;
+}
+
+// The time left for the current /act, capped at `ms`; none once the bot has
+// died in it, so every later movement in the action is refused at once.
 function budget(ms) {
+  if (diedDuringAction()) {
+    return 0;
+  }
   return Math.min(ms, actionDeadline - Date.now());
+}
+
+// A step the bot died in is refused as a death, whatever the action reported,
+// since the action went on from the respawn point or not at all.
+function afterAction(result, action) {
+  return diedDuringAction()
+    ? { status: "error", reason: `player_died: at ${lastDeathAt} during ${action}` }
+    : result;
+}
+
+function formatPosition(position) {
+  return `${position.x.toFixed(1)},${position.y.toFixed(1)},${position.z.toFixed(1)}`;
+}
+
+// The hostiles and raiders within DOORWAY_MOB_RADIUS of the bot, nearest first,
+// as "name x,y,z (distance)", or "none".
+function mobsNear() {
+  const here = bot.entity.position;
+  const mobs = Object.values(bot.entities)
+    .filter((entity) => HOSTILE_TYPES.has(entity.name) || RAIDER_TYPES.has(entity.name))
+    .map((entity) => ({ entity, distance: entity.position.distanceTo(here) }))
+    .filter(({ distance }) => distance <= DOORWAY_MOB_RADIUS)
+    .sort((left, right) => left.distance - right.distance)
+    .slice(0, DOORWAY_MOB_LIMIT);
+  if (mobs.length === 0) {
+    return "none";
+  }
+  return mobs
+    .map(({ entity, distance }) => `${entity.name} ${formatPosition(entity.position)} (${distance.toFixed(1)})`)
+    .join(", ");
 }
 
 function deadlineExceeded() {
@@ -777,11 +832,11 @@ async function passOpening(position, direction) {
   // through, and the next route step finds the closed opening and passes again.
   const closed = trapped ? { status: "ok" } : await setOpening(position, false);
   if (after.status !== "ok") {
-    const here = bot.entity.position;
     return {
       status: "error",
       reason: `doorway_blocked: ${position.join(",")} after ${attempts} attempts at `
-        + `${here.x.toFixed(1)},${here.y.toFixed(1)},${here.z.toFixed(1)}${trapped ? ", left open" : ""} (${after.reason})`,
+        + `${formatPosition(bot.entity.position)}${trapped ? ", left open" : ""} (${after.reason}); `
+        + `mobs near: ${mobsNear()}`,
     };
   }
   return closed;
@@ -1544,42 +1599,43 @@ async function handle(request, response) {
       sendJson(response, 200, envelope(observation(), body));
     } else if (request.url === "/act") {
       actionDeadline = Date.now() + ACTION_DEADLINE_MS;
+      actionStartDeaths = deaths;
       try {
         if (body.action === "wait") {
-          sendJson(response, 200, envelope(await waitInVillage(), body));
+          sendJson(response, 200, envelope(afterAction(await waitInVillage(), body.action), body));
         } else if (body.action === "move_hall") {
-          sendJson(response, 200, envelope(await enterHall(), body));
+          sendJson(response, 200, envelope(afterAction(await enterHall(), body.action), body));
         } else if (body.action === "move_perimeter") {
-          sendJson(response, 200, envelope(await movePerimeter(), body));
+          sendJson(response, 200, envelope(afterAction(await movePerimeter(), body.action), body));
         } else if (body.action === "walk_route") {
-          sendJson(response, 200, envelope(await moveRoute(false), body));
+          sendJson(response, 200, envelope(afterAction(await moveRoute(false), body.action), body));
         } else if (body.action === "sprint_route") {
-          sendJson(response, 200, envelope(await moveRoute(true), body));
+          sendJson(response, 200, envelope(afterAction(await moveRoute(true), body.action), body));
         } else if (body.action === "return_route") {
-          sendJson(response, 200, envelope(await moveRoute(false, previousRouteWaypoint), body));
+          sendJson(response, 200, envelope(afterAction(await moveRoute(false, previousRouteWaypoint), body.action), body));
         } else if (body.action === "craft_torches") {
-          sendJson(response, 200, envelope(await craftTorches(), body));
+          sendJson(response, 200, envelope(afterAction(await craftTorches(), body.action), body));
         } else if (body.action === "place_torch") {
-          sendJson(response, 200, envelope(await placeTorch(), body));
+          sendJson(response, 200, envelope(afterAction(await placeTorch(), body.action), body));
         } else if (body.action === "build_gate") {
-          sendJson(response, 200, envelope(await buildGate(), body));
+          sendJson(response, 200, envelope(afterAction(await buildGate(), body.action), body));
         } else if (body.action === "build_golem") {
-          sendJson(response, 200, envelope(await buildGolem(), body));
+          sendJson(response, 200, envelope(afterAction(await buildGolem(), body.action), body));
         } else if (body.action === "buy_book") {
-          sendJson(response, 200, envelope(await buyBook(), body));
+          sendJson(response, 200, envelope(afterAction(await buyBook(), body.action), body));
         } else if (body.action === "cheap_trade") {
-          sendJson(response, 200, envelope(await cheapTrade(), body));
+          sendJson(response, 200, envelope(afterAction(await cheapTrade(), body.action), body));
         } else if (body.action === "set_trade_hotkeys") {
           fastTrading = true;
           sendJson(response, 200, envelope(observation(), body));
         } else if (body.action === "cure_villager") {
-          sendJson(response, 200, envelope(await cureVillager(), body));
+          sendJson(response, 200, envelope(afterAction(await cureVillager(), body.action), body));
         } else if (body.action === "shoot") {
-          sendJson(response, 200, envelope(await shoot(), body));
+          sendJson(response, 200, envelope(afterAction(await shoot(), body.action), body));
         } else if (body.action === "eat") {
-          sendJson(response, 200, envelope(await eat(), body));
+          sendJson(response, 200, envelope(afterAction(await eat(), body.action), body));
         } else if (body.action === "deliver") {
-          sendJson(response, 200, envelope(await deliver(), body));
+          sendJson(response, 200, envelope(afterAction(await deliver(), body.action), body));
         } else {
           sendJson(response, 400, envelope({ status: "error", reason: "unknown_action" }, body));
         }

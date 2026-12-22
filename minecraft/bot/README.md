@@ -65,8 +65,12 @@ the wall. A bot knocked past the settlement door to the outside of its wall
 walks back to the door and goes in on its next road step, instead of standing
 there. If a mob holds the bot in a doorway, it backs out
 and tries again, up to 3 attempts, then shuts the door or gate behind it; the
-step is refused with `doorway_blocked`, naming the opening, the attempts and
-where the bot stands. It never shuts a door on itself: wedged in the frame,
+step is refused with `doorway_blocked`, naming the opening, the attempts,
+where the bot stands and, after `mobs near:`, the hostiles within 6 blocks of
+it, nearest first (at most 5, each as name, position and distance, or `none`).
+A bot that dies during an action lets go of its controls and makes no further
+move in it, and the step is refused as `player_died: at <x,y,z> during
+<action>`, naming where it died rather than where it respawned. It never shuts a door on itself: wedged in the frame,
 it leaves the door open and the reason ends in `left open`. A bot that barely
 moves is given up on early (`walk_through_stalled` after 2 s in a doorway,
 `movement_stalled` after 6 s on a pathfinder walk, which may stand still while

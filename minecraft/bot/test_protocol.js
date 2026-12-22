@@ -57,6 +57,10 @@ async function main() {
   // the bot at "x,y,z" before the next action.
   const knockbackPath = path.join(mockDir, "knockback");
   const placeBotPath = path.join(mockDir, "place-bot");
+  // Written by the test to put mobs in the world, one "name,x,y,z" per line, or
+  // to kill the bot the next time it walks forward, as a mob does at a door.
+  const mobsPath = path.join(mockDir, "mobs");
+  const diePath = path.join(mockDir, "die");
   const [settleX, settleY, settleZ] = areas.settlement.door;
   fs.mkdirSync(path.join(mockDir, "mineflayer-pathfinder"), { recursive: true });
   fs.writeFileSync(path.join(mockDir, "mineflayer.js"), `
@@ -137,7 +141,22 @@ async function main() {
       name: "villager",
       position: position(${librarianAt}),
     };
-    bot.entities = { librarian };
+    const entities = { librarian };
+    Object.defineProperty(bot, "entities", {
+      get() {
+        const fs = require("fs");
+        for (const key of Object.keys(entities).filter((name) => name.startsWith("mob"))) {
+          delete entities[key];
+        }
+        if (fs.existsSync(${JSON.stringify(mobsPath)})) {
+          fs.readFileSync(${JSON.stringify(mobsPath)}, "utf8").trim().split("\\n").forEach((line, index) => {
+            const [name, x, y, z] = line.split(",");
+            entities[\`mob\${index}\`] = { name, position: position(Number(x), Number(y), Number(z)) };
+          });
+        }
+        return entities;
+      },
+    });
     // A cheap trade raises reputation, so a reopened window shows a lower book price.
     let bookPrice = 5;
     bot.openVillager = async () => {
@@ -250,6 +269,12 @@ async function main() {
     bot.nearestEntity = () => null;
     bot.setControlState = (control, enabled) => {
       if (control === "forward") forwardHeld = enabled;
+      if (control === "forward" && enabled && require("fs").existsSync(${JSON.stringify(diePath)})) {
+        // Killed where it stands, the bot respawns far from the village.
+        require("fs").rmSync(${JSON.stringify(diePath)});
+        bot.emit("death");
+        bot.entity.position = position(-100.5, 64, -100.5);
+      }
       if (control === "forward" && enabled) {
         const here = bot.entity.position;
         // A doorway-blocks count holds the bot in that many doorways, as a mob
@@ -576,8 +601,15 @@ async function main() {
     assert.deepStrictEqual(gateStates().slice(-2), ["true", "false"]);
     assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
     // Held in the hall doorway on every attempt, the step is refused after
-    // three, naming the door, and the door is shut again so no mob follows.
+    // three, naming the door and the mobs near the bot, nearest first and
+    // none farther than 6 blocks, and the door is shut again so no mob follows.
     fs.writeFileSync(doorwayBlocksPath, "9");
+    const at = (x, y, z) => [x, y, z].map((value) => value.toFixed(1)).join(",");
+    fs.writeFileSync(mobsPath, [
+      `skeleton,${doorX - 3.5},${doorY},${doorZ + 0.5}`,
+      `zombie,${doorX + 20.5},${doorY},${doorZ + 0.5}`,
+      `zombie,${doorX + 0.5},${doorY},${doorZ + 0.5}`,
+    ].join("\n"));
     const blocked = await request("POST", `${base}/act`, token, {
       action: "move_perimeter",
       message_id: "protocol-act-28",
@@ -585,9 +617,12 @@ async function main() {
       world_tick: 12000,
     });
     assert.match(blocked.body.reason,
-      new RegExp(`^doorway_blocked: ${doorX},${doorY},${doorZ} after 3 attempts at [-\\d.,]+ \\(walk_through_stalled\\)$`));
+      new RegExp(`^doorway_blocked: ${doorX},${doorY},${doorZ} after 3 attempts at [-\\d.,]+ \\(walk_through_stalled\\); mobs near: `));
+    assert.strictEqual(blocked.body.reason.split("; mobs near: ")[1],
+      `zombie ${at(doorX + 0.5, doorY, doorZ + 0.5)} (1.0), skeleton ${at(doorX - 3.5, doorY, doorZ + 0.5)} (3.0)`);
     assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
     fs.rmSync(doorwayBlocksPath);
+    fs.rmSync(mobsPath);
     // Wedged in the door frame, the bot is not shut in: the door stays open
     // and the refusal says so.
     fs.writeFileSync(doorwayTrapPath, `${doorX},${doorY},${doorZ}`);
@@ -597,7 +632,7 @@ async function main() {
       snapshot_id: "dusk_v1",
       world_tick: 12000,
     });
-    assert.match(trapped.body.reason, /^doorway_blocked: .* after 3 attempts at .*, left open \(/);
+    assert.match(trapped.body.reason, /^doorway_blocked: .* after 3 attempts at .*, left open \(.*\); mobs near: none$/);
     assert.strictEqual((await doorStates()).slice(-1)[0], "true");
     fs.rmSync(doorwayTrapPath);
     // A pathfinder that never moves is given up on as stalled, long before the
@@ -639,6 +674,28 @@ async function main() {
     assert.strictEqual(outsideWall.body.status, "ok", outsideWall.body.reason);
     assert.deepStrictEqual(outsideWall.body.position, [settleX + 1, settleY, settleZ]);
     assert.deepStrictEqual(settlementStates(), ["true", "false"]);
+    // Killed in the hall doorway, the bot stops trying the door from the
+    // respawn point: the step is refused at once as a death, naming where it
+    // died, and the door is shut behind it.
+    fs.writeFileSync(placeBotPath, areas.hall.player_start.join(","));
+    fs.writeFileSync(diePath, "1");
+    const dyingStarted = Date.now();
+    const died = await request("POST", `${base}/act`, token, {
+      action: "move_perimeter",
+      message_id: "protocol-act-33",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(died.body.status, "error");
+    assert.strictEqual(died.body.reason, `player_died: at ${at(doorX - 0.5, doorY, doorZ + 0.5)} during move_perimeter`);
+    assert.ok(Date.now() - dyingStarted < 5000, `dying step took ${Date.now() - dyingStarted} ms`);
+    assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
+    const afterDeath = await request("POST", `${base}/observe`, token, {
+      message_id: "protocol-observe-34",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(afterDeath.body.deaths, 1);
     await request("POST", `${base}/stop`, token, {});
     await new Promise((resolve) => child.once("exit", resolve));
     await assert.rejects(() => request("POST", `${base}/observe`, token, {}));
