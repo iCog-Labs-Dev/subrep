@@ -18,6 +18,7 @@ from .contracts import (
     OPERATOR_STAGE,
     CertificateProvenance,
     CertifiedWeightRegion,
+    CvarEvidence,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -50,6 +51,8 @@ class SubRepOmegaRecommendationService:
         request_id: str | None = None,
         user_requirements: Mapping[str, Any] | None = None,
         assumptions: Mapping[str, Any] | None = None,
+        mdn_alpha: np.ndarray | None = None,
+        cvar_confidence: float | None = None,
     ) -> RecommendationOutcome:
         request = self.build_request_from_library(
             task_context=task_context,
@@ -64,6 +67,8 @@ class SubRepOmegaRecommendationService:
             request_id=request_id,
             user_requirements=user_requirements,
             assumptions=assumptions,
+            mdn_alpha=mdn_alpha,
+            cvar_confidence=cvar_confidence,
         )
         return self.adapter.recommend(request)
 
@@ -82,8 +87,16 @@ class SubRepOmegaRecommendationService:
         request_id: str | None = None,
         user_requirements: Mapping[str, Any] | None = None,
         assumptions: Mapping[str, Any] | None = None,
+        mdn_alpha: np.ndarray | None = None,
+        cvar_confidence: float | None = None,
     ) -> RecommendationRequest:
-        """Build the exact validated snapshot used by every recommendation path."""
+        """Build the exact validated snapshot used by every recommendation path.
+
+        A library with CVAR certificates needs the current MDN concentration
+        `mdn_alpha`, and optionally the current CVaR tail level
+        `cvar_confidence`: a CVAR skill is admissible only when its CVaR under
+        them is at least 0. Without `mdn_alpha` the library raises.
+        """
 
         ordered_ids = tuple(objective_order)
         if len(ordered_ids) < 2:
@@ -108,6 +121,8 @@ class SubRepOmegaRecommendationService:
                 current_weight=weights_array,
                 support_directions=support_directions,
                 support_values=support_values,
+                mdn_alpha=mdn_alpha,
+                cvar_confidence=cvar_confidence,
             )
         }
 
@@ -256,6 +271,21 @@ def _skill_evidence(
         evidence_label=evidence_label,
         provenance=_provenance(entry.certificate),
         weight_region=_weight_region(entry.certificate),
+        cvar_evidence=_cvar_evidence(entry.certificate),
+    )
+
+
+def _cvar_evidence(certificate: Certificate) -> CvarEvidence | None:
+    """Copy a CVAR certificate's CVaR evidence; any other certificate has none."""
+
+    if certificate.gate_type != "CVAR":
+        return None
+    return CvarEvidence(
+        cvar_value=float(certificate.cvar_value),
+        cvar_confidence=float(certificate.cvar_confidence),
+        cvar_samples=int(certificate.cvar_samples),
+        cvar_seed=int(certificate.cvar_seed),
+        base_margin=None if certificate.base_margin is None else float(certificate.base_margin),
     )
 
 
