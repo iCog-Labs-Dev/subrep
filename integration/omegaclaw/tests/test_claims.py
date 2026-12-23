@@ -921,6 +921,11 @@ DELTA_WORDING = [
         id="lower-than-is-a-comparison",
     ),
     pytest.param("skill_efficiency's efficiency fell by 0.8.", {"DELTA_MISMATCH"}, id="fell-by-still-states-a-sign"),
+    # A change verb before "delta by" states the sign; it compares nothing.
+    pytest.param("skill_safety reduces efficiency delta by 0.1.", set(), id="reduces-delta-by"),
+    pytest.param("skill_safety lowers efficiency delta by 0.1.", set(), id="lowers-delta-by"),
+    pytest.param("skill_safety decreases efficiency delta by 0.1.", set(), id="decreases-delta-by"),
+    pytest.param("skill_efficiency lowers efficiency delta by 0.8.", {"DELTA_MISMATCH"}, id="lowers-delta-by-wrong"),
 ]
 
 
@@ -1555,6 +1560,9 @@ SKILL_COUNTS = [
     pytest.param("Of the seven skills, two were admitted.", set(), id="total-count"),
     pytest.param("One skill was excluded by the operator.", set(), id="one-stage-count"),
     pytest.param("No skills were executed.", set(), id="no-skills"),
+    pytest.param("SubRep selects one skill, skill_safety.", set(), id="one-skill-is-the-selection"),
+    pytest.param("Four other skills were excluded.", set(), id="other-leaves-one-out"),
+    pytest.param("The top two skills were ranked.", set(), id="top-two"),
     # From the CVaR live runs: a count that matches no group.
     pytest.param("Six skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="wrong-excluded-count"),
     pytest.param("Three admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="wrong-admitted-count"),
@@ -1574,3 +1582,22 @@ def test_a_cvar_selection_must_be_said_to_be_admitted_by_cvar():
     assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(stated, request)
     assert "CVAR_ADMISSION_NOT_STATED" in _all_codes(RANKING, request)
     assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(RANKING)
+
+
+def test_a_count_of_the_exclusions_for_one_reason_is_accepted():
+    request = dataclasses.replace(
+        _request(),
+        exclusions=tuple(
+            SkillExclusion(skill_id, code, "Golden regression exclusion.", evidence_label="SYNTHETIC")
+            # Groups of 2 (gate failures), 4 (re-verification failures) and 6 (all of them).
+            for skill_id, code in (
+                ("e1", "GATE_FAILED"), ("e2", "GATE_FAILED"),
+                ("r1", "LIBRARY_REVERIFICATION_FAILED"), ("r2", "LIBRARY_REVERIFICATION_FAILED"),
+                ("r3", "LIBRARY_REVERIFICATION_FAILED"), ("r4", "LIBRARY_REVERIFICATION_FAILED"),
+            )
+        ),
+    )
+
+    assert _codes(f"{RANKING} Four skills (r1 to r4) failed library reverification.", request) == set()
+    assert _codes(f"{RANKING} SubRep selects one skill, skill_safety.", request) == set()
+    assert _codes(f"{RANKING} Seven skills failed library reverification.", request) == {"SKILL_COUNT_MISMATCH"}

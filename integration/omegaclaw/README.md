@@ -213,7 +213,9 @@ finding with a category:
     `TAIL_LEVEL_MISMATCH`). The two are often both 0.1, so a number that is both is
     accepted for either;
   - a number of skills that counts none of the request's groups: the admitted, the
-    excluded, all of them, or the exclusions at one stage (`SKILL_COUNT_MISMATCH`).
+    excluded, all of them, or the exclusions at one stage or for one reason
+    (`SKILL_COUNT_MISMATCH`). "Two other skills" may leave one out, and "the top two
+    skills" may be any number up to the admitted count.
 - The explanation must also be complete: it gives every objective delta of the selected
   skill and of the runner-up (`MISSING_SKILL_DELTAS`), and says that a selected skill
   admitted by CVaR alone was (`CVAR_ADMISSION_NOT_STATED`). Advisory-concern messages
@@ -257,6 +259,8 @@ were written for and no others:
   margin passes.
 - **A direction word that compares two skills gives no sign** ("slightly lower
   deltas", "lower than"), so a sign stated only that way is not checked.
+- **Only plural skill counts are read** ("six skills"). "One skill" is as often the
+  selected skill as a group, so it is not checked.
 - **Negated and hypothetical clauses are skipped**, so a wrong statement written as one
   is not checked.
 - **Alternative conditions are read in one shape:** an objective, then a direction

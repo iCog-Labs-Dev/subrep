@@ -261,7 +261,8 @@ _DECLINE_WORD = (
 _GAIN_WORD = r"(?:increas\w*|rises?|rising|rose|gain\w*|improv\w*|rais\w*|boost\w*)"
 _DIRECTION = re.compile(rf"\b(?:(?P<decline>{_DECLINE_WORD})|(?P<gain>{_GAIN_WORD}))\b")
 # "slightly lower deltas" and "lower than skill_safety" compare two skills; they give no sign.
-_COMPARISON_AFTER = re.compile(r"\s+(?:[a-z_]+\s+)?deltas?\b|\s+than\b")
+# "reduces efficiency delta by 0.1" states a change, so "by" or "of" after it keeps the sign.
+_COMPARISON_AFTER = re.compile(r"\s+(?:[a-z_]+\s+)?deltas?\b(?!\s*(?:by|of)\b)|\s+than\b")
 # A number after "margin" in a list is a margin, and so are the unlabelled ones after it:
 # "CDS for ppo_deterministic (margin 111.79), ppo_stochastic (114.89)".
 _SCORE_LABEL = re.compile(r"(?:\b|(?<=_))(?:(?P<margin>margins?)\b|(?P<score>scor\w*))")
@@ -1477,9 +1478,11 @@ _COUNT_WORDS = {
         "fifteen sixteen seventeen eighteen nineteen twenty".split()
     )
 }
+# Plural counts only: "one skill" is as often the selected skill as a group.
 _SKILL_COUNT = re.compile(
-    rf"(?<![\w.-])(?P<count>{'|'.join(_COUNT_WORDS)}|\d+)\s+(?:(?:admitted|excluded|certified|"
-    r"candidate|eligible|ranked|remaining|other)\s+)?skills?\b"
+    rf"(?<![\w.-])(?P<before>(?:top|first|best|leading|highest[- ]scoring)\s+)?"
+    rf"(?P<count>{'|'.join(_COUNT_WORDS)}|\d+)\s+(?:(?P<other>other|remaining)\s+)?"
+    r"(?:(?:admitted|excluded|certified|candidate|eligible|ranked)\s+)?skills\b"
 )
 
 
@@ -1487,20 +1490,26 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
     """A number of skills that counts no group of the request.
 
     A CVaR live answer wrote "Six skills" and then named eight. The count may be of the
-    admitted skills, the excluded ones, all of them, or the skills excluded at one stage.
+    admitted skills, the excluded ones, all of them, or the exclusions at one stage or for
+    one reason; "two other skills" leaves one out, and "the top two skills" may be any
+    number up to the admitted count.
     """
 
-    stages = Counter(exclusion.stage for exclusion in request.exclusions)
+    groups = Counter(exclusion.stage for exclusion in request.exclusions)
+    groups.update(exclusion.reason_code for exclusion in request.exclusions)
     admitted, excluded = len(request.admitted_skills), len(request.exclusions)
-    counts = {admitted, excluded, admitted + excluded, *stages.values()}
+    counts = {admitted, excluded, admitted + excluded, *groups.values()}
     wrong: set[str] = set()
     for sentence in _SENTENCE_BREAK.split(text):
         for clause in _clauses(sentence):
             for match in _SKILL_COUNT.finditer(clause):
                 written = match["count"]
                 number = int(written) if written.isdigit() else _COUNT_WORDS[written]
-                if number not in counts and not _negated(clause, match.start()):
-                    wrong.add(match.group(0))
+                allowed = counts | ({count - 1 for count in counts} if match["other"] else set())
+                if match["before"] and number <= admitted:
+                    continue
+                if number not in allowed and not _negated(clause, match.start()):
+                    wrong.add(match.group(0).strip())
     if not wrong:
         return []
     return [

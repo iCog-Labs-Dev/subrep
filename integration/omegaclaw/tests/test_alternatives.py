@@ -144,5 +144,5 @@ def test_an_abstention_has_no_alternatives_and_the_prompt_says_so():
 
     assert request.to_dict()["certified_alternatives"]["skills"] == {}
     prompt = build_recommendation_prompt(request)
-    assert "certified_alternatives is empty" in prompt
+    assert "certified_alternatives has no skills" in prompt
     assert "threshold_weight" not in prompt.split("SUBREP_REQUEST_JSON_BEGIN")[0]

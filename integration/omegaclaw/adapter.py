@@ -453,7 +453,7 @@ def _style_rule(request: RecommendationRequest) -> str:
             "objective names and values of this request"
         )
     return (
-        f"STYLE: (11) Write the explanation for an operator, in plain sentences, in this order: "
+        f"STYLE: Write the explanation for an operator, in plain sentences, in this order: "
         f"{order}. Name skills by their exact IDs and objectives by their exact names, but do not "
         "write other request field names, such as selection_rule or objective_deltas, in the "
         "explanation: request paths belong in evidence_refs.\n"
@@ -469,7 +469,7 @@ def _alternatives_rule(request: RecommendationRequest) -> str:
 
     if not request.certified_alternatives()["skills"]:
         return (
-            "ALTERNATIVES: certified_alternatives is empty: no other skill has a certified "
+            "ALTERNATIVES: certified_alternatives has no skills: no other skill has a certified "
             "condition under which it would score higher, so do not describe any alternative.\n"
         )
     selected = request.subrep_decision.selected_skill_id
