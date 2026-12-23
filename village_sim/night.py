@@ -421,13 +421,16 @@ class NightRunner:
         world=None,
         reset_options: dict | None = None,
         on_choice: Callable[[Choice], None] | None = None,
+        on_decision: Callable[[Decision], None] | None = None,
     ) -> NightResult:
         """Run one night in a world seeded with ``seed``.
 
         ``world`` executes the chosen options (a fresh simulator by default). It
         starts from ``start`` when given, or from ``reset_options`` for a world
         that restores snapshots; the two cannot be combined. ``on_choice`` is
-        told each choice before its option runs; it cannot change the choice.
+        told each choice before its option runs, and ``on_decision`` each
+        decision once its option has run, so a live display can show its
+        effect; neither can change what happens.
         """
         if start is not None and reset_options is not None:
             raise ValueError("give either a start state or reset_options, not both")
@@ -510,5 +513,7 @@ class NightRunner:
                 phi_before=tuple(float(v) for v in phi(before)),
                 phi_after=tuple(float(v) for v in phi(state)),
             ))
+            if on_decision is not None:
+                on_decision(decisions[-1])
 
         return NightResult(seed=seed, decisions=decisions, final_state=state, certificates=audit, evidence=evidence)

@@ -104,6 +104,12 @@ def test_each_choice_is_reported_as_it_is_made_and_matches_its_decision(runner):
         assert (choice.chosen, choice.score) == (decision.chosen, decision.score)
 
 
+def test_each_decision_is_reported_once_its_option_has_run(runner):
+    reported = []
+    night = runner.run(seed=0, on_decision=reported.append)
+    assert reported == night.decisions
+
+
 def test_ungated_selection_picks_the_best_score_whether_certified_or_not(runner):
     ungated = NightRunner(model_seeds=6, gated=False)
     night = ungated.run(seed=1)
