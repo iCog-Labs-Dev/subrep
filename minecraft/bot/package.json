@@ -10,8 +10,10 @@
     "node": ">=22"
   },
   "dependencies": {
+    "canvas": "3.2.5",
     "mineflayer": "4.39.0",
     "mineflayer-pathfinder": "2.4.5",
+    "prismarine-viewer": "1.33.0",
     "vec3": "0.1.10"
   }
 }

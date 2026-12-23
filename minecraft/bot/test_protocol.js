@@ -244,6 +244,7 @@ async function main() {
     bot.pathfinder = {
       setMovements() {},
       setGoal(goal) {
+        console.log(\`mock path goal \${goal.x},\${goal.y},\${goal.z}\`);
         if (require("fs").existsSync(${JSON.stringify(pathStallsPath)})) return;
         bot.entity.position = position(goal.x + 0.5, goal.y, goal.z + 0.5);
         setImmediate(() => bot.emit("goal_reached"));
@@ -683,6 +684,39 @@ async function main() {
     assert.strictEqual(outsideWall.body.status, "ok", outsideWall.body.reason);
     assert.deepStrictEqual(outsideWall.body.position, [settleX + 1, settleY, settleZ]);
     assert.deepStrictEqual(settlementStates(), ["true", "false"]);
+    // Walking up the road to the closed settlement door, the bot opens it on the
+    // move and goes straight through without stopping to line up (no pathfinder
+    // walk), then shuts it behind.
+    const pathGoals = () => [...childOutput.matchAll(/mock path goal/g)].length;
+    fs.writeFileSync(placeBotPath, `${settleX - 1.5},${settleY},${settleZ + 0.5}`);
+    let goalsBefore = pathGoals();
+    const onTheMove = await request("POST", `${base}/act`, token, {
+      action: "sprint_route",
+      message_id: "protocol-act-33",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(onTheMove.body.status, "ok", onTheMove.body.reason);
+    assert.deepStrictEqual(onTheMove.body.position, [settleX + 1, settleY, settleZ]);
+    assert.deepStrictEqual(settlementStates(), ["true", "false", "true", "false"]);
+    assert.strictEqual(pathGoals() - goalsBefore, 0);
+    // Held in the doorway on the move, as by a mob in the way, the bot falls back
+    // to lining up and trying again, gets through and shuts the door. (The mock
+    // holds the first walk up the road too, so it holds twice.)
+    fs.writeFileSync(placeBotPath, `${settleX - 1.5},${settleY},${settleZ + 0.5}`);
+    fs.writeFileSync(doorwayBlocksPath, "2");
+    goalsBefore = pathGoals();
+    const fellBack = await request("POST", `${base}/act`, token, {
+      action: "sprint_route",
+      message_id: "protocol-act-34",
+      snapshot_id: "dusk_v1",
+      world_tick: 12000,
+    });
+    assert.strictEqual(fellBack.body.status, "ok", fellBack.body.reason);
+    assert.deepStrictEqual(fellBack.body.position, [settleX + 1, settleY, settleZ]);
+    assert.deepStrictEqual(settlementStates().slice(-2), ["true", "false"]);
+    assert.ok(pathGoals() - goalsBefore > 0, "the fallback lines up with the pathfinder");
+    fs.rmSync(doorwayBlocksPath, { force: true });
     // Killed in the hall doorway, the bot stops trying the door from the
     // respawn point: the step is refused at once as a death, naming where it
     // died, and the door is shut behind it.
@@ -691,16 +725,18 @@ async function main() {
     const dyingStarted = Date.now();
     const died = await request("POST", `${base}/act`, token, {
       action: "move_perimeter",
-      message_id: "protocol-act-33",
+      message_id: "protocol-act-35",
       snapshot_id: "dusk_v1",
       world_tick: 12000,
     });
     assert.strictEqual(died.body.status, "error");
-    assert.strictEqual(died.body.reason, `player_died: at ${at(doorX - 0.5, doorY, doorZ + 0.5)} during move_perimeter`);
+    // The refusal says what the bot was doing at the door and which mobs were near.
+    assert.strictEqual(died.body.reason, `player_died: at ${at(doorX - 0.5, doorY, doorZ + 0.5)} during move_perimeter `
+      + `(walking through ${doorX},${doorY},${doorZ}, attempt 1); mobs near: none`);
     assert.ok(Date.now() - dyingStarted < 5000, `dying step took ${Date.now() - dyingStarted} ms`);
     assert.deepStrictEqual((await doorStates()).slice(-2), ["true", "false"]);
     const afterDeath = await request("POST", `${base}/observe`, token, {
-      message_id: "protocol-observe-34",
+      message_id: "protocol-observe-36",
       snapshot_id: "dusk_v1",
       world_tick: 12000,
     });
@@ -832,8 +868,15 @@ async function checkSidebar(mockDir, profilePath) {
 
     const page = await get("http://127.0.0.1:3001/");
     assert.strictEqual(page.statusCode, 200);
-    assert.match(page.body, /<iframe src="http:\/\/localhost:3000"/);
-    assert.match(page.body, /Live decisions/);
+    assert.match(page.body, /<iframe id="view" src="http:\/\/localhost:3000"/);
+    assert.match(page.body, /SubRep: live village night/);
+    assert.doesNotMatch(page.body, /__VIEWER_PORT__/);
+
+    const status = await get("http://127.0.0.1:3001/status");
+    assert.strictEqual(status.statusCode, 200);
+    const { started, viewer_ready: viewerReady } = JSON.parse(status.body);
+    assert.strictEqual(typeof started, "number");
+    assert.strictEqual(viewerReady, true);
 
     const empty = await get("http://127.0.0.1:3001/decisions");
     assert.deepStrictEqual([empty.statusCode, empty.body], [200, ""]);

@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SubRep: live village night</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #0f1216; color: #e8edf2;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { display: flex; width: 100%; height: 100%; }
+    iframe { flex: 1; min-width: 0; height: 100%; border: 0; background: #000; }
+    aside { flex: 0 0 820px; width: 820px; height: 100%; overflow-y: auto; padding: 14px 18px 18px;
+      background: #0f1216; border-left: 1px solid #2a313b; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+    .top { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; align-items: end; }
+    h1 { margin: 0; font-size: 18px; letter-spacing: .01em; }
+    h2 { margin: 14px 0 7px; font-size: 12px; text-transform: uppercase; letter-spacing: .09em; color: #8d99a8; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .muted { color: #8d99a8; }
+    .pill { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .pill.running { background: #16324f; color: #8cc4ff; }
+    .pill.waiting { background: #2a2f36; color: #b8c2cc; }
+    .pill.good { background: #173b27; color: #8fe0a8; }
+    .pill.bad { background: #451d22; color: #ff9d9d; }
+    .pill.warn { background: #43361a; color: #ffd27a; }
+    .card { padding: 12px 13px; background: #181d24; border: 1px solid #2a313b; border-radius: 9px; }
+    .progress { position: relative; height: 8px; margin: 10px 0 4px; border-radius: 5px; background: #242b34; overflow: hidden; }
+    .progress > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #f0a35c, #3f5bd8); }
+    .ticks { display: flex; justify-content: space-between; font-size: 11px; color: #8d99a8; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .stat { padding: 8px 10px; background: #181d24; border: 1px solid #2a313b; border-radius: 8px; }
+    .stat b { display: block; font-size: 20px; line-height: 1.2; }
+    .stat span { font-size: 11px; color: #8d99a8; }
+    .decision-no { font-size: 12px; color: #8d99a8; }
+    .skill { margin: 4px 0 2px; font-size: 21px; font-weight: 700; overflow-wrap: anywhere; }
+    .summary { color: #c3ccd6; }
+    .why { margin-top: 8px; color: #c3ccd6; }
+    .badge { display: inline-block; margin: 6px 6px 0 0; padding: 2px 8px; border-radius: 5px; font-size: 12px; }
+    .badge.change { background: #43361a; color: #ffd27a; }
+    .badge.gate { background: #173b27; color: #8fe0a8; font-weight: 600; }
+    .effect { margin-top: 10px; padding-top: 10px; border-top: 1px solid #2a313b; }
+    .chip { display: inline-block; margin: 4px 5px 0 0; padding: 1px 7px; border-radius: 5px; font-size: 12px;
+      background: #242b34; color: #c3ccd6; }
+    .chip.up { background: #173b27; color: #8fe0a8; }
+    .chip.down { background: #451d22; color: #ff9d9d; }
+    .weight { display: grid; grid-template-columns: 112px 1fr 38px 52px; gap: 8px; margin: 5px 0; align-items: center; }
+    .bar { height: 7px; overflow: hidden; border-radius: 4px; background: #242b34; }
+    .bar > i { display: block; height: 100%; background: #5aa2ff; }
+    .delta { font-size: 12px; text-align: right; color: #8d99a8; }
+    .delta.up { color: #8fe0a8; }
+    .delta.down { color: #ff9d9d; }
+    .option { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin: 4px 0; padding: 6px 9px;
+      border-radius: 6px; align-items: center; overflow-wrap: anywhere; }
+    .option.passed { background: #15281e; color: #9be2ae; }
+    .option.refused { background: #2a1a1e; color: #ff9d9d; }
+    .option.chosen { outline: 2px solid #8cc4ff; }
+    .option small { font-size: 11px; font-weight: 600; }
+    .state { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px 10px; }
+    .state .change { font-size: 12px; margin-left: 6px; }
+    .state .change.up { color: #8fe0a8; }
+    .state .change.down { color: #ff9d9d; }
+    #timeline { max-height: 330px; overflow-y: auto; }
+    .timeline-item { padding: 5px 0; border-bottom: 1px solid #222932; color: #c3ccd6; }
+    .timeline-item .muted { font-size: 12px; }
+    .divider { margin: 8px 0 2px; font-size: 11px; color: #ffd27a; text-transform: uppercase; letter-spacing: .08em; }
+    .legend { font-size: 12px; color: #8d99a8; margin-top: 6px; }
+    #status { margin-top: 6px; min-height: 18px; font-size: 12px; color: #ffd27a; }
+  </style>
+</head>
+<body>
+  <main>
+    <iframe id="view" src="http://localhost:__VIEWER_PORT__" title="3D view of the bot"></iframe>
+    <aside>
+      <div class="top">
+        <div>
+          <div class="row"><h1>SubRep: live village night</h1><span id="night-status" class="pill waiting">waiting</span></div>
+          <div id="night"></div>
+        </div>
+        <div id="stats" class="stats"></div>
+      </div>
+      <div id="status"></div>
+      <div class="cols">
+        <div>
+          <h2>Current decision</h2>
+          <div id="decision" class="card muted">Waiting for the first decision…</div>
+          <h2>Skills considered</h2>
+          <div id="options" class="muted">—</div>
+          <div class="legend">Green: certified against waiting (gate shown). Red: refused. Score: expected gain over waiting under the current priorities; the bot waits unless the best certified score is above zero.</div>
+        </div>
+        <div>
+          <h2>Priorities (motive weights)</h2>
+          <div id="weights" class="muted">—</div>
+          <div class="legend">How much each motive counts in this decision; arrows show the change since the last decision.</div>
+          <h2>World state</h2>
+          <div id="state" class="card muted">—</div>
+          <h2>Timeline</h2>
+          <div id="timeline" class="muted">—</div>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const SITUATIONS = {
+      dusk: "Dusk, before mobs spawn",
+      night_calm: "Night, no hostiles near",
+      night_attack: "Night, hostiles near",
+      raid: "Raid",
+    };
+    const MOTIVES = ["Safety", "Reputation", "DeadlineSlack", "InventoryValue", "Sustainability", "Infrastructure"];
+    const STATE_ROWS = [
+      ["Location", (s) => s.location.replace(/_/g, " "), null],
+      ["Player health", (s) => fmt(s.player_health, 1), (s) => s.player_health],
+      ["Food", (s) => fmt(s.player_food, 1), (s) => s.player_food],
+      ["Armor", (s) => fmt(s.armor, 0), (s) => s.armor],
+      ["Villagers alive", (s) => String(s.villagers_alive), (s) => s.villagers_alive],
+      ["Hostiles", (s) => String(s.hostiles), (s) => -s.hostiles],
+      ["Raid", (s) => s.raid_active ? "active, " + s.raiders + " raiders" : "none", null],
+      ["Iron golems", (s) => String(s.golems), (s) => s.golems],
+      ["Perimeter lit", (s) => pct(s.lit_fraction), (s) => s.lit_fraction],
+      ["Wall closed", (s) => pct(s.wall_fraction), (s) => s.wall_fraction],
+      ["Books carried", (s) => String(s.books), null],
+      ["Emeralds", (s) => String(s.emeralds), null],
+      ["Reputation", (s) => fmt(s.reputation, 2), (s) => s.reputation],
+    ];
+    let renderedText = null;
+    let viewerLoadedFor = null;
+    let firstStatus = true;
+
+    function fmt(value, digits) { return Number(value).toFixed(digits); }
+    function pct(value) { return Math.round(value * 100) + "%"; }
+    function signed(value, digits) { return (value >= 0 ? "+" : "") + Number(value).toFixed(digits); }
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function nice(name) { return name.replace(/_/g, " "); }
+
+    function parse(text) {
+      const rows = text ? text.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)) : [];
+      const night = { start: null, end: null, choices: [], effects: new Map() };
+      for (const row of rows) {
+        if (row.type === "night_start") night.start = row;
+        else if (row.type === "night_end") night.end = row;
+        else if (row.type === "choice") night.choices.push(row);
+        else if (row.type === "effect") night.effects.set(row.index, row);
+      }
+      return night;
+    }
+
+    function latestState(night) {
+      const last = night.choices[night.choices.length - 1];
+      if (!last) return null;
+      const effect = night.effects.get(last.index);
+      return effect ? effect.state : last.state;
+    }
+
+    function renderHeader(night) {
+      const status = $("night-status");
+      const box = $("night");
+      box.replaceChildren();
+      if (!night.start) {
+        status.className = "pill waiting";
+        status.textContent = "waiting for a night";
+        return;
+      }
+      if (night.end) {
+        const delivered = night.end.task_status === "delivered";
+        status.className = "pill " + (delivered ? "good" : "bad");
+        status.textContent = "night " + night.end.night + ": " + night.end.task_status;
+      } else if (!night.choices.length) {
+        status.className = "pill warn";
+        status.textContent = "restoring the " + night.start.snapshot_id + " world";
+      } else {
+        status.className = "pill running";
+        status.textContent = "night " + night.start.night + " running";
+      }
+      const state = latestState(night);
+      const mission = night.start.mission;
+      const tick = state ? state.tick : mission.dusk_tick;
+      const done = Math.max(0, Math.min(1, (tick - mission.dusk_tick) / (mission.sunrise_tick - mission.dusk_tick)));
+      const progress = el("div", "progress");
+      const fill = el("i");
+      fill.style.width = (done * 100) + "%";
+      progress.appendChild(fill);
+      const ticks = el("div", "ticks");
+      ticks.append(el("span", "", "dusk · tick " + mission.dusk_tick), el("span", "", "tick " + tick),
+        el("span", "", "sunrise · " + mission.sunrise_tick));
+      box.append(progress, ticks);
+      if (night.end) {
+        const died = state && state.player_health <= 0;
+        box.appendChild(el("div", "muted", night.end.decisions + " decisions, " + night.end.casualties
+          + " villagers lost" + (died ? ", the player died" : "") + ", " + night.end.wall_seconds + " s"));
+      }
+    }
+
+    function renderStats(night) {
+      const box = $("stats");
+      box.replaceChildren();
+      const state = latestState(night);
+      if (!night.start || !state) return;
+      const mission = night.start.mission;
+      const stats = [
+        [state.books_delivered + " / " + mission.books_required, "books delivered"],
+        [state.villagers_alive + " / " + mission.protected_villagers, "villagers alive"],
+        [fmt(state.player_health, 1) + " / 20", "player health"],
+      ];
+      for (const [value, label] of stats) {
+        const stat = el("div", "stat");
+        stat.append(el("b", "", value), el("span", "", label));
+        box.appendChild(stat);
+      }
+    }
+
+    function renderEffect(container, effect) {
+      const box = el("div", "effect");
+      if (!effect) {
+        box.append(el("b", "", "Effect: "), el("span", "muted", "the bot is carrying it out…"));
+        container.appendChild(box);
+        return;
+      }
+      const e = effect.effect;
+      box.append(el("b", "", "Effect: "), el("span", "", e.steps + " steps"));
+      const events = el("div");
+      if (effect.state.player_health <= 0) events.appendChild(el("span", "chip down", "the player died"));
+      if (e.events.length) for (const event of e.events) events.appendChild(el("span", "chip", nice(event)));
+      else events.appendChild(el("span", "chip", "no events"));
+      box.appendChild(events);
+      const motives = el("div");
+      const changes = Object.entries(e.motive_changes);
+      if (changes.length) {
+        for (const [motive, change] of changes) {
+          motives.appendChild(el("span", "chip " + (change > 0 ? "up" : "down"), motive + " " + signed(change, 3)));
+        }
+      } else motives.appendChild(el("span", "chip", "no motive change"));
+      box.appendChild(motives);
+      container.appendChild(box);
+    }
+
+    function renderDecision(night) {
+      const box = $("decision");
+      const current = night.choices[night.choices.length - 1];
+      box.replaceChildren();
+      if (!current) {
+        box.className = "card muted";
+        box.textContent = night.start ? "Restoring the world; the first decision comes next…" : "Waiting for the first decision…";
+        return;
+      }
+      box.className = "card";
+      const previous = night.choices[night.choices.length - 2];
+      box.appendChild(el("div", "decision-no", "Decision " + current.index + " · tick " + current.tick + " · "
+        + (SITUATIONS[current.phase] || current.phase)));
+      box.appendChild(el("div", "skill", nice(current.chosen)));
+      box.appendChild(el("div", "summary", current.chosen_summary));
+      const badges = el("div");
+      if (previous && previous.phase !== current.phase) {
+        badges.appendChild(el("span", "badge change", "situation changed: " + (SITUATIONS[previous.phase] || previous.phase)
+          + " → " + (SITUATIONS[current.phase] || current.phase)));
+      }
+      if (previous && previous.chosen !== current.chosen) {
+        badges.appendChild(el("span", "badge change", "skill changed from " + nice(previous.chosen)));
+      }
+      if (badges.childNodes.length) box.appendChild(badges);
+      box.appendChild(el("div", "why", current.chosen_gate === null
+        ? "No certified skill beats waiting, so the bot takes the safe baseline."
+        : "Certified by " + current.chosen_gate + " over " + current.over + ", the best score: "
+          + signed(current.chosen_score, 3) + "."));
+      renderEffect(box, night.effects.get(current.index));
+    }
+
+    function renderWeights(night) {
+      const box = $("weights");
+      const current = night.choices[night.choices.length - 1];
+      box.replaceChildren();
+      if (!current) { box.className = "muted"; box.textContent = "—"; return; }
+      box.className = "";
+      const previous = night.choices[night.choices.length - 2];
+      for (const motive of MOTIVES) {
+        const value = current.weights[motive];
+        const row = el("div", "weight");
+        row.appendChild(el("span", "", motive));
+        const bar = el("div", "bar");
+        const fill = el("i");
+        fill.style.width = Math.max(0, Math.min(100, value * 100)) + "%";
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        row.appendChild(el("span", "muted", fmt(value, 2)));
+        const change = previous ? value - previous.weights[motive] : 0;
+        const delta = el("span", "delta" + (Math.abs(change) >= 0.005 ? (change > 0 ? " up" : " down") : ""),
+          previous && Math.abs(change) >= 0.005 ? (change > 0 ? "▲ " : "▼ ") + fmt(Math.abs(change), 2) : "");
+        row.appendChild(delta);
+        box.appendChild(row);
+      }
+    }
+
+    function renderOptions(night) {
+      const box = $("options");
+      const current = night.choices[night.choices.length - 1];
+      box.replaceChildren();
+      if (!current) { box.className = "muted"; box.textContent = "—"; return; }
+      box.className = "";
+      const options = [
+        ...current.passed.map((o) => ({ ...o, passed: true })),
+        ...current.refused.map((o) => ({ ...o, passed: false })),
+      ].sort((a, b) => b.score - a.score);
+      if (!options.length) { box.className = "muted"; box.textContent = "No skill could start in this state."; return; }
+      for (const option of options) {
+        const chosen = option.name === current.chosen;
+        const row = el("div", "option " + (option.passed ? "passed" : "refused") + (chosen ? " chosen" : ""));
+        row.appendChild(el("span", "", nice(option.name) + (chosen ? "  ← chosen" : "")));
+        row.appendChild(el("small", "", option.passed ? option.gate : "refused"));
+        row.appendChild(el("span", "", signed(option.score, 3)));
+        box.appendChild(row);
+      }
+    }
+
+    function renderState(night) {
+      const box = $("state");
+      const current = night.choices[night.choices.length - 1];
+      box.replaceChildren();
+      if (!current) { box.className = "card muted"; box.textContent = "—"; return; }
+      box.className = "card state";
+      const effect = night.effects.get(current.index);
+      const now = effect ? effect.state : current.state;
+      // Changes are what the current skill did, once it has run; before that, none.
+      const before = effect ? current.state : null;
+      for (const [label, show, score] of STATE_ROWS) {
+        box.appendChild(el("span", "muted", label));
+        const value = el("span", "", show(now));
+        if (before && show(before) !== show(now)) {
+          const better = score ? score(now) > score(before) : null;
+          value.appendChild(el("span", "change" + (better === null ? "" : better ? " up" : " down"),
+            "was " + show(before)));
+        }
+        box.appendChild(value);
+      }
+      if (now.player_health <= 0) {
+        const note = el("div", "legend", "The player died: the bot has respawned, so food, armor, location and items "
+          + "are the respawned player's, not the values at death.");
+        note.style.gridColumn = "1 / -1";
+        box.appendChild(note);
+      }
+    }
+
+    function renderTimeline(night) {
+      const box = $("timeline");
+      box.replaceChildren();
+      const earlier = night.choices.slice(0, -1);
+      if (!earlier.length) { box.className = "muted"; box.textContent = "—"; return; }
+      box.className = "";
+      for (let i = earlier.length - 1; i >= 0; i -= 1) {
+        const choice = earlier[i];
+        const next = night.choices[i + 1];
+        if (next && next.phase !== choice.phase) {
+          box.appendChild(el("div", "divider", "situation became: " + (SITUATIONS[next.phase] || next.phase)));
+        }
+        const item = el("div", "timeline-item");
+        item.appendChild(el("div", "", "#" + choice.index + " · " + nice(choice.chosen)
+          + (choice.chosen_gate ? " (" + choice.chosen_gate + ")" : "")));
+        const effect = night.effects.get(choice.index);
+        const detail = effect
+          ? effect.effect.steps + " steps · " + (effect.effect.events.map(nice).join(", ") || "no events")
+          : "no effect recorded";
+        item.appendChild(el("div", "muted", "tick " + choice.tick + " · " + (SITUATIONS[choice.phase] || choice.phase)
+          + " · " + detail));
+        box.appendChild(item);
+      }
+    }
+
+    function render(text) {
+      const night = parse(text);
+      renderHeader(night);
+      renderStats(night);
+      renderDecision(night);
+      renderWeights(night);
+      renderOptions(night);
+      renderState(night);
+      renderTimeline(night);
+    }
+
+    async function poll() {
+      try {
+        const status = await (await fetch("/status", { cache: "no-store" })).json();
+        // The bot restarts at every world reset; reload the 3D view once the new bot's view is up.
+        // At the first check the view has just loaded, so it is reloaded only if it was not up yet.
+        if (firstStatus) {
+          firstStatus = false;
+          if (status.viewer_ready) viewerLoadedFor = status.started;
+        }
+        if (status.viewer_ready && status.started !== viewerLoadedFor) {
+          $("view").src = $("view").src;
+          viewerLoadedFor = status.started;
+        }
+        const response = await fetch("/decisions", { cache: "no-store" });
+        if (!response.ok) throw new Error(await response.text());
+        // Only whole lines: the runner may be part way through appending the last one.
+        const lines = (await response.text()).split("\n");
+        lines.pop();
+        const text = lines.join("\n");
+        if (text !== renderedText) {
+          render(text);
+          renderedText = text;
+        }
+        $("status").textContent = "";
+      } catch (error) {
+        // Kept on screen: the last decision stays while the bot restarts for a world reset.
+        $("status").textContent = error instanceof TypeError
+          ? "The bot is restarting (world reset); the last decision stays shown."
+          : "Unable to read the live decisions: " + error.message;
+      }
+    }
+    poll();
+    setInterval(poll, 1000);
+  </script>
+</body>
+</html>
