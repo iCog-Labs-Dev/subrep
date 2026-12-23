@@ -8,7 +8,7 @@ import pytest
 
 import demo.run_village_real_nights as real_nights
 from village_sim.env import VillageEnv
-from village_sim.night import Assessment, Choice
+from village_sim.night import Assessment, Choice, Decision
 from village_sim.state import dusk_state
 from village_sim.weights import ScenarioWeights, WeightView, scenario_weights
 
@@ -170,7 +170,73 @@ def test_a_verbose_run_prints_every_choice_as_it_is_made(tmp_path, schedule_weig
     record = json.loads((tmp_path / "run_real_0.json").read_text(encoding="utf-8"))
     output = capsys.readouterr().out
     assert output.count("  chosen   ") == record["decisions"]
+    assert output.count("  effect   ") == record["decisions"]
     assert output.startswith("decision 0 · tick ")
+
+
+def _decision(steps, events, phi_before, phi_after):
+    return Decision(index=4, world_tick=15000, partition="night_attack", weight_source="mdn",
+                    weights=(1 / 6,) * 6, support_values=None, assessments=(), chosen="protected_wait_v1",
+                    score=None, steps=steps, payoff=0.0, events=events,
+                    phi_before=phi_before, phi_after=phi_after)
+
+
+def test_an_effect_is_shown_with_its_steps_events_and_the_motives_it_moved():
+    moved = _decision(14, ("books_delivered", "contract_completed"),
+                      (0.5, 0.2, 0.3, 0.1, 0.4, 0.0), (0.45, 0.2, 0.4002, 0.1, 0.4, 0.0))
+    assert real_nights.effect_line(moved) == (
+        "  effect   14 steps · books_delivered, contract_completed · Safety -0.050 · DeadlineSlack +0.100")
+    assert real_nights.effect_record(moved, night=3) == {
+        "night": 3, "index": 4,
+        "effect": {"steps": 14, "events": ["books_delivered", "contract_completed"],
+                   "motive_changes": {"Safety": -0.05, "DeadlineSlack": 0.1}},
+    }
+    still = _decision(3, (), (0.5,) * 6, (0.5,) * 6)
+    assert real_nights.effect_line(still) == "  effect   3 steps · no events · no motive change"
+
+
+def test_a_choice_record_carries_the_same_facts_as_its_terminal_lines():
+    chosen = Choice(index=0, world_tick=12000, partition="dusk", weights=(1 / 6,) * 6,
+                    assessments=(_assessment("golem_then_torches_v1", "CDS", 0.039),
+                                 _assessment("torch_corridor_v1", None, -0.119)),
+                    chosen="golem_then_torches_v1", score=0.039, support_values=(0.4,) * 6)
+    record = real_nights.choice_record(chosen, night=2)
+    assert record == {
+        "night": 2, "index": 0, "tick": 12000, "phase": "dusk",
+        "weights": dict(zip(real_nights.MOTIVE_NAMES, (1 / 6,) * 6)),
+        "passed": [{"name": "golem_then_torches", "gate": "CDS", "score": 0.039}],
+        "refused": [{"name": "torch_corridor", "score": -0.119}],
+        "chosen": "golem_then_torches", "chosen_gate": "CDS", "chosen_score": 0.039, "over": "regional W_x",
+    }
+    waited = Choice(index=5, world_tick=14668, partition="night_attack", weights=(1 / 6,) * 6,
+                    assessments=(_assessment("return_to_village_v1", None, -0.053),),
+                    chosen="protected_wait_v1", score=-0.053)
+    record = real_nights.choice_record(waited, night=2)
+    assert (record["chosen"], record["chosen_gate"], record["chosen_score"]) == ("protected_wait", None, None)
+
+
+def test_the_live_file_holds_each_choice_and_its_effect_for_the_current_night_only(
+        tmp_path, schedule_weights, monkeypatch):
+    live = tmp_path / "live" / "decisions.jsonl"
+    monkeypatch.setenv(real_nights.LIVE_DECISIONS_ENV, str(live))
+    real_nights.run_real_nights(nights=2, report_dir=tmp_path / "report", model_seeds=3, verbose=False,
+                                make_world=lambda snapshot_id: _FakeServerWorld(snapshot_id))
+    record = json.loads((tmp_path / "report" / "run_real_1.json").read_text(encoding="utf-8"))
+    rows = [json.loads(line) for line in live.read_text(encoding="utf-8").splitlines()]
+    assert {row["night"] for row in rows} == {1}
+    choices = [row for row in rows if "effect" not in row]
+    effects = [row for row in rows if "effect" in row]
+    assert [row["index"] for row in choices] == [row["index"] for row in effects] == list(range(record["decisions"]))
+    # Each effect follows its own choice, before the next choice is made.
+    assert [("effect" in row, row["index"]) for row in rows] == [
+        (is_effect, index) for index in range(record["decisions"]) for is_effect in (False, True)]
+
+
+def test_a_relative_live_file_is_taken_from_the_repository_root(monkeypatch):
+    monkeypatch.delenv(real_nights.LIVE_DECISIONS_ENV, raising=False)
+    assert real_nights.live_decisions_path() is None
+    monkeypatch.setenv(real_nights.LIVE_DECISIONS_ENV, "demo/artifacts/live.jsonl")
+    assert real_nights.live_decisions_path() == real_nights.REPO_ROOT / "demo" / "artifacts" / "live.jsonl"
 
 
 def test_real_nights_are_reproducible_for_the_same_seeds(tmp_path, schedule_weights):

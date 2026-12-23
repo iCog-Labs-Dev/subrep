@@ -7,7 +7,10 @@ real state the bot observed (the paper's "State Graph as simulator"), and the
 bot then runs the chosen option on the server. Weights come from the MDN over
 its weight region (the subrep_mdn policy of demo/run_village_night.py).
 Each choice is printed as it is made, before the bot acts on it: the weights,
-the options each gate passed or refused, and the pick.
+the options each gate passed or refused, and the pick; once the option has
+run, its effect is printed under it (steps, events and the motives it moved).
+With SUBREP_LIVE_DECISIONS set, the same facts are appended to that file, one
+JSON line each, for the bot's sidebar; the file is cleared as each night starts.
 
 A night's files are written as soon as it ends, and nights already in the
 report directory are skipped, so an interrupted run resumes where it stopped.
@@ -60,10 +63,14 @@ from demo.run_village_night import (
 from utils.weight_set_store import WeightSetStore
 from village_sim.env import VillageEnv
 from village_sim.motives import MOTIVE_NAMES
-from village_sim.night import Choice, NightResult, NightRunner
+from village_sim.night import Choice, Decision, NightResult, NightRunner
 from village_sim.options import PROTECTED_WAIT
 from village_sim.state import VillageState
 from village_sim.weights import load_weight_model
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# Names the file each choice and its effect are appended to, for the bot's sidebar (minecraft/bot/README.md).
+LIVE_DECISIONS_ENV = "SUBREP_LIVE_DECISIONS"
 
 DEFAULT_REPORT_DIR = Path("demo/artifacts/village_real")
 DEFAULT_LOGS_DIR = Path("minecraft/logs")
@@ -175,36 +182,96 @@ def choice_lines(choice: Choice) -> list[str]:
     ]
 
 
+def motive_changes(decision: Decision) -> dict[str, float]:
+    """The motives a decision's option moved, rounded as shown; unchanged ones are left out."""
+    changes = {motive: round(after - before, 3)
+               for motive, before, after in zip(MOTIVE_NAMES, decision.phi_before, decision.phi_after)}
+    return {motive: change for motive, change in changes.items() if change != 0.0}
+
+
+def effect_line(decision: Decision) -> str:
+    """What a decision's option did once it ran, as the terminal line under its choice."""
+    parts = [f"{decision.steps} steps", ", ".join(decision.events) or "no events"]
+    changes = motive_changes(decision)
+    parts.append(" · ".join(f"{motive} {change:+.3f}" for motive, change in changes.items()) or "no motive change")
+    return "  effect   " + " · ".join(parts)
+
+
+def choice_record(choice: Choice, night: int) -> dict:
+    """A choice as one line of the live decisions file, the same facts as ``choice_lines``."""
+    def name(option_id: str) -> str:
+        return option_id.removesuffix("_v1")
+
+    waited = choice.chosen == PROTECTED_WAIT.option_id
+    return {
+        "night": night,
+        "index": choice.index,
+        "tick": choice.world_tick,
+        "phase": choice.partition,
+        "weights": dict(zip(MOTIVE_NAMES, choice.weights)),
+        "passed": [{"name": name(a.option_id), "gate": a.gate, "score": a.score}
+                   for a in choice.assessments if a.gate],
+        "refused": [{"name": name(a.option_id), "score": a.score}
+                    for a in choice.assessments if not a.gate],
+        "chosen": name(choice.chosen),
+        "chosen_gate": None if waited else next(a.gate for a in choice.assessments if a.option_id == choice.chosen),
+        "chosen_score": None if waited else choice.score,
+        "over": weights_over(choice.support_values),
+    }
+
+
+def effect_record(decision: Decision, night: int) -> dict:
+    """A decision's effect as one line of the live decisions file, the same facts as ``effect_line``."""
+    return {"night": night, "index": decision.index,
+            "effect": {"steps": decision.steps, "events": list(decision.events),
+                       "motive_changes": motive_changes(decision)}}
+
+
+def live_decisions_path() -> Path | None:
+    """The live decisions file the bot's sidebar shows, if ``SUBREP_LIVE_DECISIONS`` names one.
+
+    A relative path is taken from the repository root, as the bot takes it, so
+    the runner and the bot read the same file whichever folder each started in.
+    """
+    value = os.environ.get(LIVE_DECISIONS_ENV)
+    if not value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+def _append_live(path: Path, record: dict) -> None:
+    # allow_nan=False: the sidebar cannot parse NaN, so a non-finite value fails here, not silently there.
+    with path.open("a", encoding="utf-8") as live:
+        live.write(json.dumps(record, allow_nan=False) + "\n")
+
+
+def _night_callbacks(night: int, verbose: bool, live: Path | None):
+    """The on_choice and on_decision callbacks of one night: the terminal lines and the live file."""
+    if live is not None:
+        # Cleared at each night's start, so the sidebar shows this night only.
+        live.parent.mkdir(parents=True, exist_ok=True)
+        live.write_text("", encoding="utf-8")
+
+    def on_choice(choice: Choice) -> None:
+        if verbose:
+            _print_choice(choice)
+        if live is not None:
+            _append_live(live, choice_record(choice, night))
+
+    def on_decision(decision: Decision) -> None:
+        if verbose:
+            print(effect_line(decision), flush=True)
+        if live is not None:
+            _append_live(live, effect_record(decision, night))
+
+    if not verbose and live is None:
+        return None, None
+    return on_choice, on_decision
+
+
 def _print_choice(choice: Choice) -> None:
     print("\n".join(choice_lines(choice)), flush=True)
-    live_decisions = os.environ.get("SUBREP_LIVE_DECISIONS")
-    if live_decisions:
-        def name(option_id: str) -> str:
-            return option_id.removesuffix("_v1")
-
-        chosen_gate = next(
-            (assessment.gate for assessment in choice.assessments if assessment.option_id == choice.chosen),
-            None,
-        )
-        decision = {
-            "index": choice.index,
-            "tick": choice.world_tick,
-            "phase": choice.partition,
-            "weights": dict(zip(MOTIVE_NAMES, choice.weights)),
-            "passed": [
-                {"name": name(a.option_id), "gate": a.gate, "score": a.score}
-                for a in choice.assessments if a.gate
-            ],
-            "refused": [
-                {"name": name(a.option_id), "score": a.score}
-                for a in choice.assessments if not a.gate
-            ],
-            "chosen": name(choice.chosen),
-            "chosen_gate": chosen_gate,
-            "chosen_score": choice.score,
-        }
-        with open(live_decisions, "a", encoding="utf-8") as decisions_file:
-            decisions_file.write(json.dumps(decision) + "\n")
 
 
 def run_real_nights(
@@ -240,6 +307,7 @@ def run_real_nights(
     settings = {"model_seeds": model_seeds, "mdn_checkpoint": str(mdn_checkpoint), "snapshot_id": snapshot_id,
                 "weight_store": None if weight_store is None else str(weight_store)}
 
+    live = live_decisions_path()
     records = []
     for seed in range(first_seed, first_seed + nights):
         name = f"real_{seed}"
@@ -265,10 +333,11 @@ def run_real_nights(
             raise ValueError(f"the weight store {weight_store} changed since night {records[-1]['seed']} finished; "
                              "restore it or use another report directory")
         world = _ResetRecorder(make_world(snapshot_id))
+        on_choice, on_decision = _night_callbacks(seed, verbose, live)
         started = time.monotonic()
         try:
             night = runner.run(seed, world=world, reset_options={"snapshot_id": snapshot_id},
-                               on_choice=_print_choice if verbose else None)
+                               on_choice=on_choice, on_decision=on_decision)
         finally:
             world.close()
         if world.reset_info["snapshot_id"] != snapshot_id:
