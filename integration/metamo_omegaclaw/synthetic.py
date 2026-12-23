@@ -51,6 +51,8 @@ class GroupedSyntheticBackend:
                 )
             # A complete explanation gives each ranked skill's deltas (MISSING_SKILL_DELTAS).
             skills = request["explanation_evidence"]["skills"]
+            if request["audit_only_certificate_evidence"]["skills"][selected]["gate_type"] == "CVAR":
+                explanation += f" {selected} was admitted by CVaR after its base gate rejected it."
             for skill_id in (selected, runner):
                 if skill_id is not None:
                     stated = " and ".join(

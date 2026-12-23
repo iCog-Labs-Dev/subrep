@@ -74,10 +74,10 @@ def _request(*, admitted=None, label: str = "SYNTHETIC") -> RecommendationReques
 
 
 def _codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
-    """The finding codes, apart from missing deltas: most cases test one claim in a short
-    sentence. The completeness check has its own cases (MISSING_DELTAS)."""
+    """The finding codes, apart from what is missing: most cases test one claim in a short
+    sentence. The completeness checks have their own cases (MISSING_DELTAS and the CVaR one)."""
 
-    return _all_codes(explanation, request) - {"MISSING_SKILL_DELTAS"}
+    return _all_codes(explanation, request) - {"MISSING_SKILL_DELTAS", "CVAR_ADMISSION_NOT_STATED"}
 
 
 def _all_codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
@@ -1538,3 +1538,31 @@ def test_an_abstention_and_an_advisory_concern_need_no_deltas():
         abstention,
     )
     assert claim_findings(_request(), "the two admitted scores are close.") == []
+
+
+SKILL_COUNTS = [
+    # The golden request has 2 admitted skills and 5 excluded ones, one per stage.
+    pytest.param("Two admitted skills were ranked.", set(), id="admitted-count"),
+    pytest.param("Five skills were excluded.", set(), id="excluded-count"),
+    pytest.param("Of the seven skills, two were admitted.", set(), id="total-count"),
+    pytest.param("One skill was excluded by the operator.", set(), id="one-stage-count"),
+    pytest.param("No skills were executed.", set(), id="no-skills"),
+    # From the CVaR live runs: a count that matches no group.
+    pytest.param("Six skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="wrong-excluded-count"),
+    pytest.param("Three admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="wrong-admitted-count"),
+    pytest.param("8 skills were considered.", {"SKILL_COUNT_MISMATCH"}, id="wrong-count-in-digits"),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), SKILL_COUNTS)
+def test_a_number_of_skills_must_count_a_group_of_the_request(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
+
+
+def test_a_cvar_selection_must_be_said_to_be_admitted_by_cvar():
+    request = _cvar_request()
+    stated = f"{RANKING} skill_safety was admitted by CVaR after its base gate PDS rejected it."
+
+    assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(stated, request)
+    assert "CVAR_ADMISSION_NOT_STATED" in _all_codes(RANKING, request)
+    assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(RANKING)

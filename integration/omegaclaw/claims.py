@@ -11,6 +11,7 @@ checks; it is not proven accurate. A person reviews live responses for that.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import (
@@ -343,6 +344,7 @@ def explanation_findings(request: RecommendationRequest, explanation: str) -> li
     findings.extend(_decision_named(request, text))
     findings.extend(_synthetic_not_disclosed(request, text))
     findings.extend(_missing_delta_claims(request, text))
+    findings.extend(_cvar_admission_omitted(request, text))
     findings.extend(_claim_findings(request, text))
     return findings
 
@@ -369,6 +371,7 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_alternative_claims(request, text))
     findings.extend(_certificate_record_claims(request, text))
     findings.extend(_gate_claims(request, text))
+    findings.extend(_skill_count_claims(request, text))
     findings.extend(_certificate_value_claims(request, text))
     findings.extend(_context_label_claims(request, text))
     findings.extend(_empty_context_claims(request, text))
@@ -1464,6 +1467,64 @@ def _gate_claims(request: RecommendationRequest, text: str) -> list[Finding]:
             f"but its gate_type is {gates[skill_id]}",
         )
         for skill_id, claimed in sorted(wrong.items())
+    ]
+
+
+_COUNT_WORDS = {
+    word: number
+    for number, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+_SKILL_COUNT = re.compile(
+    rf"(?<![\w.-])(?P<count>{'|'.join(_COUNT_WORDS)}|\d+)\s+(?:(?:admitted|excluded|certified|"
+    r"candidate|eligible|ranked|remaining|other)\s+)?skills?\b"
+)
+
+
+def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A number of skills that counts no group of the request.
+
+    A CVaR live answer wrote "Six skills" and then named eight. The count may be of the
+    admitted skills, the excluded ones, all of them, or the skills excluded at one stage.
+    """
+
+    stages = Counter(exclusion.stage for exclusion in request.exclusions)
+    admitted, excluded = len(request.admitted_skills), len(request.exclusions)
+    counts = {admitted, excluded, admitted + excluded, *stages.values()}
+    wrong: set[str] = set()
+    for sentence in _SENTENCE_BREAK.split(text):
+        for clause in _clauses(sentence):
+            for match in _SKILL_COUNT.finditer(clause):
+                written = match["count"]
+                number = int(written) if written.isdigit() else _COUNT_WORDS[written]
+                if number not in counts and not _negated(clause, match.start()):
+                    wrong.add(match.group(0))
+    if not wrong:
+        return []
+    return [
+        _finding(
+            "SKILL_COUNT_MISMATCH",
+            f"explanation counts {', '.join(repr(item) for item in sorted(wrong))}, but the request "
+            f"has {admitted} admitted and {excluded} excluded skills",
+        )
+    ]
+
+
+def _cvar_admission_omitted(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A selected skill admitted by CVaR alone must be said to be, since its base gate failed."""
+
+    decision = request.subrep_decision
+    gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
+    if decision.abstain or gates.get(decision.selected_skill_id) != "CVAR" or "cvar" in text:
+        return []
+    return [
+        _finding(
+            "CVAR_ADMISSION_NOT_STATED",
+            f"explanation does not say that {decision.selected_skill_id!r} was admitted by CVaR "
+            "after its base gate rejected it",
+        )
     ]
 
 
