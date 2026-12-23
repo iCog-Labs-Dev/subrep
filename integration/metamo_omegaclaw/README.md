@@ -179,8 +179,9 @@ all fourteen LunarLander candidates are excluded, that reply runs past the
   mostly empty.
 - **Omega keeps one memory per run,** so explanations within a run are not
   independent of each other. Every report states this.
-- **The checks attribute scores, weights and deltas to their skill and
-  objective, but other numbers need only appear in the request.** An
+- **The checks attribute scores, weights, deltas and gates to their skill and
+  objective, and compare ε and α with the request's values of each, but other
+  numbers need only appear in the request.** An
   explanation that quotes the PDS tolerance as a skill's admission margin passes.
   At MetaMo's neutral state ε and α are both 0.1, so a 0.1 quoted for the wrong
   one passes too; the request names them apart (`pds_epsilon`,

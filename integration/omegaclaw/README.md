@@ -130,8 +130,13 @@ non-binding, restricted to the codes defined in `contracts.py`, and must cite
 evidence relevant to that specific concern. The explanation is at most 1,500
 characters (`MAX_EXPLANATION_CHARS`). The prompt asks for about 1,000
 (`EXPLANATION_TARGET_CHARS`), because the model overshoots the number it is given: in
-the live run every over-long answer had been asked for "under 1500". One invalid
-response may be retried; all attempts remain in the audit record. See [When Omega Fails](#when-omega-fails).
+the live run every over-long answer had been asked for "under 1500". It also asks for
+plain sentences in a fixed order (the decision, why, the runner-up, each exclusion, then
+caveats), with field names kept to `evidence_refs`, and for every delta of the selected
+skill and the runner-up worded as "a safety delta of 0.8". It says so when
+`certified_alternatives` is empty, since a live answer described alternative conditions
+that did not exist. One invalid response may be retried; all attempts remain in the
+audit record. See [When Omega Fails](#when-omega-fails).
 
 ## MeTTa Export
 
@@ -199,7 +204,20 @@ finding with a category:
     ("any assumption") is accepted;
   - the objective order given as the cause of a priority, as in "objective_order lists
     safety first, so safety dominates" (`OBJECTIVE_ORDER_AS_PRIORITY`). Priority traced
-    to the weights, or denied, is accepted.
+    to the weights, or denied, is accepted;
+  - a skill said to be admitted by, or to hold a certificate of, a gate other than its
+    `gate_type` (`GATE_MISMATCH`), such as "admitted by PDS" for a CVaR skill. The base
+    gate's rejection of a CVaR skill ("PDS rejected it") is accepted;
+  - an epsilon, or a CVaR tail level (`cvar_confidence`, α, "the lowest 10%"), that is
+    none of the request's values of that kind (`EPSILON_MISMATCH`,
+    `TAIL_LEVEL_MISMATCH`). The two are often both 0.1, so a number that is both is
+    accepted for either;
+  - a number of skills that counts none of the request's groups: the admitted, the
+    excluded, all of them, or the exclusions at one stage (`SKILL_COUNT_MISMATCH`).
+- The explanation must also be complete: it gives every objective delta of the selected
+  skill and of the runner-up (`MISSING_SKILL_DELTAS`), and says that a selected skill
+  admitted by CVaR alone was (`CVAR_ADMISSION_NOT_STATED`). Advisory-concern messages
+  are not held to this.
 - An advisory concern must also cite the evidence that supports its code.
   `CVAR_ONLY_ADMISSION`, for a pick only the CVaR gate admitted, cites the selected
   skill's `gate_type` and `cvar_value`, as `PDS_EPSILON_USED` cites its `gate_type`
@@ -221,12 +239,24 @@ were written for and no others:
 - **Reworded wrong statements pass.** "On efficiency it gains 0.1" passes when the
   efficiency delta is -0.1, because no check recognises that wording. In a gap review,
   five of six reworded wrong statements passed.
-- **Omissions pass.** An explanation that leaves out the runner-up, an exclusion, or
-  the main reason for the selection is not flagged.
-- **Some facts are not checked against their field.** For certificate values
-  (admission margin, epsilon), `delta_r`, and risk-budget values, a number only has to
-  appear somewhere in the request: "admission margin is 0.8" passes when 0.8 is a
-  weight and the margin is 0.1. A wrong gate type ("passed the PDS gate") passes too.
+- **Most omissions pass.** Only the deltas of the selected skill and the runner-up, and
+  a CVaR admission of the selected skill, are required. An explanation that leaves out
+  an exclusion, a score or the main reason for the selection is not flagged. A delta
+  counts as given when its objective and size appear for its skill, so a wrong sign
+  there is left to the delta check.
+- **Some facts are not checked against their field.** For the admission margin,
+  `delta_r` and risk-budget values, a number only has to appear somewhere in the
+  request: "admission margin is 0.8" passes when 0.8 is a weight and the margin is 0.1.
+- **Epsilon and the tail level are read only next to their name** ("epsilon 0.05",
+  "tail level 0.2", "the lowest 20%"). "alpha" also names the MDN's `mdn_alpha`, so a
+  bare "alpha" accepts those values too.
+- **A gate is read only from admission wording** ("admitted by", "passed", "a CDS
+  certificate", "gate_type PDS"), so a wrong gate stated another way passes.
+- **Numbers after "margin" in a list are read as margins** up to the next "score", as
+  in "skill_a (margin 0.1), skill_b (0.4)". A wrong score written unlabelled after a
+  margin passes.
+- **A direction word that compares two skills gives no sign** ("slightly lower
+  deltas", "lower than"), so a sign stated only that way is not checked.
 - **Negated and hypothetical clauses are skipped**, so a wrong statement written as one
   is not checked.
 - **Alternative conditions are read in one shape:** an objective, then a direction
@@ -464,7 +494,10 @@ answers the checks had accepted, and two checks were added for them:
 `EMPTY_CONTEXT_DESCRIBED` rejects exactly the five answers describing empty context
 groups as filled, and `OBJECTIVE_ORDER_AS_PRIORITY` exactly the one giving the objective
 order as the priority. Together they reject the four wrong answers that had been
-accepted, and no answer the review found correct.
+accepted, and no answer the review found correct. The checks added after that (gates,
+epsilon and tail level, skill counts, missing deltas) change no first attempt; they reject
+four retries, two per format, that leave the runner-up's deltas out, all four judged
+incomplete in the review.
 
 **Why the MeTTa answers fail.** Most first-attempt failures are evidence paths Omega
 guessed from the MeTTa layout and that do not exist: 22 responses cited such paths,
