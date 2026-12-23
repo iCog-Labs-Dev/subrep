@@ -60,6 +60,12 @@ class SyntheticOmegaBackend:
                 f"Using synthetic evidence, {selected_id} was selected by SubRep as the "
                 f"only admitted skill with score {selected_score:.3f}."
             )
+        skills = request["explanation_evidence"]["skills"]
+        explanation += "".join(
+            _describe_deltas(skill_id, skills[skill_id]["objective_deltas"])
+            for skill_id in (selected_id, runner_id)
+            if skill_id is not None
+        )
         explanation += exclusions
         return json.dumps(
             {
@@ -75,6 +81,13 @@ class SyntheticOmegaBackend:
             },
             sort_keys=True,
         )
+
+
+def _describe_deltas(skill_id: str, deltas: dict) -> str:
+    """Give each objective delta of a ranked skill, as a complete explanation must."""
+
+    stated = " and ".join(f"a {name} delta of {value:.4f}" for name, value in deltas.items())
+    return f" {skill_id} has {stated}."
 
 
 def _describe_exclusions(exclusions: list[dict]) -> str:

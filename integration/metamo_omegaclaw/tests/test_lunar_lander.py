@@ -270,6 +270,17 @@ def test_the_grouped_backend_fits_every_exclusion(tmp_path):
     assert len(grouped.explanation) < MAX_EXPLANATION_CHARS
 
 
+def _deltas_text(request, *skill_ids) -> str:
+    """The deltas of the given skills, as a complete explanation states them."""
+    skills = {s.skill_id: s for s in request.admitted_skills}
+    return "".join(
+        f" {skill_id} has "
+        + " and ".join(f"a {name} delta of {value:.4f}" for name, value in skills[skill_id].objective_deltas.items())
+        + "."
+        for skill_id in skill_ids
+    )
+
+
 def test_the_fact_checker_handles_real_sized_numbers():
     request = _request(5002)
     skills = {s.skill_id: s for s in request.admitted_skills}
@@ -284,7 +295,7 @@ def test_the_fact_checker_handles_real_sized_numbers():
         f"SubRep selected {chosen.skill_id} with score {chosen.score:.2f}, ahead of "
         f"{runner.skill_id} at {runner.score:.2f}. For {chosen.skill_id}, the Safety delta "
         f"of {safety:+.2f} and the Fuel delta of {fuel:+.2f}."
-    )
+    ) + _deltas_text(request, runner.skill_id)
     assert explanation_findings(request, correct) == []
 
     wrong_skill = correct.replace(f"{fuel:+.2f}", f"{runner.objective_deltas['Fuel']:+.2f}")
@@ -311,7 +322,7 @@ def test_a_wrong_number_matching_the_context_passes():
     text = (
         f"SubRep selected {selected.skill_id} with score {selected.score:.2f}. "
         f"Its certificate admission margin is {tolerance:.2f}."
-    )
+    ) + _deltas_text(request, *filter(None, (decision.selected_skill_id, decision.runner_up_skill_id)))
     assert explanation_findings(request, text) == []
 
 
@@ -543,7 +554,10 @@ def test_metamo_weights_quoted_as_the_scored_weights_are_flagged():
     request = _mdn_request(300139)
     scored, metamo = step["signal"]["weights"][0], step["metamo_weights"][0]
     assert abs(scored - metamo) > 0.01
-    selected = f"SubRep selected {step['selected']}."
+    decision = request.subrep_decision
+    selected = f"SubRep selected {step['selected']}." + _deltas_text(
+        request, *filter(None, (decision.selected_skill_id, decision.runner_up_skill_id))
+    )
     assert explanation_findings(request, f"{selected} Safety carries weight {scored:.3f}.") == []
     codes = {f.code for f in explanation_findings(request, f"{selected} Safety carries weight {metamo:.3f}.")}
     assert "WEIGHT_MISMATCH" in codes

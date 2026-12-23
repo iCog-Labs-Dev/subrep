@@ -342,6 +342,7 @@ def explanation_findings(request: RecommendationRequest, explanation: str) -> li
     findings: list[Finding] = []
     findings.extend(_decision_named(request, text))
     findings.extend(_synthetic_not_disclosed(request, text))
+    findings.extend(_missing_delta_claims(request, text))
     findings.extend(_claim_findings(request, text))
     return findings
 
@@ -823,28 +824,7 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     }
     if not deltas:
         return []
-    names = "|".join(
-        re.escape(item.objective_id.lower())
-        for item in sorted(request.objective_weights, key=lambda item: -len(item.objective_id))
-    )
-    direction = rf"(?:{_DECLINE_WORD}|{_GAIN_WORD})"
-    pairs = re.compile(
-        rf"(?<![\w.])(?P<objective>{names})(?![\w-])\s*(?:objective\s+)?(?P<delta_word>deltas?\s*)?"
-        rf"(?:(?P<verb>{direction})\s+)?(?:by\s+|of\s+|=|:)?\s*{_NUMBER}"
-        rf"|(?<![\w.])(?P<number_first>[-+]?(?:\d+\.\d+|\.\d+))\s+(?:{direction}\s+)?(?:for|on|in)\s+"
-        rf"(?P<objective_after>{names})(?![\w-])"
-    )
-    skill_names = "|".join(_skill_pattern(skill_id) for skill_id in deltas)
-    owners = re.compile(skill_names + r"|\b(?:both|each|all)\s+(?:admitted\s+)?skills?\b")
-    # A live answer named the skill after the number: "safety delta -0.1 for skill_efficiency".
-    named_after = re.compile(
-        rf"\s*,?\s*(?:for|of|from)\s+(?:the\s+)?(?:skill\s+)?(?P<skill>{skill_names})"
-    )
-    # A live answer described a number after it: "efficiency -0.1, a decrease, and safety
-    # 0.8". The direction belongs to -0.1, so the 0.8 must not read it.
-    described_after = re.compile(
-        rf"\s*[,(]\s*(?:an?\s+)?{direction}\s*\)?(?=\s*(?:[,;.)]|$))"
-    )
+    pairs, owners, named_after, described_after = _delta_patterns(request, deltas)
     wrong: dict[tuple[str, str], set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
         delta_word = _DELTA_WORD.search(sentence)
@@ -899,6 +879,102 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
             f"but its SubRep {objective} delta is {deltas[skill_id][objective]:.6g}",
         )
         for (skill_id, objective), numbers in sorted(wrong.items())
+    ]
+
+
+def _delta_patterns(
+    request: RecommendationRequest, deltas: Mapping[str, Mapping[str, float]], loose: bool = False
+) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+    """Patterns for an objective and its number, the skill that owns it, and its direction.
+
+    ``loose`` also reads "safety objective delta is -0.1" and "efficiency objective (delta
+    0.8)". Only the completeness check uses it, to see that a delta was given at all.
+    """
+
+    names = "|".join(
+        re.escape(item.objective_id.lower())
+        for item in sorted(request.objective_weights, key=lambda item: -len(item.objective_id))
+    )
+    direction = rf"(?:{_DECLINE_WORD}|{_GAIN_WORD})"
+    bracket = r"(?:\(\s*)?" if loose else ""
+    link = r"(?:by\s+|of\s+|=|:|(?:is|are|was|were)\s+)?" if loose else r"(?:by\s+|of\s+|=|:)?"
+    pairs = re.compile(
+        rf"(?<![\w.])(?P<objective>{names})(?![\w-])\s*(?:objective\s+)?{bracket}(?P<delta_word>deltas?\s*)?"
+        rf"(?:(?P<verb>{direction})\s+)?{link}\s*{_NUMBER}"
+        rf"|(?<![\w.])(?P<number_first>[-+]?(?:\d+\.\d+|\.\d+))\s+(?:{direction}\s+)?(?:for|on|in)\s+"
+        rf"(?P<objective_after>{names})(?![\w-])"
+    )
+    skill_names = "|".join(_skill_pattern(skill_id) for skill_id in deltas)
+    owners = re.compile(skill_names + r"|\b(?:both|each|all)\s+(?:admitted\s+)?skills?\b")
+    # A live answer named the skill after the number: "safety delta -0.1 for skill_efficiency".
+    named_after = re.compile(
+        rf"\s*,?\s*(?:for|of|from)\s+(?:the\s+)?(?:skill\s+)?(?P<skill>{skill_names})"
+    )
+    # A live answer described a number after it: "efficiency -0.1, a decrease, and safety
+    # 0.8". The direction belongs to -0.1, so the 0.8 must not read it.
+    described_after = re.compile(
+        rf"\s*[,(]\s*(?:an?\s+)?{direction}\s*\)?(?=\s*(?:[,;.)]|$))"
+    )
+    return pairs, owners, named_after, described_after
+
+
+def _missing_delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """The selected skill's and the runner-up's deltas must each be given.
+
+    Live retries left the runner-up's deltas out, or gave none at all, and passed every
+    check. A delta counts as given when its objective and size appear for its skill, in
+    any wording the delta check reads; whether the sign is right is that check's job.
+    """
+
+    decision = request.subrep_decision
+    deltas = {
+        skill.skill_id.lower(): {name.lower(): value for name, value in skill.objective_deltas.items()}
+        for skill in request.admitted_skills
+    }
+    required = [
+        skill_id.lower()
+        for skill_id in (decision.selected_skill_id, decision.runner_up_skill_id)
+        if skill_id is not None and skill_id.lower() in deltas
+    ]
+    if not required:
+        return []
+    pairs, owners, named_after, _ = _delta_patterns(request, deltas, loose=True)
+    given: set[tuple[str, str]] = set()
+    # "skill_safety is the only admitted skill; its objective deltas are ...": a sentence
+    # that names no skill is about the last one named.
+    carried = next(iter(deltas)) if len(deltas) == 1 else None
+    for sentence in _SENTENCE_BREAK.split(text):
+        for match in pairs.finditer(sentence):
+            objective = match["objective"] or match["objective_after"]
+            number = match["number"] or match["number_first"]
+            after = named_after.match(sentence, match.end())
+            if after is not None:
+                owner = after["skill"]
+            else:
+                found = None
+                for found in owners.finditer(sentence[: match.start()]):
+                    pass
+                owner = found.group(0) if found else carried
+            if owner is None:
+                continue
+            for skill_id in [owner] if owner in deltas else list(deltas):
+                if _matches_number(number, deltas[skill_id][objective]):
+                    given.add((skill_id, objective))
+        named = [found.group(0) for found in owners.finditer(sentence) if found.group(0) in deltas]
+        if named:
+            carried = named[-1]
+    missing = {
+        skill_id: [objective for objective in deltas[skill_id] if (skill_id, objective) not in given]
+        for skill_id in required
+    }
+    return [
+        _finding(
+            "MISSING_SKILL_DELTAS",
+            f"explanation does not give {skill_id!r} its {', '.join(objectives)} "
+            f"delta{'s' if len(objectives) > 1 else ''}",
+        )
+        for skill_id, objectives in missing.items()
+        if objectives
     ]
 
 

@@ -184,6 +184,18 @@ def _simulated_omega_client(url: str, token: str) -> None:
             "explanation": (
                 f"Using synthetic evidence, {decision['selected_skill_id']} was selected "
                 f"by SubRep with score {decision['selected_score']:.3f}."
+                + "".join(
+                    f" {skill_id} has "
+                    + " and ".join(
+                        f"a {name} delta of {value:g}"
+                        for name, value in request["explanation_evidence"]["skills"][skill_id][
+                            "objective_deltas"
+                        ].items()
+                    )
+                    + "."
+                    for skill_id in (decision["selected_skill_id"], decision["runner_up_skill_id"])
+                    if skill_id is not None
+                )
             ),
             "evidence_refs": [
                 "subrep_decision.selected_score",

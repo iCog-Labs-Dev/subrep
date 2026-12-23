@@ -161,6 +161,10 @@ def _synthetic_request() -> RecommendationRequest:
     )
 
 
+# A complete explanation gives the selected skill's deltas (MISSING_SKILL_DELTAS).
+SAFE_DELTAS = " safe_skill has a safety delta of 0.6 and a fuel delta of 0.2."
+
+
 def _response(**changes) -> str:
     payload = {
         "schema_version": RESPONSE_SCHEMA_VERSION,
@@ -169,7 +173,7 @@ def _response(**changes) -> str:
         "abstain": False,
         "mode": INTEGRATION_MODE,
         "selection_basis": SELECTION_BASIS,
-        "explanation": "safe_skill was selected by SubRep with a score of 1.5.",
+        "explanation": "safe_skill was selected by SubRep with a score of 1.5." + SAFE_DELTAS,
         "evidence_refs": ["subrep_decision.selected_score"],
         "advisory_concerns": [],
     }
@@ -547,6 +551,10 @@ def test_accepts_evidence_grounded_advisory_concern(tmp_path):
     adapter = OmegaRecommendationAdapter(
         StaticBackend(
             response=_response(
+                explanation=(
+                    "safe_skill was selected by SubRep with a score of 1.5." + SAFE_DELTAS
+                    + " runner_skill has a safety delta of 0.6 and a fuel delta of 0.2."
+                ),
                 evidence_refs=[
                     "subrep_decision.selected_score",
                     "subrep_decision.runner_up_score",
@@ -631,6 +639,10 @@ def test_accepts_negative_high_priority_objective_advisories(tmp_path):
     adapter = OmegaRecommendationAdapter(
         StaticBackend(
             response=_response(
+                explanation=(
+                    "safe_skill was selected by SubRep with a score of 1.5. safe_skill has a "
+                    "safety delta of -0.2 and a fuel delta of 0.2."
+                ),
                 advisory_concerns=[
                     {
                         "code": "NEGATIVE_OBJECTIVE_TRADEOFF",
@@ -766,7 +778,12 @@ def test_prompt_shows_numbers_without_float_noise():
 
 
 def test_an_explanation_quoting_the_rounded_number_is_accepted(tmp_path):
-    raw = _response(explanation="safe_skill was selected by SubRep with a score of 0.82.")
+    raw = _response(
+        explanation=(
+            "safe_skill was selected by SubRep with a score of 0.82. safe_skill has a safety "
+            "delta of 0.8 and a fuel delta of -0.1."
+        )
+    )
 
     outcome = OmegaRecommendationAdapter(
         StaticBackend(response=raw), JsonlAuditStore(tmp_path / "audit.jsonl")
@@ -894,7 +911,7 @@ def test_accepts_explanation_that_distinguishes_exclusion_from_runner_up(tmp_pat
                 explanation=(
                     "safe_skill was selected as the only admitted skill. excluded_skill "
                     "was excluded before ranking, so no admitted runner-up exists."
-                )
+                ) + SAFE_DELTAS
             )
         ),
         JsonlAuditStore(tmp_path / "audit.jsonl"),
@@ -1072,7 +1089,7 @@ def test_rejects_selection_when_admitted_set_is_empty(tmp_path):
 
 
 def _response_of_length(length: int) -> str:
-    base = "safe_skill was selected by SubRep with a score of 1.5. "
+    base = "safe_skill was selected by SubRep with a score of 1.5." + SAFE_DELTAS + " "
     return _response(explanation=base + "x" * (length - len(base)))
 
 

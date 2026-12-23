@@ -74,6 +74,13 @@ def _request(*, admitted=None, label: str = "SYNTHETIC") -> RecommendationReques
 
 
 def _codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
+    """The finding codes, apart from missing deltas: most cases test one claim in a short
+    sentence. The completeness check has its own cases (MISSING_DELTAS)."""
+
+    return _all_codes(explanation, request) - {"MISSING_SKILL_DELTAS"}
+
+
+def _all_codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
     findings = explanation_findings(request or _request(), explanation)
     assert all(finding.category == FACTUAL_FINDING for finding in findings)
     return {finding.code for finding in findings}
@@ -1477,3 +1484,57 @@ def test_gates_epsilons_and_tail_levels_are_compared_with_the_request(sentence, 
 )
 def test_a_request_without_cvar_checks_gates_and_values_too(sentence, expected):
     assert _codes(f"{RANKING} {sentence}") == expected
+
+
+SAFETY_DELTAS = "skill_safety has a safety delta of 0.8 and an efficiency delta of -0.1."
+EFFICIENCY_DELTAS = "skill_efficiency has a safety delta of -0.1 and an efficiency delta of 0.8."
+
+MISSING_DELTAS = [
+    pytest.param(f"{RANKING} {SAFETY_DELTAS} {EFFICIENCY_DELTAS}", set(), id="both-skills-complete"),
+    # From the live retries: the runner-up's deltas left out, or every delta left out.
+    pytest.param(f"{RANKING} {SAFETY_DELTAS}", {"MISSING_SKILL_DELTAS"}, id="runner-up-left-out"),
+    pytest.param(RANKING, {"MISSING_SKILL_DELTAS"}, id="no-deltas"),
+    pytest.param(
+        f"{RANKING} skill_safety has a safety delta of 0.8. {EFFICIENCY_DELTAS}",
+        {"MISSING_SKILL_DELTAS"},
+        id="one-objective-left-out",
+    ),
+    # Wordings of complete live answers.
+    pytest.param(
+        f"{RANKING} skill_safety leads on the safety objective (delta 0.8) while its efficiency "
+        f"objective delta is -0.1; {EFFICIENCY_DELTAS}",
+        set(),
+        id="bracketed-and-is-forms",
+    ),
+    pytest.param(
+        f"{RANKING} skill_safety gains 0.8 on safety and loses 0.1 on efficiency. {EFFICIENCY_DELTAS}",
+        set(),
+        id="gain-and-loss-form",
+    ),
+]
+
+
+@pytest.mark.parametrize(("explanation", "expected"), MISSING_DELTAS)
+def test_the_selected_and_runner_up_deltas_must_be_given(explanation, expected):
+    assert _all_codes(explanation) & {"MISSING_SKILL_DELTAS"} == expected
+
+
+def test_a_sole_skill_needs_only_its_own_deltas_named_once():
+    explanation = (
+        "Using synthetic evidence, skill_safety was selected with a score of 0.64; it is the only "
+        "admitted skill. Its objective deltas: safety +0.8, efficiency -0.1."
+    )
+    request = _scenario_request("mixed_exclusions")
+
+    assert "MISSING_SKILL_DELTAS" not in _all_codes(explanation, request)
+
+
+def test_an_abstention_and_an_advisory_concern_need_no_deltas():
+    from integration.omegaclaw.claims import claim_findings
+
+    abstention = _scenario_request("no_admissible_options")
+    assert "MISSING_SKILL_DELTAS" not in _all_codes(
+        "Using synthetic evidence, no recommendation was made: SubRep found no admissible skill.",
+        abstention,
+    )
+    assert claim_findings(_request(), "the two admitted scores are close.") == []
