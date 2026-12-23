@@ -30,6 +30,8 @@ Relevant code:
   conditioned MDN exists for its objectives)
 - `experiments/lunar_lander_adaptive/` — the frozen, held-out evaluation of adaptive against fixed
   settings; results in `docs/lunar_lander_adaptive_evaluation.md`
+- `integration/metamo_omegaclaw/`: the loop's decisions explained through OmegaClaw; the integration
+  report is `docs/metamo_subrep_omegaclaw_integration.md`
 - `tests/test_bridge_*.py`, `tests/test_minecraft_stub.py`
 
 ---
@@ -818,7 +820,8 @@ admitted by the PDS gate over the MDN's region, or by CVaR alone, is sent with t
 certificate: its region, and for CVaR its CVaR evidence. OmegaClaw's reply is checked and
 logged and never changes the pick, the flight or MetaMo's update. Its README
 (`integration/metamo_omegaclaw/README.md`) describes the mapping, how to run it, and its
-limitations.
+limitations. The integration report, `docs/metamo_subrep_omegaclaw_integration.md`, describes the
+whole loop, its verification with the synthetic stand-in and with the real Omega, and its limits.
 
 ---
 

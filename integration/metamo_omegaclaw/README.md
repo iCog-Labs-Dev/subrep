@@ -6,6 +6,8 @@ explanation contract of the OmegaClaw package (`integration/omegaclaw/`). The pa
 own scenarios use synthetic evidence. This folder only translates SubRep's decisions into
 that contract and calls it; it adds no decision logic.
 
+The integration report is `docs/metamo_subrep_omegaclaw_integration.md`.
+
 It covers both of the loop's modes (`bridge/mdn_controller.py`):
 
 - **The MDN mode (the default):** an MDN conditioned on MetaMo's state predicts a
