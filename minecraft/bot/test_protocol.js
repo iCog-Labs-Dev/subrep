@@ -327,6 +327,15 @@ async function main() {
     Module._load = function(request, parent, isMain) {
       if (request === "mineflayer") return require(${JSON.stringify(path.join(mockDir, "mineflayer.js"))});
       if (request === "mineflayer-pathfinder") return require(${JSON.stringify(path.join(mockDir, "mineflayer-pathfinder", "index.js"))});
+      // MOCK_VIEWER=1 stands in for prismarine-viewer; "missing" makes it absent, as on a fresh checkout.
+      if (request === "prismarine-viewer" && process.env.MOCK_VIEWER === "missing") {
+        const error = new Error("Cannot find module 'prismarine-viewer'");
+        error.code = "MODULE_NOT_FOUND";
+        throw error;
+      }
+      if (request === "prismarine-viewer" && process.env.MOCK_VIEWER === "1") {
+        return { mineflayer: (_bot, options) => console.log("mock viewer port=" + options.port) };
+      }
       return original.apply(this, arguments);
     };
   `);
@@ -767,6 +776,75 @@ async function checkStartGuards(mockDir, offlineProfilePath) {
   assert.match(firstSignIn.output, /mock login username=player@example\.com auth=microsoft/);
   assert.match(firstSignIn.output, /Microsoft sign-in is needed: run the bot once by hand/);
   assert.doesNotMatch(firstSignIn.output, /mock device code/);
+
+  const noDecisionsFile = await runBot(mockDir, offline, { SUBREP_VIEWER: "1", MOCK_VIEWER: "1" });
+  assert.strictEqual(noDecisionsFile.code, 1);
+  assert.match(noDecisionsFile.output, /SUBREP_VIEWER=1 needs SUBREP_LIVE_DECISIONS/);
+
+  const noViewer = await runBot(mockDir, offline, {
+    SUBREP_VIEWER: "1", SUBREP_LIVE_DECISIONS: path.join(mockDir, "live.jsonl"), MOCK_VIEWER: "missing",
+  });
+  assert.strictEqual(noViewer.code, 1);
+  assert.match(noViewer.output, /SUBREP_VIEWER=1 needs prismarine-viewer: Cannot find module 'prismarine-viewer'/);
+  await checkSidebar(mockDir, offlineProfilePath);
+}
+
+// With the viewer on, the sidebar page and the live decisions file are served
+// on 127.0.0.1 only, and the 3D view is started.
+async function checkSidebar(mockDir, profilePath) {
+  const livePath = path.join(mockDir, "live.jsonl");
+  const child = spawn(process.execPath, ["index.js"], {
+    cwd: __dirname,
+    env: {
+      ...process.env,
+      NODE_PATH: mockDir,
+      NODE_OPTIONS: `--require ${path.join(mockDir, "preload.js")}`,
+      SUBREP_BOT_TOKEN: "protocol-test-token",
+      SUBREP_SERVER_PROFILE: profilePath,
+      SUBREP_VIEWER: "1",
+      SUBREP_LIVE_DECISIONS: livePath,
+      MOCK_VIEWER: "1",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (data) => { output += data.toString(); });
+  child.stderr.on("data", (data) => { output += data.toString(); });
+  const get = (url) => new Promise((resolve, reject) => {
+    http.get(url, (response) => {
+      let body = "";
+      response.on("data", (chunk) => { body += chunk; });
+      response.on("end", () => resolve({ statusCode: response.statusCode, body }));
+    }).on("error", reject);
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`sidebar did not start: ${output}`)), 5000);
+      const check = setInterval(() => {
+        if (output.includes("Decisions sidebar on http://127.0.0.1:3001") && output.includes("mock viewer port=3000")) {
+          clearTimeout(timer);
+          clearInterval(check);
+          resolve();
+        }
+      }, 50);
+    });
+    assert.ok(output.includes(`showing ${livePath}`));
+
+    const page = await get("http://127.0.0.1:3001/");
+    assert.strictEqual(page.statusCode, 200);
+    assert.match(page.body, /<iframe src="http:\/\/localhost:3000"/);
+    assert.match(page.body, /Live decisions/);
+
+    const empty = await get("http://127.0.0.1:3001/decisions");
+    assert.deepStrictEqual([empty.statusCode, empty.body], [200, ""]);
+    const lines = '{"night": 0, "index": 0}\n{"night": 0, "index": 0, "effect": {"steps": 3}}\n';
+    fs.writeFileSync(livePath, lines);
+    const live = await get("http://127.0.0.1:3001/decisions");
+    assert.deepStrictEqual([live.statusCode, live.body], [200, lines]);
+    assert.strictEqual((await get("http://127.0.0.1:3001/other")).statusCode, 404);
+  } finally {
+    child.kill("SIGTERM");
+  }
 }
 
 main().catch((error) => {

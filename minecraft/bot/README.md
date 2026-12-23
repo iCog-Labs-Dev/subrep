@@ -114,7 +114,29 @@ certificates "regional W_x": worst case over that region, not an approval under
 every possible weighting. With `--weight-store FILE` each situation's region
 only grows across nights (and across runs that reuse the file), as in the
 simulator's `demo.run_village_night --weight-store`; each night records the
-file's sha256 from before it ran.
+file's sha256 from before it ran. Once the bot has carried out the pick, an
+`effect` line follows it: the steps taken, the world's events and the motives
+that changed.
+
+To show the same decisions beside a 3D view of the bot, set both variables
+before the run (the reset manager passes them to the bot):
+
+```bash
+export SUBREP_VIEWER=1
+export SUBREP_LIVE_DECISIONS=demo/artifacts/live_decisions.jsonl
+```
+
+and open `http://127.0.0.1:3001`. The night runner appends each choice and
+then its effect to that file, one JSON line each, and clears it as each night
+starts; a relative path is taken from the repository root by both. The page
+shows the latest decision (night, weights, passed and refused options, the
+pick with its gate and region, and its effect, or "running…" while the bot
+acts) and the night's earlier decisions. The 3D view is
+[prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) on port
+3000; it is not in `package.json`, so install it in this folder first
+(`npm install --no-save prismarine-viewer`). The bot refuses to start with
+`SUBREP_VIEWER=1` if it or `SUBREP_LIVE_DECISIONS` is missing. The sidebar
+listens only on `127.0.0.1`.
 
 `env.minecraft.live_verify` reads the same `SUBREP_BOT_TOKEN`. Each night restores the snapshot (about 55 to 75 seconds), then takes
 about 9 seconds per step on the local server. A night's files are written to

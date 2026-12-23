@@ -1,7 +1,6 @@
 const http = require("http");
 const fs = require("fs");
 const mineflayer = require("mineflayer");
-const { mineflayer: mineflayerViewer } = require("prismarine-viewer");
 const path = require("path");
 const { Vec3 } = require("vec3");
 const { pathfinder, Movements, goals } = require("mineflayer-pathfinder");
@@ -308,6 +307,28 @@ function botLogin() {
   };
 }
 
+// The 3D view and the decisions sidebar (SUBREP_VIEWER=1), for people watching
+// a night. Checked before the bot logs in, like the other start settings.
+const VIEWER_PORT = 3000;
+const SIDEBAR_PORT = 3001;
+let mineflayerViewer = null;
+let liveDecisionsPath = null;
+if (process.env.SUBREP_VIEWER === "1") {
+  if (!process.env.SUBREP_LIVE_DECISIONS) {
+    console.error("SUBREP_VIEWER=1 needs SUBREP_LIVE_DECISIONS, the file the night runner appends its decisions to");
+    process.exit(1);
+  }
+  // Relative to the repository root, as the night runner takes it.
+  liveDecisionsPath = path.resolve(__dirname, "../..", process.env.SUBREP_LIVE_DECISIONS);
+  try {
+    ({ mineflayer: mineflayerViewer } = require("prismarine-viewer"));
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    console.error(`SUBREP_VIEWER=1 needs prismarine-viewer: ${error.message.split("\n")[0]} (see README.md)`);
+    process.exit(1);
+  }
+}
+
 const bot = mineflayer.createBot({
   host: PROFILE.host,
   port: PROFILE.port,
@@ -316,12 +337,9 @@ const bot = mineflayer.createBot({
 });
 bot.loadPlugin(pathfinder);
 
-if (process.env.SUBREP_VIEWER === "1") {
-  mineflayerViewer(bot, { port: 3000, firstPerson: false });
-
-  const liveDecisionsPath = process.env.SUBREP_LIVE_DECISIONS
-    ? path.resolve(process.env.SUBREP_LIVE_DECISIONS)
-    : path.resolve(__dirname, "../../demo/artifacts/live_decisions.jsonl");
+if (mineflayerViewer) {
+  // Started on spawn, as prismarine-viewer documents: it needs the bot's world and position.
+  bot.once("spawn", () => mineflayerViewer(bot, { port: VIEWER_PORT, firstPerson: false }));
   const decisionsPage = `<!doctype html>
 <html lang="en">
 <head>
@@ -348,13 +366,16 @@ if (process.env.SUBREP_VIEWER === "1") {
     .refused { color: #ff9a9a; background: #351f24; }
     #history { max-height: 180px; overflow-y: auto; }
     .history-line { padding: 4px 0; border-bottom: 1px solid #303743; color: #c3ccd6; }
+    .effect { margin-top: 8px; color: #c3ccd6; overflow-wrap: anywhere; }
+    #status { margin: -8px 0 10px; color: #ff9a9a; }
   </style>
 </head>
 <body>
   <main>
-    <iframe src="http://localhost:3000" title="Prismarine viewer"></iframe>
+    <iframe src="http://localhost:${VIEWER_PORT}" title="Prismarine viewer"></iframe>
     <aside>
       <h1>Live decisions</h1>
+      <div id="status"></div>
       <div id="latest" class="card muted">Waiting for decision 0...</div>
       <h2>Weights</h2>
       <div id="weights"></div>
@@ -372,10 +393,18 @@ if (process.env.SUBREP_VIEWER === "1") {
     const passed = document.getElementById("passed");
     const refused = document.getElementById("refused");
     const history = document.getElementById("history");
+    const status = document.getElementById("status");
     const weightNames = ["Safety", "Reputation", "DeadlineSlack", "InventoryValue", "Sustainability", "Infrastructure"];
-    let renderedDecisionCount = -1;
+    let renderedText = null;
     function formatScore(score) {
       return typeof score === "number" ? (score >= 0 ? "+" : "") + score.toFixed(3) : "—";
+    }
+    // The same words as the runner's "effect" terminal line.
+    function formatEffect(effect) {
+      if (!effect) return "running…";
+      const changes = Object.entries(effect.motive_changes)
+        .map(([motive, change]) => motive + " " + formatScore(change)).join(" · ");
+      return effect.steps + " steps · " + (effect.events.join(", ") || "no events") + " · " + (changes || "no motive change");
     }
     function renderOptions(container, options, isPassed) {
       container.replaceChildren();
@@ -394,7 +423,10 @@ if (process.env.SUBREP_VIEWER === "1") {
         container.appendChild(row);
       }
     }
-    function render(decisions) {
+    function render(rows) {
+      // Each choice is a line, and its effect a later line with the same index.
+      const decisions = rows.filter((row) => !row.effect);
+      const effects = new Map(rows.filter((row) => row.effect).map((row) => [row.index, row.effect]));
       if (!decisions.length) {
         latest.textContent = "Waiting for decision 0...";
         latest.className = "card muted";
@@ -409,7 +441,7 @@ if (process.env.SUBREP_VIEWER === "1") {
       latest.replaceChildren();
       const heading = document.createElement("div");
       heading.className = "decision";
-      heading.textContent = "Decision " + current.index;
+      heading.textContent = "Night " + current.night + " · decision " + current.index;
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = current.phase + " · tick " + current.tick;
@@ -417,8 +449,11 @@ if (process.env.SUBREP_VIEWER === "1") {
       chosen.className = "chosen";
       chosen.textContent = current.chosen_gate === null
         ? current.chosen + " (no certified skill beats waiting)"
-        : current.chosen + " · " + current.chosen_gate + " · " + formatScore(current.chosen_score);
-      latest.append(heading, meta, chosen);
+        : current.chosen + " · " + current.chosen_gate + " over " + current.over + " · " + formatScore(current.chosen_score);
+      const effect = document.createElement("div");
+      effect.className = "effect";
+      effect.textContent = "Effect: " + formatEffect(effects.get(current.index));
+      latest.append(heading, meta, chosen, effect);
 
       weights.replaceChildren();
       for (const name of weightNames) {
@@ -450,7 +485,8 @@ if (process.env.SUBREP_VIEWER === "1") {
         for (const decision of previous) {
           const line = document.createElement("div");
           line.className = "history-line";
-          line.textContent = decision.index + " · " + decision.phase + " · " + decision.chosen;
+          line.textContent = decision.index + " · " + decision.phase + " · " + decision.chosen
+            + " · " + formatEffect(effects.get(decision.index));
           history.appendChild(line);
         }
       }
@@ -460,13 +496,15 @@ if (process.env.SUBREP_VIEWER === "1") {
         const response = await fetch("/decisions", { cache: "no-store" });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const text = (await response.text()).trim();
-        const decisions = text ? text.split(/\\r?\\n/).filter(Boolean).map((line) => JSON.parse(line)) : [];
-        if (decisions.length !== renderedDecisionCount) {
-          render(decisions);
-          renderedDecisionCount = decisions.length;
+        // Compared by content, not line count: a new night clears the file and refills it.
+        if (text !== renderedText) {
+          render(text ? text.split(/\\r?\\n/).filter(Boolean).map((line) => JSON.parse(line)) : []);
+          renderedText = text;
         }
+        status.textContent = "";
       } catch (error) {
-        console.error("Unable to load live decisions:", error);
+        // Shown, so a stale sidebar is never mistaken for the live one.
+        status.textContent = "Unable to load live decisions: " + error.message;
       }
     }
     poll();
@@ -499,7 +537,9 @@ if (process.env.SUBREP_VIEWER === "1") {
     }
     response.writeHead(404);
     response.end();
-  }).listen(3001);
+  }).listen(SIDEBAR_PORT, HOST, () => {
+    console.log(`Decisions sidebar on http://${HOST}:${SIDEBAR_PORT}, showing ${liveDecisionsPath}`);
+  });
 }
 
 let movements;
