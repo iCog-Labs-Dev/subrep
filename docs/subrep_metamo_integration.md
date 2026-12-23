@@ -751,8 +751,10 @@ its gate type, because records and certificates carry those two only, and it
 refuses `gate_type="CVAR"` when its config is created. `--gates cvar` keeps
 `gate_type="PDS"` and sets `use_cvar=True` with `require_cds_or_cvar` off, so
 the CVaR verdict alone decides. The admitted record then carries the gate type
-PDS, and its admission margin is the PDS margin, which is negative when CVaR
-admits a skill PDS would reject.
+PDS. A skill admitted by CVaR reports its CVaR value, at least 0, as its
+admission margin, and the pipeline's stored result keeps the route `CVAR`, the
+base gate's own margin, and the seed and sample count that reproduce the value
+(`_route_fields` in `utils/mdn_runtime_pipeline.py`).
 
 ### The held-out evaluation
 
@@ -816,8 +818,9 @@ found no measurable difference from the direct mapping in landing or fuel: 271 a
 `integration/metamo_omegaclaw/` sends this loop's decisions to OmegaClaw for an
 explanation, in both modes (the MDN mode, the default, and the direct mapping), either
 recorded by a run or live, after SubRep selects and before the selected skill flies. A skill
-admitted by the PDS gate over the MDN's region, or by CVaR alone, is sent with that
-certificate: its region, and for CVaR its CVaR evidence. OmegaClaw's reply is checked and
+admitted by the PDS gate over the MDN's region, or by CVaR (in the MDN mode, or in the direct
+mapping with a CVaR gate), is sent with that certificate: its region, and for CVaR its CVaR
+evidence. OmegaClaw's reply is checked and
 logged and never changes the pick, the flight or MetaMo's update. Its README
 (`integration/metamo_omegaclaw/README.md`) describes the mapping, how to run it, and its
 limitations. The integration report, `docs/metamo_subrep_omegaclaw_integration.md`, describes the

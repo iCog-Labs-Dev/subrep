@@ -60,7 +60,10 @@ lies outside its own region, the prediction is refused and the step runs as the 
 (`bridge/mdn_controller.py`).
 
 **The direct mapping.** MetaMo's weights, and the PDS gate over the full simplex, after the same
-guard.
+guard. With `gates` `pds-or-cvar` or `cvar` in its settings, the CVaR gate also runs, over the
+distribution of the MDN at the settings' `mdn` for the start observation: an MDN that is not
+conditioned on MetaMo. With `pds-or-cvar` it admits a skill PDS rejects; with `cvar` its verdict
+alone decides.
 
 MetaMo keeps the risk budgets in both modes. The adapter reads which mode a step ran in from the
 step itself, so a refused prediction is explained as the direct mapping.
@@ -84,23 +87,29 @@ stored certificates, while the loop certifies every candidate afresh on each sta
 |---|---|---|---|
 | PDS over the full simplex | CDS when Δr + min Δn ≥ 0, otherwise PDS | Δr + min Δn, plus the tolerance for PDS | `FULL_SIMPLEX` |
 | PDS over the MDN's region | CDS or PDS, with the worst change over W_x in place of min Δn | as above | `MDN_WX`, with ψ, the MDN's concentration and its support values |
-| CVaR alone (MDN mode) | `CVAR` | the CVaR value, at least 0 | `MDN_WX`, with the MDN's concentration |
+| CVaR (the MDN mode; the direct mapping with `pds-or-cvar` or `cvar`) | `CVAR` | the CVaR value, at least 0 | `MDN_WX`, with the MDN's concentration; support values 1 where the PDS gate checks the full simplex |
 
   A `CVAR` skill also carries its CVaR evidence: the value, the tail level α, the sample count, the
-  sample seed and the base gate's own negative margin. Like every `MDN_WX` skill, it is certified
-  for the MDN's distribution, not for every weighting, so it has no certified alternatives.
+  sample seed and the base gate's own margin. That margin is negative where the base gate or CVaR
+  admits, and of any sign where CVaR decides alone. Like every `MDN_WX` skill, a `CVAR` skill is
+  certified for the MDN's distribution, not for every weighting, so it has no certified
+  alternatives.
 - **Rejected skills:** `GATE_FAILED` exclusions, whose reason names the check that rejected the
-  skill: the task-failure guard, the PDS gate, or both the PDS gate and the CVaR gate.
+  skill: the task-failure guard, the PDS gate, both the PDS gate and the CVaR gate where either
+  admits, or the CVaR gate where it decides alone.
 - **The decision:** the contract ranks the admitted skills itself, and the builder raises
   `DecisionMismatch` unless the contract's pick is SubRep's or both abstain.
 - **Task context:** the decision step, the seed the candidates were certified on and the seed the
   pick flies from, ε and the PDS tolerance, the mode, MetaMo's Securing, Threshold and Approach,
-  and in the MDN mode whether the prediction was refused and, where CVaR can admit, α.
+  in the MDN mode whether the prediction was refused, and, wherever CVaR can admit, α.
 
-In a live run every margin the adapter computes is checked against the pipeline's own. In a replay,
-the CVaR values are not in the recorded steps, so `integration/metamo_omegaclaw/replay.py` computes
-each one again from the seed the run derived, and refuses a value that disagrees with the recorded
-verdict.
+In a live run every margin the adapter computes is checked against the pipeline's own. The MDN
+mode's pipeline derives each CVaR seed from its own seed, the start and the skill, so the live hook
+computes each CVaR value again and checks it against the record's. The direct mapping draws its
+CVaR seeds at random, so there the value is read from the result the pipeline stored for the step,
+and checked against the record's margin. In a replay, the CVaR values are not in the recorded
+steps, so `integration/metamo_omegaclaw/replay.py` computes each one again from the seed the run
+derived, and refuses a value that disagrees with the recorded verdict.
 
 ### 3.2 What Omega is told, and how its reply is checked
 
@@ -115,7 +124,8 @@ The reply is checked in three layers:
 1. **Format:** the reply's schema, its request ID, its mode and its selection basis.
 2. **The decision:** the reply's selected skill and abstention echo SubRep's, it cites the
    decision's scores, and every advisory concern cites the evidence it needs. For example,
-   `CVAR_ONLY_ADMISSION` must be about a selected `CVAR` skill and cite its gate type and CVaR value.
+   `CVAR_ONLY_ADMISSION` must be about a selected `CVAR` skill whose base gate rejected it, and cite
+   its gate type and CVaR value.
 3. **The explanation text** (`integration/omegaclaw/claims.py`): the skills named and the roles
    given to them, and the scores, weights, deltas, numbers and alternatives quoted in the prose,
    are compared with the request.
@@ -134,14 +144,18 @@ held-out decisions of the comparison's `mdn` arm. The changes, all additive:
 
 | File | Change |
 |---|---|
-| `contracts.py` | the `CVAR` gate type; `CvarEvidence` and its checks (a `CVAR` skill must carry it, must be `MDN_WX`, and its margin must equal its CVaR value; no other skill may carry it); the `CVAR_ONLY_ADMISSION` concern; request schema `v5` |
-| `adapter.py` | the CVaR rule in the prompt, added only when a request holds a `CVAR` skill; the CERTIFICATION stage named as CDS, PDS or CVaR |
-| `validation.py` | the evidence `CVAR_ONLY_ADMISSION` must cite |
+| `contracts.py` | the `CVAR` gate type; `CvarEvidence` and its checks (a `CVAR` skill must carry it, must be `MDN_WX`, and its margin must equal its CVaR value; no other skill may carry it; its base margin may be of any finite sign); the `CVAR_ONLY_ADMISSION` concern; request schema `v5` |
+| `adapter.py` | the CVaR rule in the prompt, added only when a request holds a `CVAR` skill, and true where the base gate rejected the skill and where CVaR decided alone; the CERTIFICATION stage named as CDS, PDS or CVaR |
+| `validation.py` | the evidence `CVAR_ONLY_ADMISSION` must cite, and that the pick's base gate rejected it |
 | `metta_export.py` | request schema `v5` |
 | `service.py` | `recommend_from_library` and `build_request_from_library` take the current `mdn_alpha` and, optionally, the tail level, and pass them to `SkillLibrary.query_admissible`; a `CVAR` certificate's evidence is copied into the request |
 
-Every CDS or PDS request reads as before apart from the schema version and the stage wording, and
-every existing package test passes unchanged.
+Every CDS or PDS request reads as before apart from the schema version and the stage wording. Every
+existing package test passes; one case, which refused a CVaR certificate whose base gate passed,
+now refuses a non-finite base margin instead.
+
+In the adapter (`integration/metamo_omegaclaw/`), the direct mapping's CVaR decisions are explained
+with both CVaR settings, and the live hook computes the MDN mode's CVaR values again (§3.1).
 
 ---
 
@@ -162,6 +176,10 @@ Run the loop live, asking Omega before each flight (`--mode mdn` is the default)
 python -m integration.metamo_omegaclaw live --first-seed 300000 --steps 10 --execution held_out
 python -m integration.metamo_omegaclaw live --mode direct --first-seed 5000 --steps 10 --execution held_out
 ```
+
+The frozen evaluation ran the direct mapping with `gates` `pds`. To explain its CVaR, pass a
+settings file whose `gates` is `pds-or-cvar` or `cvar`, for example a copy of
+`experiments/lunar_lander_adaptive/development_settings.json`, with `--settings`.
 
 Both commands default to a deterministic synthetic stand-in for Omega and write the audit log and a
 JSON report under `runs/omegaclaw_lunar_lander/`. For Omega itself, add `--backend live` with the
@@ -187,9 +205,11 @@ loop decides the same with and without OmegaClaw. It does not test what a langua
 | Replay in MeTTa, starts 300139, 300000 and 300045 | 3 | all valid |
 | Live, MDN mode, starts 300000–300009, held-out flights | 10 | every step record identical to the comparison's `mdn` arm |
 | Live, the direct mapping, seeds 5000–5009, held-out flights | 10 | every step record identical to the evaluation's `adaptive` arm |
+| Live, the direct mapping with `pds-or-cvar`, development seeds 2–6, held-out flights | 5 | 5 accepted; 17 admitted skills `CVAR`, the picks CDS |
+| Live, the direct mapping with `cvar`, development seeds 2–6, held-out flights | 5 | 5 accepted; all 40 admitted skills `CVAR`, the picks among them |
 
 The test suite on the CI paths (`tests/`, `integration/omegaclaw/tests`,
-`integration/metamo_omegaclaw/tests`), with MetaMo required: 2,044 passed, 2 xfailed, 0 skipped.
+`integration/metamo_omegaclaw/tests`), with MetaMo required: 2,057 passed, 2 xfailed, 0 skipped.
 
 ### 6.2 With the real Omega
 
@@ -245,6 +265,26 @@ decide. The comparison's other arms largely repeat its picks.
   had been used to admit the selected skill, which passed CDS, and at seed 5007 it said another skill would
   rank higher under a condition SubRep does not list.
 
+**The direct mapping's CVaR,** with the same provider, model and image: development seeds 2–6, five
+steps per setting, held-out flights, a fresh Omega per run.
+
+| Run | Decisions | Accepted | Refused | Timed out | Valid on the first attempt |
+|---|---|---|---|---|---|
+| `pds-or-cvar` | 5 | 5 | 0 | 0 | 5 |
+| `cvar` | 5 | 1 | 3 | 1 | 0 |
+
+- **SubRep's decisions did not change:** both runs gave step records identical to the stand-in runs
+  of the same settings and seeds. Every request built; 57 admitted skills were `CVAR`, and in the
+  `cvar` run all five picks were CVaR admissions whose base gate also passed.
+- **Every refusal came from one misreading.** In the `cvar` run, Omega described the runner-up as
+  having "slightly lower deltas: Safety 200.989 and Fuel -91.0", a comparison with the selected
+  skill. The delta check in `integration/omegaclaw/claims.py` reads "lower" as a decrease, so it
+  took Safety as −200.989 and flagged `DELTA_MISMATCH`. At seeds 2 and 3 the sentence is true; at
+  seed 6 it is also wrong in substance, calling the runner-up's Fuel change of −143 lower than the
+  selected skill's −144.
+- **The time-out** (seed 5) came on the second attempt; Omega's log records no provider time-out.
+  The result is reported as it is.
+
 ### 6.3 What each shows
 
 - **The stand-in** shows that every recorded and live decision becomes a valid request, in both modes
@@ -260,9 +300,11 @@ decide. The comparison's other arms largely repeat its picks.
 
 **Of the explanation:**
 
-1. **The checks refuse some correct explanations.** 24 of the 30 refusals in §6.2 are misreadings of
-   correct text. They fail safe, refusing a correct explanation rather than accepting a wrong one,
-   and SubRep's decision is unaffected.
+1. **The checks refuse some correct explanations.** 24 of the 30 refusals in the main real-Omega
+   runs of §6.2, and 2 of the 3 in the direct mapping's CVaR run, are misreadings of correct text:
+   a word after "runner-up is" read as a skill ID, unlabelled margins read as scores, and a
+   comparison ("lower deltas") read as a decrease. They fail safe, refusing a correct explanation
+   rather than accepting a wrong one, and SubRep's decision is unaffected.
 2. **The checks flag known kinds of error; they cannot prove an explanation correct.**
    - Scores, weights and deltas are attributed to their skill and objective, but other numbers need
      only appear in the request: at MetaMo's neutral state ε and α are both 0.1, so a 0.1 quoted for
@@ -275,28 +317,24 @@ decide. The comparison's other arms largely repeat its picks.
      `CVAR` skill passes.
 3. **Omega keeps one memory per run,** so explanations within a run are not independent. Each real
    run in §6.2 started on an empty memory.
-4. **Live results depend on the provider, model and Omega image,** which every live report records.
 
 **Of the CVaR evidence:**
 
-5. **A `CVAR` certificate must have a negative base margin.** In the MDN mode a skill is `CVAR` only
-   when its base gate rejected it, so this always holds there. A pipeline where CVaR decides alone
-   also labels `CVAR` the skills whose base gate passed; the contract refuses their certificates.
-6. **The direct mapping is explained with PDS only.** `run_live` refuses settings whose gates include
-   CVaR: there a CVaR admission has no MDN prediction to describe it with.
-7. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
+4. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
    exclusion is "Failed the SubRep CDS/PDS certification gates" (`integration/omegaclaw/contracts.py:71`),
-   although in the MDN mode a rejected skill also failed CVaR. The real Omega repeated it in three of
-   its five explanations of the CVaR picks.
-8. **The live hook reads a CVaR admission's evidence from the pipeline's stored result.** If a start
-   were certified twice under a changed budget, the stored result would hold the first values and
-   the hook would raise.
-9. **A library entry's region type is the entry's, not its certificate's.** `SkillLibrary.add_skill`
+   although where CVaR runs a rejected skill also failed CVaR. Each exclusion's own reason names the
+   right gates. The real Omega repeated the description in three of its five explanations of the CVaR
+   picks.
+5. **In the direct mapping, the live hook reads a CVaR admission's evidence from the pipeline's
+   stored result,** because its CVaR seeds are random. It checks that the result is the step's own;
+   if a start were certified twice in one run under a changed budget, it would raise. Each step of a
+   run certifies a new start.
+6. **A library entry's region type is the entry's, not its certificate's.** `SkillLibrary.add_skill`
    defaults the region type to `FULL_SIMPLEX`, while a `CVAR` certificate is always `MDN_WX`, and the
    service sends the entry's type. A `CVAR` skill added without its region arguments is refused by
    the contract.
 
 **Of the test bed:**
 
-10. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
-    objectives need no change to it.
+7. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
+   objectives need no change to it.
