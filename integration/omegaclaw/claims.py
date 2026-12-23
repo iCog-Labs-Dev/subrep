@@ -198,6 +198,9 @@ _NOT_A_SKILL_ID = frozenset(
     runner runner-up second-best best top first second third last highest lowest
     highest-scoring top-scoring lower-scoring higher-scoring next sole single final
     eligible null nil status role rank ranking spot title standing
+    small smaller very close closer narrow narrower tiny slight large larger big wide
+    negligible modest marginal minimal slim substantial considerable significant clear
+    comfortable quite rather relatively fairly much far well
     """.split()
 )
 # After "the runner-up" a verb can stand where a name could ("the runner-up trails by
@@ -256,6 +259,11 @@ _DECLINE_WORD = (
 )
 _GAIN_WORD = r"(?:increas\w*|rises?|rising|rose|gain\w*|improv\w*|rais\w*|boost\w*)"
 _DIRECTION = re.compile(rf"\b(?:(?P<decline>{_DECLINE_WORD})|(?P<gain>{_GAIN_WORD}))\b")
+# "slightly lower deltas" and "lower than skill_safety" compare two skills; they give no sign.
+_COMPARISON_AFTER = re.compile(r"\s+(?:[a-z_]+\s+)?deltas?\b|\s+than\b")
+# A number after "margin" in a list is a margin, and so are the unlabelled ones after it:
+# "CDS for ppo_deterministic (margin 111.79), ppo_stochastic (114.89)".
+_SCORE_LABEL = re.compile(r"(?:\b|(?<=_))(?:(?P<margin>margins?)\b|(?P<score>scor\w*))")
 # A weight times a delta is a contribution to the score, not a delta.
 _CONTRIBUTION_WORD = re.compile(r"\bweighted\b|\bcontribut\w*|\bproducts?\b|\btimes\b|×")
 
@@ -698,11 +706,17 @@ def _score_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     runner_up = request.subrep_decision.runner_up_skill_id
     wrong: dict[str, set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
+        margin_list = False
         for clause in _clauses(sentence):
             claimed: list[tuple[str, str]] = []
             for skill_id in ids:
                 pattern = re.compile(_skill_pattern(skill_id) + _SCORE_AFTER_ID)
-                claimed.extend((skill_id, match["number"]) for match in pattern.finditer(clause))
+                for match in pattern.finditer(clause):
+                    unlabelled = not re.search(r"scor", match.group(0))
+                    if unlabelled and _margin_in_effect(clause[: match.start()], margin_list):
+                        continue
+                    claimed.append((skill_id, match["number"]))
+            margin_list = _margin_in_effect(clause, margin_list)
             mentions = _mentions(clause, ids)
             for match in _SCORE_WORD.finditer(clause):
                 owner = [skill_id for start, skill_id in mentions if start < match.start()]
@@ -737,6 +751,15 @@ def _score_claims(request: RecommendationRequest, text: str) -> list[Finding]:
             )
         findings.append(_finding("SCORE_MISMATCH", message))
     return findings
+
+
+def _margin_in_effect(text: str, carried: bool) -> bool:
+    """True when the last of "margin" and "score" in ``text`` is "margin", else ``carried``."""
+
+    label = None
+    for label in _SCORE_LABEL.finditer(text):
+        pass
+    return carried if label is None else label["margin"] is not None
 
 
 def _weight_claims(request: RecommendationRequest, text: str) -> list[Finding]:
@@ -856,7 +879,7 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
                 continue
             # "gains 0.8 on safety and 0.1 on efficiency" states two changes with one verb.
             own_word = own_word or bool(
-                match["number_first"] and _DIRECTION.search(sentence[scope_start : match.end()])
+                match["number_first"] and _directions(sentence[scope_start : match.end()])
             )
             if not (own_word or after_delta):
                 continue
@@ -883,10 +906,18 @@ def _stated_delta(number: str, wording: str) -> float:
     value = float(number)
     if number[0] in "+-":
         return value
-    found = None
-    for found in _DIRECTION.finditer(wording):
-        pass
-    return -value if found is not None and found["decline"] else value
+    found = _directions(wording)
+    return -value if found and found[-1]["decline"] else value
+
+
+def _directions(wording: str) -> list[re.Match[str]]:
+    """Direction words that state a change, leaving out comparisons with another skill."""
+
+    return [
+        match
+        for match in _DIRECTION.finditer(wording)
+        if not _COMPARISON_AFTER.match(wording, match.end())
+    ]
 
 
 def _last_mention_end(clause: str, skill_id: str, before: int) -> int:

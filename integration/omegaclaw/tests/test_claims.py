@@ -706,6 +706,13 @@ ROLE_WORDING_THAT_NAMES_NO_SKILL = [
         id="selected-then-adverb",
     ),
     pytest.param(f"{RANKING} skill_safety was chosen solely on its final selection score.", id="chosen-solely"),
+    # From the CVaR live runs: a description of the gap where an ID could stand.
+    pytest.param(
+        f"{RANKING} The score gap between the selected skill and runner-up is small (0.54).",
+        id="runner-up-is-small",
+    ),
+    pytest.param(f"{RANKING} The runner-up is very close behind.", id="runner-up-is-very-close"),
+    pytest.param(f"{RANKING} The lead over the runner-up is narrow.", id="runner-up-is-narrow"),
 ]
 
 
@@ -889,11 +896,44 @@ DELTA_WORDING = [
     ),
     pytest.param("skill_safety has an efficiency delta of 0.1 (a decrease).", set(), id="decrease-signs-its-number"),
     pytest.param("skill_safety has a safety delta of 0.8, a decrease.", {"DELTA_MISMATCH"}, id="decrease-for-a-positive-delta"),
+    # From the CVaR live runs: "lower" compares the runner-up with the selected skill.
+    pytest.param(
+        "The runner-up skill_efficiency has slightly lower deltas: efficiency 0.8 and safety -0.1.",
+        set(),
+        id="lower-deltas-is-a-comparison",
+    ),
+    pytest.param(
+        "skill_efficiency's deltas are lower than the selected skill's: efficiency 0.8 and safety -0.1.",
+        set(),
+        id="lower-than-is-a-comparison",
+    ),
+    pytest.param("skill_efficiency's efficiency fell by 0.8.", {"DELTA_MISMATCH"}, id="fell-by-still-states-a-sign"),
 ]
 
 
 @pytest.mark.parametrize(("sentence", "expected"), DELTA_WORDING)
 def test_each_delta_must_belong_to_its_skill_and_objective(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
+
+
+MARGIN_LISTS = [
+    # From the CVaR live runs: unlabelled numbers after "margin" in a list are margins.
+    pytest.param(
+        "Both skills passed CDS: skill_safety (margin 0.1), skill_efficiency (0.1).",
+        set(),
+        id="margin-list",
+    ),
+    pytest.param("Their scores: skill_safety (0.1), skill_efficiency (0.28).", {"SCORE_MISMATCH"}, id="score-list"),
+    pytest.param(
+        "skill_safety (margin 0.1) has a final score of 0.82, ahead of skill_efficiency (0.82).",
+        {"SCORE_MISMATCH"},
+        id="score-after-margin-is-a-score",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), MARGIN_LISTS)
+def test_numbers_in_a_margin_list_are_not_scores(sentence, expected):
     assert _codes(f"{RANKING} {sentence}") == expected
 
 
