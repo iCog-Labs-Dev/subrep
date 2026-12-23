@@ -11,7 +11,7 @@ checks; it is not proven accurate. A person reviews live responses for that.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import (
     CERTIFICATION_STAGE,
@@ -64,7 +64,7 @@ _EXCLUDE_VERB = (
     r"disqualif\w*|ruled\s+out|screened\s+out)"
 )
 _CERTIFICATION = (
-    r"(?:(?:sub ?rep\s+)?(?:cds\s*(?:/|or|and)\s*pds|cds|pds)\s+)?"
+    r"(?:(?:sub ?rep\s+)?(?:cds\s*(?:/|or|and)\s*pds|cds|pds[- ]cvar|pds|cvar)\s+)?"
     r"(?:certification(?:\s+gates?)?|gates?|admission\s+gates?)"
 )
 # "Above the minimum" and "below the maximum" are within budget, so each limit has its own verbs.
@@ -367,6 +367,8 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_evidence_label_claims(request, text))
     findings.extend(_alternative_claims(request, text))
     findings.extend(_certificate_record_claims(request, text))
+    findings.extend(_gate_claims(request, text))
+    findings.extend(_certificate_value_claims(request, text))
     findings.extend(_context_label_claims(request, text))
     findings.extend(_empty_context_claims(request, text))
     findings.extend(_objective_order_claims(text))
@@ -1329,6 +1331,133 @@ def _condition_problem(
         f"the stated threshold ({written}) for {stated} differs from SubRep's "
         f"{candidates[0]['threshold_weight']:.6g}"
     )
+
+
+# --- Gates, epsilon and the CVaR tail level -------------------------------------------
+# "PDS-CVaR" and "PDS-epsilon" name the CVaR and PDS gates.
+_GATE = r"(?P<gate>pds[- ]?cvar|cvar|cds|pds(?:[- ]?(?:epsilon|ε))?)\b(?!\s*(?:/|,|or|and)\s*(?:cds|pds|cvar)\b)"
+# Admission wording only: "PDS rejected it" is about the base gate of a CVAR skill.
+_GATE_CLAIMS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        rf"\b(?:admitted|certified|accepted|approved)\s+(?:by|through|via|under|with|at)\s+"
+        rf"(?:the\s+|its\s+|a\s+)?(?:sub ?rep\s+)?{_GATE}",
+        rf"\bpass(?:ed|es|ing)?\s+(?:the\s+|its\s+)?(?:sub ?rep\s+)?{_GATE}",
+        rf"\b{_GATE}(?:\s+gate)?[- ](?:admitted|certified|certificate)\b",
+        rf"\bgate[_ ]type\s*(?:is|=|:|of|was)?\s*{_GATE}",
+    )
+)
+_VALUE_NUMBER = r"(?P<number>[-+]?(?:\d+(?:\.\d+)?|\.\d+))(?P<percent>\s*%)?"
+_VALUE_LINK = r"\s*(?:\(\s*[^)]{1,12}\)\s*)?(?:value\s+)?(?:of|=|:|is|was|at|set\s+to)?\s*(?:about\s+)?"
+_EPSILON_CLAIM = re.compile(rf"(?<![\w-])(?:max_certificate_epsilon|epsilon|ε)(?![\w-]){_VALUE_LINK}{_VALUE_NUMBER}")
+# "alpha" also names the MDN's Dirichlet parameters (mdn_alpha), which are not a tail level.
+_TAIL_CLAIM = re.compile(
+    rf"(?<![\w-])(?<!mdn_)(?<!mdn )(?<!dirichlet )"
+    rf"(?P<word>cvar[_ ]confidence|confidence\s+level|tail\s+(?:level|share|fraction|probability)|"
+    rf"α|alpha)(?![\w-]){_VALUE_LINK}{_VALUE_NUMBER}"
+    rf"|\b(?:lowest|worst|bottom)\s+(?P<share>\d+(?:\.\d+)?)\s*%"
+)
+
+
+def _gate_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A skill described as admitted by, or certified by, a gate other than its own.
+
+    A CVAR skill was rejected by its base gate (CDS or PDS) and admitted by CVaR alone,
+    so "admitted by PDS" is wrong for it; the base gate's rejection is not checked.
+    """
+
+    gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
+    ids = _skill_ids(request)
+    wrong: dict[str, set[str]] = {}
+    for sentence in _SENTENCE_BREAK.split(text):
+        clauses = _clauses(sentence)
+        mentions = [_mentions(clause, ids) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            for pattern in _GATE_CLAIMS:
+                for match in _asserted(pattern, clause):
+                    subject = _subject(mentions, index, match.start())
+                    if subject is None and len(gates) == 1:
+                        subject = next(iter(gates))
+                    claimed = _gate_name(match["gate"])
+                    if subject in gates and claimed != gates[subject]:
+                        wrong.setdefault(subject, set()).add(claimed)
+    return [
+        _finding(
+            "GATE_MISMATCH",
+            f"explanation says {skill_id!r} was admitted by {' and '.join(sorted(claimed))}, "
+            f"but its gate_type is {gates[skill_id]}",
+        )
+        for skill_id, claimed in sorted(wrong.items())
+    ]
+
+
+def _gate_name(written: str) -> str:
+    if "cvar" in written:
+        return "CVAR"
+    return "CDS" if written.startswith("cds") else "PDS"
+
+
+def _certificate_value_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """An epsilon or CVaR tail level that is none of the request's values of that kind.
+
+    Both are often 0.1, so a number that is both is accepted for either; one that is only
+    a tail level, given as epsilon, is not.
+    """
+
+    payload = request.to_dict()
+    epsilons = list(_keyed_numbers(payload, lambda key: "epsilon" in key))
+    # An excluded skill's epsilon is written only in its reason: "Certificate epsilon 0.05 exceeds".
+    epsilons += [
+        float(match["number"])
+        for leaf in _text_leaves(payload)
+        for match in _EPSILON_CLAIM.finditer(_normalise(leaf))
+        if not match["percent"]
+    ]
+    tails = list(_keyed_numbers(payload, lambda key: key == "cvar_confidence"))
+    alphas = tails + list(_keyed_numbers(payload, lambda key: key == "mdn_alpha"))
+    wrong: dict[str, set[str]] = {}
+    for sentence in _SENTENCE_BREAK.split(text):
+        for clause in _clauses(sentence):
+            for match in _EPSILON_CLAIM.finditer(clause):
+                if not _negated(clause, match.start()) and not _value_in(match, epsilons):
+                    wrong.setdefault("EPSILON_MISMATCH", set()).add(match.group(0).strip())
+            for match in _TAIL_CLAIM.finditer(clause):
+                if _negated(clause, match.start()):
+                    continue
+                allowed = alphas if match["word"] in ("α", "alpha") else tails
+                if not _value_in(match, allowed):
+                    wrong.setdefault("TAIL_LEVEL_MISMATCH", set()).add(match.group(0).strip())
+    names = {"EPSILON_MISMATCH": ("epsilon", epsilons), "TAIL_LEVEL_MISMATCH": ("CVaR tail level", tails)}
+    return [
+        _finding(
+            code,
+            f"explanation states {', '.join(repr(item) for item in sorted(claims))}, but the "
+            f"request's {names[code][0]} values are {sorted(set(names[code][1])) or 'none'}",
+        )
+        for code, claims in sorted(wrong.items())
+    ]
+
+
+def _keyed_numbers(value: Any, wanted: Callable[[str], bool], key: str = "") -> Iterable[float]:
+    """Numbers held under a key that ``wanted`` accepts, at any depth."""
+
+    if isinstance(value, Mapping):
+        for child_key, child in value.items():
+            yield from _keyed_numbers(child, wanted, str(child_key))
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _keyed_numbers(child, wanted, key)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool) and wanted(key):
+        yield float(value)
+
+
+def _value_in(match: re.Match[str], values: list[float]) -> bool:
+    groups = match.groupdict()
+    written = groups["number"] or groups.get("share")
+    if groups["percent"] or groups.get("share"):
+        size = float(written) / 100.0
+        return any(abs(size - value) <= _tolerance(written) / 100.0 for value in values)
+    return any(_matches(written, value) for value in values)
 
 
 # --- Certificate records, context labels and decision history ------------------------

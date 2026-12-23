@@ -9,6 +9,8 @@ import pytest
 from integration.omegaclaw.claims import explanation_findings
 from integration.omegaclaw.contracts import (
     EXCLUSION_REASONS,
+    CertifiedWeightRegion,
+    CvarEvidence,
     FACTUAL_FINDING,
     ObjectiveWeight,
     RecommendationRequest,
@@ -601,7 +603,10 @@ def test_live_answer_quoting_a_number_from_an_exclusion_reason_passes():
 def test_a_number_absent_from_the_request_text_is_still_flagged():
     wrong = LIVE_RISK_BUDGET_ANSWER.replace("epsilon 0.05", "epsilon 0.06")
 
-    assert _codes(wrong, _scenario_request("risk_budget_exclusion")) == {"UNSUPPORTED_NUMBER"}
+    assert _codes(wrong, _scenario_request("risk_budget_exclusion")) == {
+        "UNSUPPORTED_NUMBER",
+        "EPSILON_MISMATCH",
+    }
 
 
 def test_live_answer_negating_a_list_of_real_evidence_words_passes():
@@ -1394,3 +1399,81 @@ ORDER_NOT_PRIORITY = [
 @pytest.mark.parametrize("explanation", ORDER_NOT_PRIORITY)
 def test_objective_order_described_correctly_is_accepted(explanation):
     assert "OBJECTIVE_ORDER_AS_PRIORITY" not in _codes(explanation, _request())
+
+
+def _cvar_request() -> RecommendationRequest:
+    """skill_safety was admitted by CVaR alone (tail level 0.2); skill_efficiency by PDS (epsilon 0.05)."""
+
+    region = CertifiedWeightRegion(
+        certification_context=(0.25,),
+        mdn_alpha=(2.0, 6.0),
+        wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+        wx_support_values=(0.7, 0.6),
+    )
+    cvar_skill = SkillEvidence(
+        **{
+            **_skill("skill_safety", 0.2, 0.8, -0.1).__dict__,
+            "gate_type": "CVAR",
+            "admission_margin": 0.3,
+            "weight_region_type": "MDN_WX",
+            "weight_region": region,
+            "cvar_evidence": CvarEvidence(
+                cvar_value=0.3, cvar_confidence=0.2, cvar_samples=1000, cvar_seed=7, base_margin=-0.2
+            ),
+        }
+    )
+    pds_skill = SkillEvidence(
+        **{**_skill("skill_efficiency", 0.2, -0.1, 0.8).__dict__, "gate_type": "PDS", "epsilon": 0.05}
+    )
+    return RecommendationRequest(
+        request_id="golden-cvar",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        task_context={"scenario": "cvar regression set"},
+        objective_weights=(ObjectiveWeight("safety", 0.8), ObjectiveWeight("efficiency", 0.2)),
+        risk_budget=RiskBudget(),
+        admitted_skills=(cvar_skill, pds_skill),
+        evidence_label="SYNTHETIC",
+    )
+
+
+GATE_AND_VALUE_CLAIMS = [
+    pytest.param("skill_safety was admitted by CVaR after its base gate PDS rejected it.", set(), id="cvar-admission"),
+    pytest.param("skill_safety was admitted by the PDS-CVaR gate.", set(), id="pds-cvar-gate"),
+    pytest.param("PDS rejected skill_safety, and CVaR admitted it.", set(), id="base-gate-rejection"),
+    pytest.param("skill_efficiency passed the PDS gate.", set(), id="pds-skill-passed-pds"),
+    pytest.param("skill_safety's gate_type is CVAR.", set(), id="gate-type-field"),
+    pytest.param("A skill admitted by CDS or PDS holds a certificate.", set(), id="gate-list"),
+    pytest.param("skill_safety was not admitted by PDS.", set(), id="negated-admission"),
+    # From the CVaR live runs: the base gate given as the admitting gate.
+    pytest.param("skill_safety was admitted by PDS.", {"GATE_MISMATCH"}, id="cvar-skill-admitted-by-pds"),
+    pytest.param("skill_safety holds a CDS certificate.", {"GATE_MISMATCH"}, id="cvar-skill-cds-certificate"),
+    pytest.param("skill_efficiency passed the CDS gate.", {"GATE_MISMATCH"}, id="pds-skill-passed-cds"),
+    pytest.param("skill_safety has gate_type PDS.", {"GATE_MISMATCH"}, id="wrong-gate-type-field"),
+    pytest.param("skill_efficiency has epsilon 0.05.", set(), id="epsilon"),
+    pytest.param("skill_efficiency was admitted by PDS-ε with ε = 0.05.", set(), id="epsilon-symbol"),
+    pytest.param("skill_safety's CVaR tail level is 0.2.", set(), id="tail-level"),
+    pytest.param("Its cvar_confidence of 0.2 sets the tail.", set(), id="cvar-confidence-field"),
+    pytest.param("The CVaR averages the lowest 20% of its scores.", set(), id="tail-as-percent"),
+    pytest.param("The MDN's mdn_alpha is 2.0 and 6.0.", set(), id="mdn-alpha-is-not-a-tail"),
+    # From the CVaR live runs: the tail level quoted as epsilon, and the reverse.
+    pytest.param("skill_efficiency has epsilon 0.2.", {"EPSILON_MISMATCH"}, id="tail-level-as-epsilon"),
+    pytest.param("The tail level α is 0.05.", {"TAIL_LEVEL_MISMATCH"}, id="epsilon-as-tail-level"),
+    pytest.param("The CVaR averages the lowest 5% of its scores.", {"TAIL_LEVEL_MISMATCH"}, id="wrong-tail-percent"),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), GATE_AND_VALUE_CLAIMS)
+def test_gates_epsilons_and_tail_levels_are_compared_with_the_request(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}", _cvar_request()) == expected
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        ("skill_safety passed the CDS gate, with epsilon 0.", set()),
+        ("skill_safety was admitted by PDS.", {"GATE_MISMATCH"}),
+        ("The tail level is 0.1.", {"TAIL_LEVEL_MISMATCH"}),
+    ],
+)
+def test_a_request_without_cvar_checks_gates_and_values_too(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
