@@ -832,8 +832,15 @@ async function checkSidebar(mockDir, profilePath) {
 
     const page = await get("http://127.0.0.1:3001/");
     assert.strictEqual(page.statusCode, 200);
-    assert.match(page.body, /<iframe src="http:\/\/localhost:3000"/);
-    assert.match(page.body, /Live decisions/);
+    assert.match(page.body, /<iframe id="view" src="http:\/\/localhost:3000"/);
+    assert.match(page.body, /SubRep: live village night/);
+    assert.doesNotMatch(page.body, /__VIEWER_PORT__/);
+
+    const status = await get("http://127.0.0.1:3001/status");
+    assert.strictEqual(status.statusCode, 200);
+    const { started, viewer_ready: viewerReady } = JSON.parse(status.body);
+    assert.strictEqual(typeof started, "number");
+    assert.strictEqual(viewerReady, true);
 
     const empty = await get("http://127.0.0.1:3001/decisions");
     assert.deepStrictEqual([empty.statusCode, empty.body], [200, ""]);

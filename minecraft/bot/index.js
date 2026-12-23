@@ -339,183 +339,25 @@ bot.loadPlugin(pathfinder);
 
 if (mineflayerViewer) {
   // Started on spawn, as prismarine-viewer documents: it needs the bot's world and position.
-  bot.once("spawn", () => mineflayerViewer(bot, { port: VIEWER_PORT, firstPerson: false }));
-  const decisionsPage = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Village night decisions</title>
-  <style>
-    * { box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #111; color: #e8edf2; font: 14px/1.45 system-ui, sans-serif; }
-    main { display: flex; width: 100%; height: 100%; }
-    iframe { flex: 1; min-width: 0; height: 100%; border: 0; }
-    aside { flex: 0 0 380px; width: 380px; height: 100%; overflow-y: auto; padding: 18px; background: #111; border-left: 1px solid #303743; }
-    h1 { margin: 0 0 14px; font-size: 19px; }
-    h2 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #aab5c2; }
-    .card { padding: 13px; background: #202630; border: 1px solid #333d49; border-radius: 8px; }
-    .decision { font-size: 21px; font-weight: 700; }
-    .muted, .meta { color: #aab5c2; }
-    .chosen { margin-top: 8px; font-size: 16px; }
-    .weight { display: grid; grid-template-columns: 1fr 42px; gap: 2px 8px; margin: 9px 0; }
-    .bar { grid-column: 1 / -1; height: 6px; overflow: hidden; border-radius: 4px; background: #303743; }
-    .bar > i { display: block; height: 100%; background: #65a9ff; }
-    .option { margin: 5px 0; padding: 7px 9px; border-radius: 5px; overflow-wrap: anywhere; }
-    .passed { color: #9be2ae; background: #183125; }
-    .refused { color: #ff9a9a; background: #351f24; }
-    #history { max-height: 180px; overflow-y: auto; }
-    .history-line { padding: 4px 0; border-bottom: 1px solid #303743; color: #c3ccd6; }
-    .effect { margin-top: 8px; color: #c3ccd6; overflow-wrap: anywhere; }
-    #status { margin: -8px 0 10px; color: #ff9a9a; }
-  </style>
-</head>
-<body>
-  <main>
-    <iframe src="http://localhost:${VIEWER_PORT}" title="Prismarine viewer"></iframe>
-    <aside>
-      <h1>Live decisions</h1>
-      <div id="status"></div>
-      <div id="latest" class="card muted">Waiting for decision 0...</div>
-      <h2>Weights</h2>
-      <div id="weights"></div>
-      <h2>Passed options</h2>
-      <div id="passed" class="muted">—</div>
-      <h2>Refused options</h2>
-      <div id="refused" class="muted">—</div>
-      <h2>History</h2>
-      <div id="history" class="muted">—</div>
-    </aside>
-  </main>
-  <script>
-    const latest = document.getElementById("latest");
-    const weights = document.getElementById("weights");
-    const passed = document.getElementById("passed");
-    const refused = document.getElementById("refused");
-    const history = document.getElementById("history");
-    const status = document.getElementById("status");
-    const weightNames = ["Safety", "Reputation", "DeadlineSlack", "InventoryValue", "Sustainability", "Infrastructure"];
-    let renderedText = null;
-    function formatScore(score) {
-      return typeof score === "number" ? (score >= 0 ? "+" : "") + score.toFixed(3) : "—";
-    }
-    // The same words as the runner's "effect" terminal line.
-    function formatEffect(effect) {
-      if (!effect) return "running…";
-      const changes = Object.entries(effect.motive_changes)
-        .map(([motive, change]) => motive + " " + formatScore(change)).join(" · ");
-      return effect.steps + " steps · " + (effect.events.join(", ") || "no events") + " · " + (changes || "no motive change");
-    }
-    function renderOptions(container, options, isPassed) {
-      container.replaceChildren();
-      if (!options.length) {
-        container.textContent = isPassed ? "passed: none" : "refused: none";
-        container.className = "muted";
-        return;
-      }
-      container.className = "";
-      for (const option of options) {
-        const row = document.createElement("div");
-        row.className = "option " + (isPassed ? "passed" : "refused");
-        row.textContent = isPassed
-          ? option.name + " · " + (option.gate || "—") + " · " + formatScore(option.score)
-          : option.name + " · " + formatScore(option.score);
-        container.appendChild(row);
-      }
-    }
-    function render(rows) {
-      // Each choice is a line, and its effect a later line with the same index.
-      const decisions = rows.filter((row) => !row.effect);
-      const effects = new Map(rows.filter((row) => row.effect).map((row) => [row.index, row.effect]));
-      if (!decisions.length) {
-        latest.textContent = "Waiting for decision 0...";
-        latest.className = "card muted";
-        weights.replaceChildren();
-        passed.textContent = "—";
-        refused.textContent = "—";
-        history.textContent = "—";
-        return;
-      }
-      const current = decisions[decisions.length - 1];
-      latest.className = "card";
-      latest.replaceChildren();
-      const heading = document.createElement("div");
-      heading.className = "decision";
-      heading.textContent = "Night " + current.night + " · decision " + current.index;
-      const meta = document.createElement("div");
-      meta.className = "meta";
-      meta.textContent = current.phase + " · tick " + current.tick;
-      const chosen = document.createElement("div");
-      chosen.className = "chosen";
-      chosen.textContent = current.chosen_gate === null
-        ? current.chosen + " (no certified skill beats waiting)"
-        : current.chosen + " · " + current.chosen_gate + " over " + current.over + " · " + formatScore(current.chosen_score);
-      const effect = document.createElement("div");
-      effect.className = "effect";
-      effect.textContent = "Effect: " + formatEffect(effects.get(current.index));
-      latest.append(heading, meta, chosen, effect);
-
-      weights.replaceChildren();
-      for (const name of weightNames) {
-        const value = current.weights[name];
-        const row = document.createElement("div");
-        row.className = "weight";
-        const label = document.createElement("span");
-        label.textContent = name;
-        const number = document.createElement("span");
-        number.className = "meta";
-        number.textContent = value.toFixed(2);
-        const track = document.createElement("div");
-        track.className = "bar";
-        const fill = document.createElement("i");
-        fill.style.width = Math.max(0, Math.min(100, value * 100)) + "%";
-        track.appendChild(fill);
-        row.append(label, number, track);
-        weights.appendChild(row);
-      }
-      renderOptions(passed, current.passed || [], true);
-      renderOptions(refused, current.refused || [], false);
-      history.replaceChildren();
-      const previous = decisions.slice(0, -1).reverse();
-      if (!previous.length) {
-        history.textContent = "—";
-        history.className = "muted";
-      } else {
-        history.className = "";
-        for (const decision of previous) {
-          const line = document.createElement("div");
-          line.className = "history-line";
-          line.textContent = decision.index + " · " + decision.phase + " · " + decision.chosen
-            + " · " + formatEffect(effects.get(decision.index));
-          history.appendChild(line);
-        }
-      }
-    }
-    async function poll() {
-      try {
-        const response = await fetch("/decisions", { cache: "no-store" });
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        const text = (await response.text()).trim();
-        // Compared by content, not line count: a new night clears the file and refills it.
-        if (text !== renderedText) {
-          render(text ? text.split(/\\r?\\n/).filter(Boolean).map((line) => JSON.parse(line)) : []);
-          renderedText = text;
-        }
-        status.textContent = "";
-      } catch (error) {
-        // Shown, so a stale sidebar is never mistaken for the live one.
-        status.textContent = "Unable to load live decisions: " + error.message;
-      }
-    }
-    poll();
-    setInterval(poll, 1000);
-  </script>
-</body>
-</html>`;
+  let viewerReady = false;
+  const botStarted = Date.now();
+  bot.once("spawn", () => {
+    mineflayerViewer(bot, { port: VIEWER_PORT, firstPerson: false });
+    viewerReady = true;
+  });
+  // Read once at start: the page is static, and the live data comes from /decisions.
+  const decisionsPage = fs.readFileSync(path.join(__dirname, "sidebar.html"), "utf8")
+    .replace("__VIEWER_PORT__", String(VIEWER_PORT));
   http.createServer((request, response) => {
     if (request.method === "GET" && request.url === "/") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(decisionsPage);
+      return;
+    }
+    if (request.method === "GET" && request.url === "/status") {
+      // The page reloads the 3D view when a restarted bot's view is up.
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ started: botStarted, viewer_ready: viewerReady }));
       return;
     }
     if (request.method === "GET" && request.url === "/decisions") {

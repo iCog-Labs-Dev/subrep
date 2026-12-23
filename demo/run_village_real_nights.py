@@ -62,6 +62,7 @@ from demo.run_village_night import (
 )
 from utils.weight_set_store import WeightSetStore
 from village_sim.env import VillageEnv
+from village_sim.mission import VillageMission
 from village_sim.motives import MOTIVE_NAMES
 from village_sim.night import Choice, Decision, NightResult, NightRunner
 from village_sim.options import PROTECTED_WAIT
@@ -182,6 +183,31 @@ def choice_lines(choice: Choice) -> list[str]:
     ]
 
 
+# One plain-language line per skill for the sidebar, read from each option's behaviour in
+# village_sim/options.py; every option must have one (tested), so a new skill cannot go unexplained.
+SKILL_SUMMARIES = {
+    "protected_wait_v1": "The safe baseline: wait where it is, eat if hungry, and step back into the hall from the perimeter.",
+    "torch_corridor_v1": "Go to the perimeter and place up to 4 torches, crafting more if needed.",
+    "iron_golem_spawn_v1": "Build an iron golem to guard the village.",
+    "swing_gate_barricade_v1": "Go to the perimeter and close up to 2 gaps in the wall with gates.",
+    "discount_chain_v1": "Start curing the zombie villager, for cheaper books once it converts.",
+    "reputation_first_v1": "Make 2 cheap trades to raise reputation, then buy the books.",
+    "buy_books_v1": "Buy the books from the librarians in the hall.",
+    "archer_kite_v1": "Go to the perimeter and shoot hostiles until none are left or the arrows run out.",
+    "trade_menu_hotkeys_v1": "Set up fast trading for the book purchases.",
+    "safe_sprint_path_follow_v1": "Carry the books along the road to the settlement and deliver them.",
+    "return_to_village_v1": "Walk back from the settlement road to the village hall.",
+    "golem_then_torches_v1": "Build an iron golem, then place torches on the perimeter.",
+    "gate_then_archer_v1": "Close gaps in the wall with gates, then shoot hostiles.",
+}
+
+
+def event_summary(events) -> list[str]:
+    """Events in the order they first happened, a repeated one counted once (``light_level_increased x4``)."""
+    counts = Counter(events)
+    return [event if counts[event] == 1 else f"{event} x{counts[event]}" for event in dict.fromkeys(events)]
+
+
 def motive_changes(decision: Decision) -> dict[str, float]:
     """The motives a decision's option moved, rounded as shown; unchanged ones are left out."""
     changes = {motive: round(after - before, 3)
@@ -191,19 +217,47 @@ def motive_changes(decision: Decision) -> dict[str, float]:
 
 def effect_line(decision: Decision) -> str:
     """What a decision's option did once it ran, as the terminal line under its choice."""
-    parts = [f"{decision.steps} steps", ", ".join(decision.events) or "no events"]
+    parts = [f"{decision.steps} steps", ", ".join(event_summary(decision.events)) or "no events"]
     changes = motive_changes(decision)
     parts.append(" · ".join(f"{motive} {change:+.3f}" for motive, change in changes.items()) or "no motive change")
     return "  effect   " + " · ".join(parts)
 
 
-def choice_record(choice: Choice, night: int) -> dict:
-    """A choice as one line of the live decisions file, the same facts as ``choice_lines``."""
+def state_record(state: VillageState) -> dict:
+    """The world state the sidebar shows, as plain JSON types (the real adapter may hold numpy values)."""
+    return {
+        "tick": int(state.world_tick),
+        "location": str(state.location),
+        "player_health": float(state.player_health),
+        "player_food": float(state.player_food),
+        "armor": float(state.armor),
+        "villagers_alive": int(sum(health > 0.0 for health in state.villager_health)),
+        "hostiles": int(state.hostiles),
+        "raid_active": bool(state.raid_active),
+        "raiders": int(state.raiders),
+        "golems": int(state.golems),
+        "lit_fraction": float(state.lit_fraction),
+        "wall_fraction": float(state.wall_fraction),
+        "books": int(state.books),
+        "books_delivered": int(state.books_delivered),
+        "emeralds": int(state.emeralds),
+        "reputation": float(state.reputation),
+        "task_status": str(state.task_status),
+    }
+
+
+def choice_record(choice: Choice, night: int, state: VillageState) -> dict:
+    """A choice and the state it was made in, as one line of the live decisions file.
+
+    It carries the same facts as ``choice_lines``, plus the state and the
+    chosen skill's summary, for the sidebar.
+    """
     def name(option_id: str) -> str:
         return option_id.removesuffix("_v1")
 
     waited = choice.chosen == PROTECTED_WAIT.option_id
     return {
+        "type": "choice",
         "night": night,
         "index": choice.index,
         "tick": choice.world_tick,
@@ -214,17 +268,35 @@ def choice_record(choice: Choice, night: int) -> dict:
         "refused": [{"name": name(a.option_id), "score": a.score}
                     for a in choice.assessments if not a.gate],
         "chosen": name(choice.chosen),
+        "chosen_summary": SKILL_SUMMARIES[choice.chosen],
         "chosen_gate": None if waited else next(a.gate for a in choice.assessments if a.option_id == choice.chosen),
         "chosen_score": None if waited else choice.score,
         "over": weights_over(choice.support_values),
+        "state": state_record(state),
     }
 
 
-def effect_record(decision: Decision, night: int) -> dict:
-    """A decision's effect as one line of the live decisions file, the same facts as ``effect_line``."""
-    return {"night": night, "index": decision.index,
-            "effect": {"steps": decision.steps, "events": list(decision.events),
-                       "motive_changes": motive_changes(decision)}}
+def effect_record(decision: Decision, night: int, state: VillageState) -> dict:
+    """A decision's effect and the state it left, as one line of the live decisions file."""
+    return {"type": "effect", "night": night, "index": decision.index,
+            "effect": {"steps": decision.steps, "events": event_summary(decision.events),
+                       "motive_changes": motive_changes(decision)},
+            "state": state_record(state)}
+
+
+def night_start_record(night: int, snapshot_id: str, mission: VillageMission) -> dict:
+    """The live file's first line of a night, written before the world is restored."""
+    return {"type": "night_start", "night": night, "snapshot_id": snapshot_id,
+            "mission": {"books_required": mission.books_required,
+                        "protected_villagers": mission.protected_villagers,
+                        "dusk_tick": mission.dusk_tick, "sunrise_tick": mission.sunrise_tick}}
+
+
+def night_end_record(record: dict) -> dict:
+    """The live file's last line of a night: its outcome, as the terminal's night line gives it."""
+    return {"type": "night_end", "night": record["seed"], "task_status": record["task_status"],
+            "casualties": record["casualties"], "decisions": record["decisions"],
+            "wall_seconds": record["wall_seconds"]}
 
 
 def live_decisions_path() -> Path | None:
@@ -246,24 +318,30 @@ def _append_live(path: Path, record: dict) -> None:
         live.write(json.dumps(record, allow_nan=False) + "\n")
 
 
-def _night_callbacks(night: int, verbose: bool, live: Path | None):
-    """The on_choice and on_decision callbacks of one night: the terminal lines and the live file."""
+def _night_callbacks(night: int, verbose: bool, live: Path | None, world, snapshot_id: str,
+                     mission: VillageMission):
+    """The on_choice and on_decision callbacks of one night: the terminal lines and the live file.
+
+    The state each line carries is read from ``world``: at a choice it is the
+    state the choice was made in, and after a decision the state its option left.
+    """
     if live is not None:
         # Cleared at each night's start, so the sidebar shows this night only.
         live.parent.mkdir(parents=True, exist_ok=True)
         live.write_text("", encoding="utf-8")
+        _append_live(live, night_start_record(night, snapshot_id, mission))
 
     def on_choice(choice: Choice) -> None:
         if verbose:
             _print_choice(choice)
         if live is not None:
-            _append_live(live, choice_record(choice, night))
+            _append_live(live, choice_record(choice, night, world.state))
 
     def on_decision(decision: Decision) -> None:
         if verbose:
             print(effect_line(decision), flush=True)
         if live is not None:
-            _append_live(live, effect_record(decision, night))
+            _append_live(live, effect_record(decision, night, world.state))
 
     if not verbose and live is None:
         return None, None
@@ -333,7 +411,8 @@ def run_real_nights(
             raise ValueError(f"the weight store {weight_store} changed since night {records[-1]['seed']} finished; "
                              "restore it or use another report directory")
         world = _ResetRecorder(make_world(snapshot_id))
-        on_choice, on_decision = _night_callbacks(seed, verbose, live)
+        on_choice, on_decision = _night_callbacks(seed, verbose, live, world, snapshot_id,
+                                                  runner.model.mission)
         started = time.monotonic()
         try:
             night = runner.run(seed, world=world, reset_options={"snapshot_id": snapshot_id},
@@ -355,6 +434,8 @@ def run_real_nights(
         # Written last: its presence marks the night as complete.
         record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         records.append(record)
+        if live is not None:
+            _append_live(live, night_end_record(record))
         if verbose:
             print(f"night {seed}: {record['task_status']}, {record['casualties']} casualties, "
                   f"{record['decisions']} decisions, {record['wall_seconds']} s")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 import pytest
@@ -9,6 +9,7 @@ import pytest
 import demo.run_village_real_nights as real_nights
 from village_sim.env import VillageEnv
 from village_sim.night import Assessment, Choice, Decision
+from village_sim.options import OPTIONS
 from village_sim.state import dusk_state
 from village_sim.weights import ScenarioWeights, WeightView, scenario_weights
 
@@ -182,17 +183,34 @@ def _decision(steps, events, phi_before, phi_after):
 
 
 def test_an_effect_is_shown_with_its_steps_events_and_the_motives_it_moved():
-    moved = _decision(14, ("books_delivered", "contract_completed"),
+    moved = _decision(14, ("iron_golem_spawned", "light_level_increased", "light_level_increased"),
                       (0.5, 0.2, 0.3, 0.1, 0.4, 0.0), (0.45, 0.2, 0.4002, 0.1, 0.4, 0.0))
     assert real_nights.effect_line(moved) == (
-        "  effect   14 steps · books_delivered, contract_completed · Safety -0.050 · DeadlineSlack +0.100")
-    assert real_nights.effect_record(moved, night=3) == {
-        "night": 3, "index": 4,
-        "effect": {"steps": 14, "events": ["books_delivered", "contract_completed"],
+        "  effect   14 steps · iron_golem_spawned, light_level_increased x2 · Safety -0.050 · DeadlineSlack +0.100")
+    after = dusk_state()
+    assert real_nights.effect_record(moved, night=3, state=after) == {
+        "type": "effect", "night": 3, "index": 4,
+        "effect": {"steps": 14, "events": ["iron_golem_spawned", "light_level_increased x2"],
                    "motive_changes": {"Safety": -0.05, "DeadlineSlack": 0.1}},
+        "state": real_nights.state_record(after),
     }
     still = _decision(3, (), (0.5,) * 6, (0.5,) * 6)
     assert real_nights.effect_line(still) == "  effect   3 steps · no events · no motive change"
+
+
+def test_the_state_record_holds_plain_json_values_the_sidebar_shows():
+    state = dusk_state()
+    state = replace(state, player_health=np.float32(13.5), hostiles=np.int64(2),
+                    villager_health=(20.0, 0.0, 12.0, 20.0))
+    record = real_nights.state_record(state)
+    assert json.loads(json.dumps(record, allow_nan=False)) == record
+    assert (record["player_health"], record["hostiles"], record["villagers_alive"]) == (13.5, 2, 3)
+    assert type(record["player_health"]) is float and type(record["hostiles"]) is int
+
+
+def test_every_skill_has_a_plain_language_summary():
+    assert set(real_nights.SKILL_SUMMARIES) == set(OPTIONS)
+    assert all(summary.strip() for summary in real_nights.SKILL_SUMMARIES.values())
 
 
 def test_a_choice_record_carries_the_same_facts_as_its_terminal_lines():
@@ -200,36 +218,56 @@ def test_a_choice_record_carries_the_same_facts_as_its_terminal_lines():
                     assessments=(_assessment("golem_then_torches_v1", "CDS", 0.039),
                                  _assessment("torch_corridor_v1", None, -0.119)),
                     chosen="golem_then_torches_v1", score=0.039, support_values=(0.4,) * 6)
-    record = real_nights.choice_record(chosen, night=2)
+    state = dusk_state()
+    record = real_nights.choice_record(chosen, night=2, state=state)
     assert record == {
-        "night": 2, "index": 0, "tick": 12000, "phase": "dusk",
+        "type": "choice", "night": 2, "index": 0, "tick": 12000, "phase": "dusk",
         "weights": dict(zip(real_nights.MOTIVE_NAMES, (1 / 6,) * 6)),
         "passed": [{"name": "golem_then_torches", "gate": "CDS", "score": 0.039}],
         "refused": [{"name": "torch_corridor", "score": -0.119}],
-        "chosen": "golem_then_torches", "chosen_gate": "CDS", "chosen_score": 0.039, "over": "regional W_x",
+        "chosen": "golem_then_torches", "chosen_summary": real_nights.SKILL_SUMMARIES["golem_then_torches_v1"],
+        "chosen_gate": "CDS", "chosen_score": 0.039, "over": "regional W_x",
+        "state": real_nights.state_record(state),
     }
     waited = Choice(index=5, world_tick=14668, partition="night_attack", weights=(1 / 6,) * 6,
                     assessments=(_assessment("return_to_village_v1", None, -0.053),),
                     chosen="protected_wait_v1", score=-0.053)
-    record = real_nights.choice_record(waited, night=2)
+    record = real_nights.choice_record(waited, night=2, state=state)
     assert (record["chosen"], record["chosen_gate"], record["chosen_score"]) == ("protected_wait", None, None)
 
 
-def test_the_live_file_holds_each_choice_and_its_effect_for_the_current_night_only(
+def test_the_live_file_tells_the_current_night_from_its_start_to_its_outcome(
         tmp_path, schedule_weights, monkeypatch):
     live = tmp_path / "live" / "decisions.jsonl"
     monkeypatch.setenv(real_nights.LIVE_DECISIONS_ENV, str(live))
+    worlds = []
+
+    def make_world(snapshot_id):
+        worlds.append(_FakeServerWorld(snapshot_id))
+        return worlds[-1]
+
     real_nights.run_real_nights(nights=2, report_dir=tmp_path / "report", model_seeds=3, verbose=False,
-                                make_world=lambda snapshot_id: _FakeServerWorld(snapshot_id))
+                                make_world=make_world)
     record = json.loads((tmp_path / "report" / "run_real_1.json").read_text(encoding="utf-8"))
     rows = [json.loads(line) for line in live.read_text(encoding="utf-8").splitlines()]
     assert {row["night"] for row in rows} == {1}
-    choices = [row for row in rows if "effect" not in row]
-    effects = [row for row in rows if "effect" in row]
-    assert [row["index"] for row in choices] == [row["index"] for row in effects] == list(range(record["decisions"]))
+    assert rows[0] == {"type": "night_start", "night": 1, "snapshot_id": real_nights.DEFAULT_SNAPSHOT_ID,
+                       "mission": {"books_required": 3, "protected_villagers": 4,
+                                   "dusk_tick": 12000, "sunrise_tick": 23000}}
+    assert rows[-1] == {"type": "night_end", "night": 1, "task_status": record["task_status"],
+                        "casualties": record["casualties"], "decisions": record["decisions"],
+                        "wall_seconds": record["wall_seconds"]}
     # Each effect follows its own choice, before the next choice is made.
-    assert [("effect" in row, row["index"]) for row in rows] == [
-        (is_effect, index) for index in range(record["decisions"]) for is_effect in (False, True)]
+    assert [(row["type"], row["index"]) for row in rows[1:-1]] == [
+        (kind, index) for index in range(record["decisions"]) for kind in ("choice", "effect")]
+    choices = [row for row in rows if row["type"] == "choice"]
+    effects = [row for row in rows if row["type"] == "effect"]
+    # A choice carries the state it was made in, an effect the state its option left:
+    # the next choice starts from it, and the last one from the night's end.
+    assert choices[0]["state"] == real_nights.state_record(dusk_state())
+    for effect, next_choice in zip(effects, choices[1:]):
+        assert effect["state"] == next_choice["state"]
+    assert effects[-1]["state"] == real_nights.state_record(worlds[-1].state)
 
 
 def test_a_relative_live_file_is_taken_from_the_repository_root(monkeypatch):
