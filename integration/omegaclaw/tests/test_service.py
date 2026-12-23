@@ -281,3 +281,33 @@ def test_request_carries_each_admitted_skill_certificate_record():
     assert set(context["certificate_records"]) == {"skill_safety"}
     assert context["user_requirements"] == {"priority": "safety first"}
     assert context["assumptions"] == {"terrain": "flat"}
+
+
+def test_a_cvar_skill_takes_its_region_and_cvar_evidence_from_its_certificate():
+    from certification.cvar_test import CVaRGate
+    from integration.omegaclaw.service import _skill_evidence
+    from library.skill_metadata import SkillEntry
+
+    alpha, delta_n = (1000.0, 1.0), (1.0, -1.0)
+    value = CVaRGate(confidence=0.1, n_samples=1000).get_cvar(0.0, np.array(delta_n), np.array(alpha), seed=7)
+    certificate = Certificate(
+        skill_id="tradeoff", gate_type="CVAR", delta_r=0.0, delta_n=delta_n, admission_margin=value,
+        epsilon=0.0, timestamp="2026-12-13T00:00:00+00:00", seed=0, gamma=1.0, baseline_id="noop",
+        environment="test", episode_length=1, version="1", weight_region_type="MDN_WX",
+        certification_context=(0.1, 0.2), mdn_alpha=alpha, wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+        wx_support_values=(1.0, 1.0), cvar_value=value, cvar_confidence=0.1, cvar_samples=1000,
+        cvar_seed=7, base_margin=-1.0,
+    )
+    # Added without its region arguments, the library entry keeps the FULL_SIMPLEX default.
+    entry = SkillEntry(skill_id="tradeoff", gate_type="CVAR", certificate=certificate)
+
+    skill = _skill_evidence(
+        entry=entry, objective_ids=("first", "second"), weights=np.array([0.9, 0.1]), evidence_label="SYNTHETIC"
+    )
+
+    assert skill.weight_region_type == "MDN_WX"
+    assert skill.weight_region.mdn_alpha == alpha
+    assert skill.cvar_evidence.cvar_value == value
+    assert skill.cvar_evidence.cvar_confidence == 0.1
+    assert (skill.cvar_evidence.cvar_samples, skill.cvar_evidence.cvar_seed) == (1000, 7)
+    assert skill.cvar_evidence.base_margin == -1.0
