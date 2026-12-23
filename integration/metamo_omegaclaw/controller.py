@@ -24,6 +24,7 @@ with or without it.
 
 from __future__ import annotations
 
+import math
 from time import perf_counter
 from typing import Any, Callable, Mapping, Optional, Sequence
 
@@ -45,6 +46,9 @@ from .requests import (
 )
 
 LIVE_MODES = (MDN_MODE, DIRECT_MODE)
+# The demo's --gates values (demo/run_lunar_lander_metamo.py): PDS alone, PDS or
+# CVaR, and CVaR alone.
+DIRECT_GATES = ("pds", "pds-or-cvar", "cvar")
 
 
 class ExplainingMixin:
@@ -116,12 +120,33 @@ class ExplainingMixin:
             seed=seed,
         )
 
+    def _direct_cvar(self) -> bool:
+        """A direct-mapping step whose pipeline runs a CVaR gate."""
+        return self.mode == DIRECT_MODE and bool(self.pipeline.config.use_cvar)
+
     def _certification(self) -> Optional[MdnCertification]:
-        """What this step's gates checked, when the MDN's prediction was used."""
+        """What this step's gates checked, when an MDN took part in them.
+
+        In the MDN mode, when the MDN's prediction was used. In the direct
+        mapping, when the pipeline runs CVaR: over the full simplex, with the
+        distribution of the MDN the pipeline runs CVaR with, for this start.
+        """
+        config = self.pipeline.config
+        if self.mode == DIRECT_MODE:
+            if not config.use_cvar:
+                return None
+            concentration, _ = self.pipeline._mdn_outputs(self._context)
+            return MdnCertification(
+                psi=np.asarray(self._context, dtype=np.float32).reshape(-1),
+                concentration=concentration,
+                support=(1.0,) * len(self.objective_ids),
+                region=False,
+                cvar=True,
+                cvar_alone=not config.require_cds_or_cvar,
+            )
         prediction = self._prediction
         if prediction is None or prediction["refused"]:
             return None
-        config = self.pipeline.config
         return MdnCertification(
             psi=prediction["psi"],
             concentration=prediction["concentration"],
@@ -130,13 +155,69 @@ class ExplainingMixin:
             cvar=bool(config.use_cvar),
         )
 
-    def _cvar_evidence(self, record: Any) -> CvarEvidence:
-        """A CVaR admission's evidence, from the result the pipeline stored for it this step."""
+    def _stored_route(self, record: Any) -> Optional[str]:
+        """An admitted record's route, from the result the pipeline stored for it."""
         result = self.pipeline.get_certification_result(context=self._context, skill_id=record.skill_id)
+        return None if result is None else result.admission_route
+
+    def _cvar_evidence(self, record: Any) -> CvarEvidence:
+        """A CVaR admission's evidence.
+
+        In the MDN mode the pipeline derives each CVaR seed from its own seed,
+        the start and the skill, so the value is computed again here, as the
+        replay does, and must equal the record's. In the direct mapping the seed
+        is drawn at random, so the value is read from the result the pipeline
+        stored, which must be this step's.
+        """
+        if self.mode == DIRECT_MODE:
+            return self._stored_cvar_evidence(record)
+        return self._recomputed_cvar_evidence(record)
+
+    def _recomputed_cvar_evidence(self, record: Any) -> CvarEvidence:
+        from certification.cvar_test import CVaRGate
+
+        pipeline = self.pipeline
+        config = pipeline.config
         recorded = (record.metadata or {}).get("cvar_value")
-        if result is None or result.admission_route != "CVAR" or result.cvar_value != recorded:
+        if config.cvar_seed is None or recorded is None:
             raise RuntimeError(
-                f"the pipeline holds no CVaR admission of {record.skill_id!r} matching this step's record"
+                f"the CVaR admission of {record.skill_id!r} cannot be computed again: "
+                "the pipeline has no CVaR seed, or the record holds no CVaR value"
+            )
+        _, signal, _ = self._decision
+        tail_level = float(pipeline._effective_cvar_confidence(signal.cvar_tail_level))
+        seed = int(pipeline._cvar_seed_for(pipeline.weight_store.context_key(self._context), record.skill_id))
+        concentration, _ = pipeline._mdn_outputs(np.asarray(self._prediction["psi"]))
+        value = CVaRGate(confidence=tail_level, n_samples=config.cvar_samples).get_cvar(
+            record.delta_r, np.asarray(record.delta_n), concentration, seed=seed
+        )
+        if not math.isclose(value, float(recorded), rel_tol=1e-9, abs_tol=1e-9):
+            raise RuntimeError(
+                f"the CVaR value of {record.skill_id!r} computed again, {value!r}, is not the "
+                f"record's {recorded!r}"
+            )
+        return CvarEvidence(
+            cvar_value=float(value),
+            cvar_confidence=tail_level,
+            cvar_samples=int(config.cvar_samples),
+            cvar_seed=seed,
+        )
+
+    def _stored_cvar_evidence(self, record: Any) -> CvarEvidence:
+        result = self.pipeline.get_certification_result(context=self._context, skill_id=record.skill_id)
+        # A CVaR admission's margin is its CVaR value, so the stored result is this
+        # step's only if its value is the record's margin.
+        if (
+            result is None
+            or result.admission_route != "CVAR"
+            or result.cvar_value is None
+            or not math.isclose(float(result.cvar_value), float(record.admission_margin),
+                                rel_tol=1e-9, abs_tol=1e-9)
+        ):
+            raise RuntimeError(
+                f"the stored CVaR result of {record.skill_id!r} is not this step's: the start may have "
+                "been certified before, and the direct mapping draws its CVaR seeds at random, so "
+                "its value cannot be computed again"
             )
         return CvarEvidence(
             cvar_value=float(result.cvar_value),
@@ -171,7 +252,11 @@ class ExplainingMixin:
             objective_ids=self.objective_ids,
             weights=signal.weights,
             tolerance=tolerance,
-            candidates=candidates_from_records(records, cvar_evidence=self._cvar_evidence),
+            candidates=candidates_from_records(
+                records,
+                cvar_evidence=self._cvar_evidence,
+                route_of=self._stored_route if self._direct_cvar() else None,
+            ),
             selected_skill_id=skill_id,
             task_context=task_context(
                 decision_step=step_index,
@@ -246,7 +331,9 @@ def run_live(
     * The direct mapping takes an evaluation settings file and is built as
       experiments/lunar_lander_adaptive/run_evaluation.py builds its adaptive
       arm: the same demo options, appraisal scales, governor, pipeline, torch
-      seed and epsilon scale.
+      seed and epsilon scale. Its `gates` may be `pds`, `pds-or-cvar` or
+      `cvar`; with CVaR, the pipeline runs it with the MDN at the settings'
+      `mdn`, over the full simplex.
 
     Only the controller differs from the plain loop, and only by asking for an
     explanation before each flight. With `explain=None` the plain controller
@@ -281,12 +368,9 @@ def run_live(
     if mode == MDN_MODE:
         build = _mdn_loop
     else:
-        if settings["gates"] != "pds":
-            # In the direct mapping only the PDS gate is mapped: a skill CVaR
-            # admits there carries no MDN prediction to describe it with.
+        if settings["gates"] not in DIRECT_GATES:
             raise ValueError(
-                "only settings whose PDS gate alone admits can be explained in the direct "
-                f"mapping; got gates {settings['gates']!r}"
+                f"the direct mapping is explained with gates {DIRECT_GATES}; got {settings['gates']!r}"
             )
         build = _direct_loop
     return build(
