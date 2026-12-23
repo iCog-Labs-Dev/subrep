@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime, timezone
 
 import pytest
@@ -1484,6 +1485,13 @@ def test_gates_epsilons_and_tail_levels_are_compared_with_the_request(sentence, 
 )
 def test_a_request_without_cvar_checks_gates_and_values_too(sentence, expected):
     assert _codes(f"{RANKING} {sentence}") == expected
+
+
+def test_epsilon_and_tail_level_named_in_the_task_context_are_accepted():
+    request = dataclasses.replace(_request(), task_context={"pds_epsilon": 0.15, "cvar_tail_level": 0.25})
+
+    assert _codes(f"{RANKING} The PDS epsilon is 0.15 and the CVaR tail level is 0.25.", request) == set()
+    assert _codes(f"{RANKING} The CVaR tail level is 0.15.", request) == {"TAIL_LEVEL_MISMATCH"}
 
 
 SAFETY_DELTAS = "skill_safety has a safety delta of 0.8 and an efficiency delta of -0.1."

@@ -1550,7 +1550,8 @@ def _certificate_value_claims(request: RecommendationRequest, text: str) -> list
         for match in _EPSILON_CLAIM.finditer(_normalise(leaf))
         if not match["percent"]
     ]
-    tails = list(_keyed_numbers(payload, lambda key: key == "cvar_confidence"))
+    # The LunarLander requests also name both in task_context: pds_epsilon, cvar_tail_level.
+    tails = list(_keyed_numbers(payload, lambda key: key == "cvar_confidence" or "tail_level" in key))
     alphas = tails + list(_keyed_numbers(payload, lambda key: key == "mdn_alpha"))
     wrong: dict[str, set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
