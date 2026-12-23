@@ -87,7 +87,8 @@ stored certificates, while the loop certifies every candidate afresh on each sta
 | CVaR alone (MDN mode) | `CVAR` | the CVaR value, at least 0 | `MDN_WX`, with the MDN's concentration |
 
   A `CVAR` skill also carries its CVaR evidence: the value, the tail level α, the sample count, the
-  sample seed and the base gate's own negative margin.
+  sample seed and the base gate's own negative margin. Like every `MDN_WX` skill, it is certified
+  for the MDN's distribution, not for every weighting, so it has no certified alternatives.
 - **Rejected skills:** `GATE_FAILED` exclusions, whose reason names the check that rejected the
   skill: the task-failure guard, the PDS gate, or both the PDS gate and the CVaR gate.
 - **The decision:** the contract ranks the admitted skills itself, and the builder raises
@@ -259,12 +260,10 @@ decide. The comparison's other arms largely repeat its picks.
 
 **Of the explanation:**
 
-1. **Omega explains; it does not decide.** Advisory concerns are recorded before the flight and never
-   change SubRep's pick.
-2. **The checks refuse some correct explanations.** 24 of the 30 refusals in §6.2 are misreadings of
+1. **The checks refuse some correct explanations.** 24 of the 30 refusals in §6.2 are misreadings of
    correct text. They fail safe, refusing a correct explanation rather than accepting a wrong one,
    and SubRep's decision is unaffected.
-3. **The checks flag known kinds of error; they cannot prove an explanation correct.**
+2. **The checks flag known kinds of error; they cannot prove an explanation correct.**
    - Scores, weights and deltas are attributed to their skill and objective, but other numbers need
      only appear in the request: at MetaMo's neutral state ε and α are both 0.1, so a 0.1 quoted for
      the wrong one passes.
@@ -274,32 +273,30 @@ decide. The comparison's other arms largely repeat its picks.
      CVaR admission with its value and base margin; three did not mention CVaR at all.
    - No check reads which gate a skill is said to be admitted by, so "admitted by PDS" about a
      `CVAR` skill passes.
-4. **Omega keeps one memory per run,** so explanations within a run are not independent. Each real
+3. **Omega keeps one memory per run,** so explanations within a run are not independent. Each real
    run in §6.2 started on an empty memory.
-5. **Live results depend on the provider, model and Omega image,** which every live report records.
+4. **Live results depend on the provider, model and Omega image,** which every live report records.
 
 **Of the CVaR evidence:**
 
-6. **A `CVAR` certificate must have a negative base margin.** In the MDN mode a skill is `CVAR` only
+5. **A `CVAR` certificate must have a negative base margin.** In the MDN mode a skill is `CVAR` only
    when its base gate rejected it, so this always holds there. A pipeline where CVaR decides alone
    also labels `CVAR` the skills whose base gate passed; the contract refuses their certificates.
-7. **The direct mapping is explained with PDS only.** `run_live` refuses settings whose gates include
+6. **The direct mapping is explained with PDS only.** `run_live` refuses settings whose gates include
    CVaR: there a CVaR admission has no MDN prediction to describe it with.
-8. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
+7. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
    exclusion is "Failed the SubRep CDS/PDS certification gates" (`integration/omegaclaw/contracts.py:71`),
    although in the MDN mode a rejected skill also failed CVaR. The real Omega repeated it in three of
    its five explanations of the CVaR picks.
-9. **The live hook reads a CVaR admission's evidence from the pipeline's stored result.** If a start
+8. **The live hook reads a CVaR admission's evidence from the pipeline's stored result.** If a start
    were certified twice under a changed budget, the stored result would hold the first values and
    the hook would raise.
-10. **A library entry's region type is the entry's, not its certificate's.** `SkillLibrary.add_skill`
-    defaults the region type to `FULL_SIMPLEX`, while a `CVAR` certificate is always `MDN_WX`, and the
-    service sends the entry's type. A `CVAR` skill added without its region arguments is refused by
-    the contract.
-11. **A CVaR admission is certified for the MDN's distribution, not for every weighting,** so, like
-    every `MDN_WX` skill, it has no certified alternatives.
+9. **A library entry's region type is the entry's, not its certificate's.** `SkillLibrary.add_skill`
+   defaults the region type to `FULL_SIMPLEX`, while a `CVAR` certificate is always `MDN_WX`, and the
+   service sends the entry's type. A `CVAR` skill added without its region arguments is refused by
+   the contract.
 
 **Of the test bed:**
 
-12. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
+10. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
     objectives need no change to it.
