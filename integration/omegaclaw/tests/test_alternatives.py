@@ -139,8 +139,10 @@ def test_an_excluded_skill_is_never_an_alternative(name, excluded):
     assert excluded not in request.to_dict()["certified_alternatives"]["skills"]
 
 
-def test_an_abstention_has_no_alternatives_and_no_rule():
+def test_an_abstention_has_no_alternatives_and_the_prompt_says_so():
     request = _scenario_request("abstention_mixed_reasons")
 
     assert request.to_dict()["certified_alternatives"]["skills"] == {}
-    assert "ALTERNATIVES:" not in build_recommendation_prompt(request)
+    prompt = build_recommendation_prompt(request)
+    assert "certified_alternatives is empty" in prompt
+    assert "threshold_weight" not in prompt.split("SUBREP_REQUEST_JSON_BEGIN")[0]

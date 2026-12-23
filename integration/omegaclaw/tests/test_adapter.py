@@ -1156,7 +1156,7 @@ def test_prompt_names_the_three_kinds_of_context():
     assert "context.assumptions are taken as true" in instructions
     assert "Never present a user requirement or an assumption as measured evidence" in instructions
     assert "holds no earlier decisions" in instructions
-    assert "is empty" not in instructions
+    assert "is empty" not in instructions.split("CONTEXT:")[1].split("\n")[0]
 
 
 def test_prompt_says_which_context_groups_are_empty():
@@ -1199,3 +1199,28 @@ def test_each_attempt_records_the_evidence_format(tmp_path):
     assert outcome.status == "accepted"
     assert outcome.attempts[0]["evidence_format"] == "metta"
 
+
+
+def test_prompt_asks_for_plain_sentences_in_a_fixed_order_with_every_ranked_delta():
+    instructions = _instructions(build_recommendation_prompt(_request_with_runner()))
+
+    assert "STYLE: (11) Write the explanation for an operator, in plain sentences" in instructions
+    assert "the runner-up, its score and its deltas; each exclusion with its stage" in instructions
+    assert "a safety delta of 0.8 and an efficiency delta of -0.1" in instructions
+    assert "do not write other request field names" in instructions
+
+
+def test_prompt_for_an_abstention_asks_for_no_deltas():
+    request = _request()
+    abstention = RecommendationRequest(
+        request_id=request.request_id,
+        created_at=request.created_at,
+        task_context=request.task_context,
+        objective_weights=request.objective_weights,
+        risk_budget=request.risk_budget,
+        admitted_skills=(),
+    )
+    instructions = _instructions(build_recommendation_prompt(abstention))
+
+    assert "that SubRep made no recommendation and why" in instructions
+    assert "delta of" not in instructions.split("STYLE:")[1].split("RESPONSE:")[0]
