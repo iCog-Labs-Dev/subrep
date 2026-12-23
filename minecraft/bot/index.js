@@ -29,6 +29,11 @@ const DOORWAY_ATTEMPTS = 3;
 // does not say where they stood.
 const DOORWAY_MOB_RADIUS = 6;
 const DOORWAY_MOB_LIMIT = 5;
+// A closed door or gate on the road is opened from this many blocks ahead and
+// walked through without stopping. A bot that halts at a door at night is
+// caught there by the mobs following it: every real-night death since the
+// settlement got its door came at that door. Within a player's reach of 4.5.
+const OPENING_REACH = 3.5;
 const RUN_TOKEN_EXPIRES_AT = Number(process.env.SUBREP_BOT_TOKEN_EXPIRES_AT || 0) || Date.now() + 3600000;
 const AREAS_PATH = path.resolve(__dirname, "../world/areas.json");
 const PROFILE_PATH = path.resolve(
@@ -395,9 +400,14 @@ let deaths = 0;
 // Where the bot last died: read before it respawns, so a step it died in can
 // name the spot rather than the respawn point.
 let lastDeathAt = null;
+// What the bot was doing at a door, and the mobs around it, when it last died:
+// the step log keeps only the refusal, so a death at a door says how it came.
+let doorPhase = null;
+let lastDeathDetail = "";
 bot.on("death", () => {
   deaths += 1;
   lastDeathAt = formatPosition(bot.entity.position);
+  lastDeathDetail = `${doorPhase ? ` (${doorPhase})` : ""}; mobs near: ${mobsNear()}`;
   // A dead bot's action is over: let go of the controls and the pathfinder so
   // it does not walk on from the respawn point.
   for (const control of ["forward", "sprint", "jump"]) {
@@ -660,7 +670,7 @@ function budget(ms) {
 // since the action went on from the respawn point or not at all.
 function afterAction(result, action) {
   return diedDuringAction()
-    ? { status: "error", reason: `player_died: at ${lastDeathAt} during ${action}` }
+    ? { status: "error", reason: `player_died: at ${lastDeathAt} during ${action}${lastDeathDetail}` }
     : result;
 }
 
@@ -870,10 +880,12 @@ function inOpening(position) {
 async function passOpening(position, direction) {
   const [x, y, z] = position;
   const approach = [x - direction, y, z];
+  doorPhase = `lining up at ${position.join(",")}`;
   const before = await moveTo(...approach);
   if (before.status !== "ok") {
     return before;
   }
+  doorPhase = `opening ${position.join(",")}`;
   const opened = await setOpening(position, true);
   if (opened.status !== "ok") {
     return opened;
@@ -882,6 +894,7 @@ async function passOpening(position, direction) {
   let attempts = 0;
   while (attempts < DOORWAY_ATTEMPTS) {
     attempts += 1;
+    doorPhase = `walking through ${position.join(",")}, attempt ${attempts}`;
     after = await walkStraightTo(x + direction, y, z);
     if (after.status === "ok" || after.reason === "action_deadline_exceeded") {
       break;
@@ -899,7 +912,9 @@ async function passOpening(position, direction) {
   const trapped = inOpening(position);
   // Otherwise shut it even when the bot is stuck: an open door lets mobs
   // through, and the next route step finds the closed opening and passes again.
+  doorPhase = `shutting ${position.join(",")}`;
   const closed = trapped ? { status: "ok" } : await setOpening(position, false);
+  doorPhase = null;
   if (after.status !== "ok") {
     return {
       status: "error",
@@ -1005,19 +1020,20 @@ async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
       outcome = await walkUntil(
         startAge,
         100,
-        () => Boolean(gate) && direction * (gate[0] + 0.5 - bot.entity.position.x) <= 1.5,
+        () => Boolean(gate) && direction * (gate[0] + 0.5 - bot.entity.position.x) <= OPENING_REACH,
         timeLeft,
       );
     } catch (error) {
-      return { status: "error", reason: `route_tick_wait_failed: ${error.message}` };
-    } finally {
       bot.setControlState("forward", false);
       bot.setControlState("sprint", false);
+      return { status: "error", reason: `route_tick_wait_failed: ${error.message}` };
     }
     if (outcome === "ticks") {
+      bot.setControlState("forward", false);
+      bot.setControlState("sprint", false);
       return observation();
     }
-    const passed = await passOpening(gate, direction);
+    const passed = await passOpeningOnTheMove(gate, direction);
     if (passed.status !== "ok") {
       return passed;
     }
@@ -1028,21 +1044,58 @@ async function moveRoute(sprint, chooseWaypoint = nextRouteWaypoint) {
   }
 }
 
-// Resolve with "ticks" once `ticks` server ticks have passed since startAge,
-// or with "arrived" as soon as arrived() holds.
+// Open the door or gate at `position` while still walking up to it, go straight
+// through without stopping and shut it behind. Once it is open the pass is
+// finished whatever the step's ticks, so it is never left open. A bot pushed
+// off line or blocked falls back to passOpening, which backs out, lines up and
+// tries again.
+async function passOpeningOnTheMove(position, direction) {
+  const [x, y, z] = position;
+  doorPhase = `opening ${position.join(",")} on the move`;
+  const opened = await setOpening(position, true);
+  if (opened.status !== "ok") {
+    bot.setControlState("forward", false);
+    bot.setControlState("sprint", false);
+    doorPhase = null;
+    return opened;
+  }
+  doorPhase = `walking through ${position.join(",")} on the move`;
+  const through = await walkStraightTo(x + direction, y, z);
+  bot.setControlState("sprint", false);
+  if (through.status === "ok") {
+    doorPhase = `shutting ${position.join(",")}`;
+    const closed = await setOpening(position, false);
+    doorPhase = null;
+    return closed;
+  }
+  if (through.reason === "action_deadline_exceeded") {
+    // No time left to retry: shut the door unless the bot stands in it.
+    if (!inOpening(position)) {
+      await setOpening(position, false);
+    }
+    doorPhase = null;
+    return through;
+  }
+  return passOpening(position, direction);
+}
+
+// Resolve with "arrived" as soon as arrived() holds, or with "ticks" once
+// `ticks` server ticks have passed since startAge.
 function walkUntil(startAge, ticks, arrived, timeoutMs) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
       reject(new Error(`timed out waiting for ${ticks} server ticks`));
     }, timeoutMs);
+    // Arrival first: a bot that reaches a door as its ticks run out passes it
+    // now rather than ending the step standing in front of it.
     const check = () => {
-      if (Number.isSafeInteger(bot.time.age) && bot.time.age - startAge >= ticks) {
-        cleanup();
-        resolve("ticks");
-      } else if (arrived()) {
+      if (arrived()) {
         cleanup();
         resolve("arrived");
+      } else if (Number.isSafeInteger(bot.time.age) && bot.time.age - startAge >= ticks) {
+        cleanup();
+        resolve("ticks");
       }
     };
     function cleanup() {
@@ -1669,6 +1722,8 @@ async function handle(request, response) {
     } else if (request.url === "/act") {
       actionDeadline = Date.now() + ACTION_DEADLINE_MS;
       actionStartDeaths = deaths;
+      doorPhase = null;
+      lastDeathDetail = "";
       try {
         if (body.action === "wait") {
           sendJson(response, 200, envelope(afterAction(await waitInVillage(), body.action), body));

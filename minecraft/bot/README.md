@@ -59,7 +59,14 @@ last step of `return_route` end at the player start. `move_perimeter`, and
 `golem_spot`. A gate that `build_gate` puts in a gap the road passes through
 is opened and closed the same way on every walk past it, and so is the
 settlement's door at `settlement.door`, which keeps mobs out while the bot
-waits there for sunrise. While stepping through, the bot aims at the doorway
+waits there for sunrise. On a road step the bot does not stop at a closed
+door or gate: it opens it from 3.5 blocks ahead while still walking, goes
+straight through and shuts it behind, since a bot that halts at a door at
+night is caught there by the mobs following it (every real-night death since
+the settlement got its door came at that door). A road step that reaches a
+door as its ticks run out passes it before it ends. Only a bot held in the
+doorway falls back to stopping, lining up in front of the door and trying
+again. While stepping through, the bot aims at the doorway
 again on every tick, so a hit that knocks it sideways does not send it on past
 the wall. A bot knocked past the settlement door to the outside of its wall
 walks back to the door and goes in on its next road step, instead of standing
@@ -70,7 +77,10 @@ where the bot stands and, after `mobs near:`, the hostiles within 6 blocks of
 it, nearest first (at most 5, each as name, position and distance, or `none`).
 A bot that dies during an action lets go of its controls and makes no further
 move in it, and the step is refused as `player_died: at <x,y,z> during
-<action>`, naming where it died rather than where it respawned. It never shuts a door on itself: wedged in the frame,
+<action>`, naming where it died rather than where it respawned, followed by
+what it was doing at a door if it was at one (for example `(walking through
+150,64,0 on the move)`) and, after `mobs near:`, the hostiles around it as it
+died. It never shuts a door on itself: wedged in the frame,
 it leaves the door open and the reason ends in `left open`. A bot that barely
 moves is given up on early (`walk_through_stalled` after 2 s in a doorway,
 `movement_stalled` after 6 s on a pathfinder walk, which may stand still while
