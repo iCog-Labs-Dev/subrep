@@ -259,6 +259,9 @@ def _skill_evidence(
         for objective_id, delta in zip(objective_ids, entry.delta_n)
     }
     score = float(entry.delta_r + np.dot(weights, np.asarray(entry.delta_n, dtype=np.float64)))
+    # The library gives an entry FULL_SIMPLEX unless told otherwise, but a CVaR certificate is
+    # always MDN_WX: its CVaR is taken over the MDN distribution. The certificate decides.
+    cvar = entry.gate_type == "CVAR"
     return SkillEvidence(
         skill_id=entry.skill_id,
         score=score,
@@ -267,25 +270,11 @@ def _skill_evidence(
         gate_type=entry.gate_type,
         admission_margin=float(entry.admission_margin),
         epsilon=float(entry.epsilon),
-        weight_region_type=entry.weight_region_type,
+        weight_region_type=entry.certificate.weight_region_type if cvar else entry.weight_region_type,
         evidence_label=evidence_label,
         provenance=_provenance(entry.certificate),
         weight_region=_weight_region(entry.certificate),
-        cvar_evidence=_cvar_evidence(entry.certificate),
-    )
-
-
-def _cvar_evidence(certificate: Certificate) -> CvarEvidence | None:
-    """Copy a CVAR certificate's CVaR evidence; any other certificate has none."""
-
-    if certificate.gate_type != "CVAR":
-        return None
-    return CvarEvidence(
-        cvar_value=float(certificate.cvar_value),
-        cvar_confidence=float(certificate.cvar_confidence),
-        cvar_samples=int(certificate.cvar_samples),
-        cvar_seed=int(certificate.cvar_seed),
-        base_margin=None if certificate.base_margin is None else float(certificate.base_margin),
+        cvar_evidence=_cvar_evidence(entry.certificate) if cvar else None,
     )
 
 
@@ -299,6 +288,18 @@ def _weight_region(certificate: Certificate) -> CertifiedWeightRegion | None:
         mdn_alpha=certificate.mdn_alpha,
         wx_support_directions=certificate.wx_support_directions,
         wx_support_values=certificate.wx_support_values,
+    )
+
+
+def _cvar_evidence(certificate: Certificate) -> CvarEvidence:
+    """Copy the evidence a CVAR certificate's value was computed from."""
+
+    return CvarEvidence(
+        cvar_value=float(certificate.cvar_value),
+        cvar_confidence=float(certificate.cvar_confidence),
+        cvar_samples=int(certificate.cvar_samples),
+        cvar_seed=int(certificate.cvar_seed),
+        base_margin=None if certificate.base_margin is None else float(certificate.base_margin),
     )
 
 
