@@ -616,6 +616,54 @@ def test_the_cvar_only_concern_needs_a_cvar_pick(tmp_path):
     assert refused.selected_skill_id == _mdn_step(300000)["selected"]
 
 
+def _with_selected_base_margin(request, base_margin):
+    """The request with its selected CVAR skill's base margin replaced, as CVaR alone would issue it."""
+    selected = request.subrep_decision.selected_skill_id
+    skills = tuple(
+        replace(skill, cvar_evidence=replace(skill.cvar_evidence, base_margin=base_margin))
+        if skill.skill_id == selected
+        else skill
+        for skill in request.admitted_skills
+    )
+    return replace(request, admitted_skills=skills)
+
+
+@pytest.mark.parametrize(
+    ("base_margin", "status"),
+    [
+        pytest.param(None, "accepted", id="base-gate-rejected"),
+        pytest.param(0.3, "invalid_response", id="base-gate-passed"),
+        pytest.param("none", "invalid_response", id="no-base-margin"),
+    ],
+)
+def test_the_cvar_only_concern_needs_a_rejecting_base_gate(tmp_path, base_margin, status):
+    """CVaR alone admitted the pick only when its base gate rejected it; the two refs stay enough."""
+    request = _mdn_request(300139)
+    if base_margin == "none":
+        request = _with_selected_base_margin(request, None)
+    elif base_margin is not None:
+        request = _with_selected_base_margin(request, base_margin)
+    adapter = OmegaRecommendationAdapter(
+        CvarConcernBackend(), JsonlAuditStore(tmp_path / "audit.jsonl"), invalid_response_retries=0
+    )
+
+    outcome = adapter.recommend(request)
+
+    assert outcome.status == status
+    if status == "invalid_response":
+        assert "its base gate rejected" in outcome.error
+
+
+def test_the_cvar_prompt_covers_both_settings():
+    """The CVaR rule no longer says the base gate rejected every CVAR skill."""
+    from integration.omegaclaw.adapter import build_recommendation_prompt
+
+    prompt = build_recommendation_prompt(_mdn_request(300139))
+    assert "was admitted by CVaR" in prompt
+    assert "rejected by its base gate" not in prompt
+    assert "base_margin, when present" in prompt
+
+
 def test_mdn_replay_with_the_synthetic_backend(tmp_path):
     items = [
         item
