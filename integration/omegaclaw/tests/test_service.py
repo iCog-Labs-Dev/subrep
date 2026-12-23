@@ -257,7 +257,7 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
 
     payload = request.to_dict()["exclusions"][0]
     assert payload["stage"] == "CERTIFICATION"
-    assert payload["stage_description"].startswith("Failed the SubRep CDS/PDS")
+    assert payload["stage_description"].startswith("Failed the SubRep certification gates (CDS, PDS or CVaR)")
 
 
 def test_request_carries_each_admitted_skill_certificate_record():
