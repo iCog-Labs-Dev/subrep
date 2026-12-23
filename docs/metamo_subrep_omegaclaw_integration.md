@@ -241,7 +241,7 @@ decide. The comparison's other arms largely repeat its picks.
   "CDS for ppo_deterministic (margin 111.79), ppo_stochastic (114.89), …". The numbers without their
   own "margin" label were compared with the skills' scores and flagged `SCORE_MISMATCH`.
 - **Omega's own errors were caught.** For example, at seeds 5009 and 5010 it reported that a PDS ε
-  had been used when every admitted skill passed CDS, and at seed 5007 it said another skill would
+  had been used to admit the selected skill, which passed CDS, and at seed 5007 it said another skill would
   rank higher under a condition SubRep does not list.
 
 ### 6.3 What each shows
@@ -287,8 +287,8 @@ decide. The comparison's other arms largely repeat its picks.
    CVaR: there a CVaR admission has no MDN prediction to describe it with.
 8. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
    exclusion is "Failed the SubRep CDS/PDS certification gates" (`integration/omegaclaw/contracts.py:71`),
-   although in the MDN mode a rejected skill also failed CVaR. The real Omega repeated it in its
-   explanations of the CVaR picks.
+   although in the MDN mode a rejected skill also failed CVaR. The real Omega repeated it in three of
+   its five explanations of the CVaR picks.
 9. **The live hook reads a CVaR admission's evidence from the pipeline's stored result.** If a start
    were certified twice under a changed budget, the stored result would hold the first values and
    the hook would raise.
