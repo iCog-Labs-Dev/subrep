@@ -1420,7 +1420,8 @@ _GATE = r"(?P<gate>pds[- ]?cvar|cvar|cds|pds(?:[- ]?(?:epsilon|ε))?)\b(?!\s*(?:
 _GATE_CLAIMS = tuple(
     re.compile(pattern)
     for pattern in (
-        rf"\b(?:admitted|certified|accepted|approved)\s+(?:by|through|via|under|with|at)\s+"
+        rf"\b(?:admitted|certified|accepted|approved)\s+(?:only\s+|solely\s+|instead\s+)?"
+        rf"(?:by|through|via|under|with|at)\s+"
         rf"(?:the\s+|its\s+|a\s+)?(?:sub ?rep\s+)?{_GATE}",
         rf"\bpass(?:ed|es|ing)?\s+(?:the\s+|its\s+)?(?:sub ?rep\s+)?{_GATE}",
         rf"\b{_GATE}(?:\s+gate)?[- ](?:admitted|certified|certificate)\b",
@@ -1536,13 +1537,40 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
     ]
 
 
+_SELECTED_SKILL = re.compile(r"\b(?:selected|chosen|recommended|picked)\s+skill\b")
+
+
 def _cvar_admission_omitted(request: RecommendationRequest, text: str) -> list[Finding]:
-    """A selected skill admitted by CVaR alone must be said to be, since its base gate failed."""
+    """A selected skill admitted by CVaR alone must be said to be, since its base gate failed.
+
+    Naming CVaR is not enough ("CVaR is a risk measure"): the explanation must say, with
+    admission wording, that the selected skill was admitted by CVaR. A claim with no skill
+    in its sentence is about "the selected skill" if it says so, else the skill named last.
+    """
 
     decision = request.subrep_decision
     gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
-    if decision.abstain or gates.get(decision.selected_skill_id) != "CVAR" or "cvar" in text:
+    selected = decision.selected_skill_id
+    if decision.abstain or gates.get(selected) != "CVAR":
         return []
+    ids = _skill_ids(request)
+    carried = selected if len(gates) == 1 else None
+    for sentence in _SENTENCE_BREAK.split(text):
+        clauses = _clauses(sentence)
+        mentions = [_mentions(clause, ids) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            for pattern in _GATE_CLAIMS:
+                for match in _asserted(pattern, clause):
+                    if _gate_name(match["gate"]) != "CVAR":
+                        continue
+                    subject = _subject(mentions, index, match.start())
+                    if not mentions[index] and _SELECTED_SKILL.search(clause[: match.start()]):
+                        subject = selected
+                    if (subject or carried) == selected:
+                        return []
+        named = [skill_id for found in mentions for _, skill_id in found]
+        if named:
+            carried = named[-1]
     return [
         _finding(
             "CVAR_ADMISSION_NOT_STATED",

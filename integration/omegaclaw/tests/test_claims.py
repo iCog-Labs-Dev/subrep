@@ -1459,6 +1459,7 @@ GATE_AND_VALUE_CLAIMS = [
     pytest.param("skill_safety was not admitted by PDS.", set(), id="negated-admission"),
     # From the CVaR live runs: the base gate given as the admitting gate.
     pytest.param("skill_safety was admitted by PDS.", {"GATE_MISMATCH"}, id="cvar-skill-admitted-by-pds"),
+    pytest.param("skill_safety was admitted only by PDS.", {"GATE_MISMATCH"}, id="cvar-skill-admitted-only-by-pds"),
     pytest.param("skill_safety holds a CDS certificate.", {"GATE_MISMATCH"}, id="cvar-skill-cds-certificate"),
     pytest.param("skill_efficiency passed the CDS gate.", {"GATE_MISMATCH"}, id="pds-skill-passed-cds"),
     pytest.param("skill_safety has gate_type PDS.", {"GATE_MISMATCH"}, id="wrong-gate-type-field"),
@@ -1587,12 +1588,32 @@ def test_a_number_of_skills_must_count_a_group_of_the_request(sentence, expected
     assert _codes(f"{RANKING} {sentence}") == expected
 
 
-def test_a_cvar_selection_must_be_said_to_be_admitted_by_cvar():
-    request = _cvar_request()
-    stated = f"{RANKING} skill_safety was admitted by CVaR after its base gate PDS rejected it."
+CVAR_ADMISSIONS = [
+    # skill_safety, the selected skill, was admitted by CVaR alone; skill_efficiency by PDS.
+    pytest.param("skill_safety was admitted by CVaR after its base gate PDS rejected it.", False, id="stated"),
+    pytest.param("skill_safety ranks first. It was admitted by CVaR.", False, id="stated-of-the-skill-named-last"),
+    pytest.param("The selected skill was admitted by the CVaR gate.", False, id="the-selected-skill"),
+    pytest.param("CVaR admitted skill_safety after PDS rejected it.", False, id="cvar-admitted"),
+    pytest.param("skill_safety passed the CVaR gate.", False, id="passed-the-gate"),
+    pytest.param("skill_safety was admitted only by CVaR.", False, id="admitted-only-by"),
+    pytest.param("PDS rejected skill_safety, and CVaR admitted it.", False, id="it-in-the-next-clause"),
+    pytest.param("", True, id="not-mentioned"),
+    pytest.param("CVaR is a risk measure.", True, id="cvar-named-without-an-admission"),
+    pytest.param("skill_safety was not admitted by CVaR.", True, id="negated"),
+    pytest.param("skill_efficiency was admitted by CVaR.", True, id="another-skill"),
+    pytest.param("skill_safety ranks first. skill_efficiency was admitted by CVaR.", True, id="another-skill-named-last"),
+    pytest.param("skill_safety was admitted by PDS.", True, id="another-gate"),
+]
 
-    assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(stated, request)
-    assert "CVAR_ADMISSION_NOT_STATED" in _all_codes(RANKING, request)
+
+@pytest.mark.parametrize(("sentence", "omitted"), CVAR_ADMISSIONS)
+def test_a_cvar_selection_must_be_said_to_be_admitted_by_cvar(sentence, omitted):
+    codes = _all_codes(f"{RANKING} {sentence}", _cvar_request())
+
+    assert ("CVAR_ADMISSION_NOT_STATED" in codes) is omitted
+
+
+def test_a_selection_by_another_gate_need_not_mention_cvar():
     assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(RANKING)
 
 
