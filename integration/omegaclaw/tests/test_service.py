@@ -260,8 +260,14 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
     assert payload["stage_description"].startswith("Failed the SubRep CDS/PDS")
 
 
-def _add_cvar_skill(library, *, alpha=(8.0, 2.0), confidence=0.1, samples=200, seed=11):
-    """A skill the PDS gate rejects over the full simplex and CVaR admits under `alpha`."""
+def _add_cvar_skill(
+    library, *, alpha=(8.0, 2.0), confidence=0.1, samples=200, seed=11, region_arguments=True
+):
+    """A skill the PDS gate rejects over the full simplex and CVaR admits under `alpha`.
+
+    With `region_arguments=False` it is added as `add_skill` is called by default, so the
+    library entry keeps its own default region type while the certificate holds MDN_WX.
+    """
     from certification.cvar_test import CVaRGate
 
     delta_r, delta_n = 0.1, (0.6, -0.4)
@@ -281,7 +287,8 @@ def _add_cvar_skill(library, *, alpha=(8.0, 2.0), confidence=0.1, samples=200, s
         cvar_value=value, cvar_confidence=confidence, cvar_samples=samples, cvar_seed=seed,
         base_margin=delta_r + min(delta_n), **region,
     )
-    assert library.add_skill("cvar_only", certificate, lambda _obs: None, **region)
+    entry_region = region if region_arguments else {}
+    assert library.add_skill("cvar_only", certificate, lambda _obs: None, **entry_region)
     return certificate
 
 
@@ -313,6 +320,39 @@ def test_a_library_cvar_skill_is_sent_with_its_cvar_evidence(tmp_path):
     )
     assert evidence.base_margin == certificate.base_margin < 0.0
     assert skill.weight_region.mdn_alpha == certificate.mdn_alpha
+
+
+def test_a_cvar_skill_added_with_default_arguments_is_rechecked_and_explained(tmp_path):
+    """A CVaR skill added with the library's defaults keeps working through the service.
+
+    The library entry keeps its FULL_SIMPLEX default while the certificate holds MDN_WX.
+    Building the request used to take the region type from the entry and the region from the
+    certificate, and raised; both now come from the certificate.
+    """
+    library = SkillLibrary()
+    certificate = _add_cvar_skill(library, region_arguments=False)
+    alpha = np.asarray(certificate.mdn_alpha)
+    assert library.get_skill("cvar_only").weight_region_type == "FULL_SIMPLEX"
+    assert certificate.weight_region_type == "MDN_WX"
+
+    rechecked = library.query_admissible(current_weight=np.asarray([0.8, 0.2]), mdn_alpha=alpha, cvar_confidence=0.1)
+    assert [entry.skill_id for entry in rechecked] == ["cvar_only"]
+
+    audit_path = tmp_path / "default_arguments.jsonl"
+    service = SubRepOmegaRecommendationService(
+        OmegaRecommendationAdapter(SyntheticOmegaBackend(), JsonlAuditStore(audit_path))
+    )
+    outcome = service.recommend_from_library(**_cvar_arguments(library), mdn_alpha=alpha, cvar_confidence=0.1)
+
+    assert outcome.status == "accepted"
+    assert outcome.selected_skill_id == "cvar_only"
+    evidence = json.loads(audit_path.read_text(encoding="utf-8"))["request"][
+        "audit_only_certificate_evidence"
+    ]["skills"]["cvar_only"]
+    assert evidence["gate_type"] == "CVAR"
+    assert evidence["weight_region_type"] == "MDN_WX"
+    assert evidence["mdn_alpha"] == list(certificate.mdn_alpha)
+    assert evidence["cvar_value"] == evidence["certificate_admission_margin"] == certificate.cvar_value
 
 
 def test_a_library_cvar_skill_needs_the_current_distribution(tmp_path):

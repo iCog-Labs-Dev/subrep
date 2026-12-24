@@ -148,7 +148,7 @@ held-out decisions of the comparison's `mdn` arm. The changes, all additive:
 | `adapter.py` | the CVaR rule in the prompt, added only when a request holds a `CVAR` skill, and true where the base gate rejected the skill and where CVaR decided alone; the CERTIFICATION stage named as CDS, PDS or CVaR |
 | `validation.py` | the evidence `CVAR_ONLY_ADMISSION` must cite, and that the pick's base gate rejected it |
 | `metta_export.py` | request schema `v5` |
-| `service.py` | `recommend_from_library` and `build_request_from_library` take the current `mdn_alpha` and, optionally, the tail level, and pass them to `SkillLibrary.query_admissible`; a `CVAR` certificate's evidence is copied into the request |
+| `service.py` | `recommend_from_library` and `build_request_from_library` take the current `mdn_alpha` and, optionally, the tail level, and pass them to `SkillLibrary.query_admissible`; a `CVAR` certificate's evidence is copied into the request; a `CVAR` skill takes its region type from its certificate, so one added with the library's default arguments (whose entry keeps `FULL_SIMPLEX`) is still sent as `MDN_WX` |
 
 Every CDS or PDS request reads as before apart from the schema version and the stage wording. Every
 existing package test passes; one case, which refused a CVaR certificate whose base gate passed,
@@ -209,7 +209,7 @@ loop decides the same with and without OmegaClaw. It does not test what a langua
 | Live, the direct mapping with `cvar`, development seeds 2–6, held-out flights | 5 | 5 accepted; all 40 admitted skills `CVAR`, the picks among them |
 
 The test suite on the CI paths (`tests/`, `integration/omegaclaw/tests`,
-`integration/metamo_omegaclaw/tests`), with MetaMo required: 2,057 passed, 2 xfailed, 0 skipped.
+`integration/metamo_omegaclaw/tests`), with MetaMo required: 2,059 passed, 2 xfailed, 0 skipped.
 
 ### 6.2 With the real Omega
 
@@ -329,12 +329,8 @@ steps per setting, held-out flights, a fresh Omega per run.
    stored result,** because its CVaR seeds are random. It checks that the result is the step's own;
    if a start were certified twice in one run under a changed budget, it would raise. Each step of a
    run certifies a new start.
-6. **A library entry's region type is the entry's, not its certificate's.** `SkillLibrary.add_skill`
-   defaults the region type to `FULL_SIMPLEX`, while a `CVAR` certificate is always `MDN_WX`, and the
-   service sends the entry's type. A `CVAR` skill added without its region arguments is refused by
-   the contract.
 
 **Of the test bed:**
 
-7. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
+6. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
    objectives need no change to it.
