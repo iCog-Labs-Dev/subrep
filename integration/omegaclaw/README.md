@@ -218,8 +218,10 @@ finding with a category:
     accepted for either;
   - a number of skills that counts none of the request's groups: the admitted, the
     excluded, all of them, or the exclusions at one stage or for one reason
-    (`SKILL_COUNT_MISMATCH`). "Two other skills" may leave one out, and "the top two
-    skills" may be any number up to the admitted count.
+    (`SKILL_COUNT_MISMATCH`). A count that names its group, such as "five admitted
+    skills" or "two skills were excluded", must count that group. "Two other skills"
+    may leave one out, and "the top two skills" may be any number up to the admitted
+    count.
 - The explanation must also be complete: it gives every objective delta of the selected
   skill and of the runner-up (`MISSING_SKILL_DELTAS`), and says that a selected skill
   admitted by CVaR alone was (`CVAR_ADMISSION_NOT_STATED`). Advisory-concern messages

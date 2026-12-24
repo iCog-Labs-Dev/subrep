@@ -1567,6 +1567,18 @@ SKILL_COUNTS = [
     pytest.param("Six skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="wrong-excluded-count"),
     pytest.param("Three admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="wrong-admitted-count"),
     pytest.param("8 skills were considered.", {"SKILL_COUNT_MISMATCH"}, id="wrong-count-in-digits"),
+    # A count that names its group must count that group, not another of the same size.
+    pytest.param("Two skills were admitted.", set(), id="admitted-named-after"),
+    pytest.param("Five excluded skills were listed.", set(), id="excluded-named-before"),
+    pytest.param("Five skills were rejected.", set(), id="rejected-count"),
+    pytest.param("Two eligible skills were compared.", set(), id="eligible-count"),
+    pytest.param("Four other skills were excluded.", set(), id="other-excluded-leaves-one-out"),
+    pytest.param("Five admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="swapped-admitted-before"),
+    pytest.param("Five skills were admitted.", {"SKILL_COUNT_MISMATCH"}, id="swapped-admitted-after"),
+    pytest.param("Five ranked skills were compared.", {"SKILL_COUNT_MISMATCH"}, id="swapped-ranked"),
+    pytest.param("Two excluded skills were listed.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-before"),
+    pytest.param("Two skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-after"),
+    pytest.param("Seven skills were admitted.", {"SKILL_COUNT_MISMATCH"}, id="total-is-not-admitted"),
 ]
 
 
@@ -1601,3 +1613,5 @@ def test_a_count_of_the_exclusions_for_one_reason_is_accepted():
     assert _codes(f"{RANKING} Four skills (r1 to r4) failed library reverification.", request) == set()
     assert _codes(f"{RANKING} SubRep selects one skill, skill_safety.", request) == set()
     assert _codes(f"{RANKING} Seven skills failed library reverification.", request) == {"SKILL_COUNT_MISMATCH"}
+    assert _codes(f"{RANKING} Four skills were excluded after library reverification.", request) == set()
+    assert _codes(f"{RANKING} Four admitted skills were ranked.", request) == {"SKILL_COUNT_MISMATCH"}

@@ -1478,12 +1478,17 @@ _COUNT_WORDS = {
         "fifteen sixteen seventeen eighteen nineteen twenty".split()
     )
 }
-# Plural counts only: "one skill" is as often the selected skill as a group.
+# Plural counts only: "one skill" is as often the selected skill as a group. The group
+# may be named before "skills" ("five admitted skills") or after it ("were excluded").
 _SKILL_COUNT = re.compile(
     rf"(?<![\w.-])(?P<before>(?:top|first|best|leading|highest[- ]scoring)\s+)?"
     rf"(?P<count>{'|'.join(_COUNT_WORDS)}|\d+)\s+(?:(?P<other>other|remaining)\s+)?"
-    r"(?:(?:admitted|excluded|certified|candidate|eligible|ranked)\s+)?skills\b"
+    r"(?:(?P<group>admitted|excluded|rejected|certified|candidate|eligible|ranked)\s+)?skills\b"
+    r"(?:\s+(?:were|are|was|is|have\s+been|has\s+been|had\s+been|got|remained?)\s+(?:\w+ly\s+)?"
+    r"(?P<state>admitted|excluded|rejected|eligible|ranked)\b)?"
 )
+_ADMITTED_GROUP = frozenset({"admitted", "eligible", "ranked"})
+_EXCLUDED_GROUP = frozenset({"excluded", "rejected"})
 
 
 def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Finding]:
@@ -1492,19 +1497,29 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
     A CVaR live answer wrote "Six skills" and then named eight. The count may be of the
     admitted skills, the excluded ones, all of them, or the exclusions at one stage or for
     one reason; "two other skills" leaves one out, and "the top two skills" may be any
-    number up to the admitted count.
+    number up to the admitted count. A count that names its group ("five admitted
+    skills", "two skills were excluded") must count that group: with two admitted and five
+    excluded, "five admitted skills" is wrong although five counts the exclusions.
     """
 
     groups = Counter(exclusion.stage for exclusion in request.exclusions)
     groups.update(exclusion.reason_code for exclusion in request.exclusions)
     admitted, excluded = len(request.admitted_skills), len(request.exclusions)
-    counts = {admitted, excluded, admitted + excluded, *groups.values()}
+    any_group = {admitted, excluded, admitted + excluded, *groups.values()}
+    exclusion_groups = {excluded, *groups.values()}
     wrong: set[str] = set()
     for sentence in _SENTENCE_BREAK.split(text):
         for clause in _clauses(sentence):
             for match in _SKILL_COUNT.finditer(clause):
                 written = match["count"]
                 number = int(written) if written.isdigit() else _COUNT_WORDS[written]
+                named = {match["group"], match["state"]}
+                if named & _ADMITTED_GROUP and not named & _EXCLUDED_GROUP:
+                    counts = {admitted}
+                elif named & _EXCLUDED_GROUP and not named & _ADMITTED_GROUP:
+                    counts = exclusion_groups
+                else:
+                    counts = any_group
                 allowed = counts | ({count - 1 for count in counts} if match["other"] else set())
                 if match["before"] and number <= admitted:
                     continue
