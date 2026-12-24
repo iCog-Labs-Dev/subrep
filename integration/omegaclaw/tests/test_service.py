@@ -283,31 +283,127 @@ def test_request_carries_each_admitted_skill_certificate_record():
     assert context["assumptions"] == {"terrain": "flat"}
 
 
-def test_a_cvar_skill_takes_its_region_and_cvar_evidence_from_its_certificate():
+_CVAR_DELTA_R, _CVAR_DELTA_N, _CVAR_SAMPLES, _CVAR_SEED = 0.1, (0.6, -0.4), 200, 11
+
+
+def _cvar_value(alpha, confidence):
     from certification.cvar_test import CVaRGate
-    from integration.omegaclaw.service import _skill_evidence
-    from library.skill_metadata import SkillEntry
 
-    alpha, delta_n = (1000.0, 1.0), (1.0, -1.0)
-    value = CVaRGate(confidence=0.1, n_samples=1000).get_cvar(0.0, np.array(delta_n), np.array(alpha), seed=7)
-    certificate = Certificate(
-        skill_id="tradeoff", gate_type="CVAR", delta_r=0.0, delta_n=delta_n, admission_margin=value,
-        epsilon=0.0, timestamp="2026-12-13T00:00:00+00:00", seed=0, gamma=1.0, baseline_id="noop",
-        environment="test", episode_length=1, version="1", weight_region_type="MDN_WX",
-        certification_context=(0.1, 0.2), mdn_alpha=alpha, wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
-        wx_support_values=(1.0, 1.0), cvar_value=value, cvar_confidence=0.1, cvar_samples=1000,
-        cvar_seed=7, base_margin=-1.0,
-    )
-    # Added without its region arguments, the library entry keeps the FULL_SIMPLEX default.
-    entry = SkillEntry(skill_id="tradeoff", gate_type="CVAR", certificate=certificate)
-
-    skill = _skill_evidence(
-        entry=entry, objective_ids=("first", "second"), weights=np.array([0.9, 0.1]), evidence_label="SYNTHETIC"
+    return CVaRGate(confidence=confidence, n_samples=_CVAR_SAMPLES).get_cvar(
+        _CVAR_DELTA_R, np.asarray(_CVAR_DELTA_N), np.asarray(alpha), seed=_CVAR_SEED
     )
 
-    assert skill.weight_region_type == "MDN_WX"
-    assert skill.weight_region.mdn_alpha == alpha
-    assert skill.cvar_evidence.cvar_value == value
-    assert skill.cvar_evidence.cvar_confidence == 0.1
-    assert (skill.cvar_evidence.cvar_samples, skill.cvar_evidence.cvar_seed) == (1000, 7)
-    assert skill.cvar_evidence.base_margin == -1.0
+
+def _add_cvar_skill(library, *, alpha=(8.0, 2.0), confidence=0.1) -> Certificate:
+    """A skill PDS rejects over the full simplex and CVaR admits under `alpha`.
+
+    It is added without region arguments, so its library entry keeps the FULL_SIMPLEX
+    default while its certificate is MDN_WX.
+    """
+
+    value = _cvar_value(alpha, confidence)
+    assert value >= 0.0 > _CVAR_DELTA_R + min(_CVAR_DELTA_N)
+    certificate = _certificate(
+        "cvar_skill", _CVAR_DELTA_R, _CVAR_DELTA_N, gate_type="CVAR", admission_margin=value,
+        weight_region_type="MDN_WX", certification_context=(0.0, 0.0), mdn_alpha=alpha,
+        wx_support_directions=((1.0, 0.0), (0.0, 1.0)), wx_support_values=(1.0, 1.0),
+        cvar_value=value, cvar_confidence=confidence, cvar_samples=_CVAR_SAMPLES, cvar_seed=_CVAR_SEED,
+        base_margin=_CVAR_DELTA_R + min(_CVAR_DELTA_N),
+    )
+    assert library.add_skill("cvar_skill", certificate, lambda _obs: None)
+    return certificate
+
+
+def _cvar_arguments(library, **changes):
+    arguments = dict(
+        task_context={"evidence": "SYNTHETIC"},
+        objective_weights={"safety": 0.8, "efficiency": 0.2},
+        objective_order=("safety", "efficiency"),
+        risk_budget=RiskBudget(),
+        skill_library=library,
+        evidence_label="SYNTHETIC",
+    )
+    arguments.update(changes)
+    return arguments
+
+
+def test_a_library_cvar_skill_is_sent_with_its_certificate_region_and_cvar_evidence(tmp_path):
+    library = SkillLibrary()
+    certificate = _add_cvar_skill(library)
+    assert library.get_skill("cvar_skill").weight_region_type == "FULL_SIMPLEX"
+
+    request = _service(tmp_path).build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(certificate.mdn_alpha), cvar_confidence=0.1
+    )
+
+    (skill,) = request.admitted_skills
+    assert (skill.gate_type, skill.weight_region_type) == ("CVAR", "MDN_WX")
+    assert skill.admission_margin == certificate.cvar_value
+    assert skill.weight_region.mdn_alpha == certificate.mdn_alpha
+    evidence = skill.cvar_evidence
+    assert (evidence.cvar_value, evidence.cvar_confidence, evidence.cvar_samples, evidence.cvar_seed) == (
+        certificate.cvar_value, certificate.cvar_confidence, certificate.cvar_samples, certificate.cvar_seed
+    )
+    assert evidence.base_margin == certificate.base_margin < 0.0
+
+
+def test_a_library_cvar_skill_needs_the_current_mdn_alpha(tmp_path):
+    library = SkillLibrary()
+    _add_cvar_skill(library)
+
+    with pytest.raises(ValueError, match="requires the current mdn_alpha"):
+        _service(tmp_path).build_request_from_library(**_cvar_arguments(library))
+
+
+def test_a_cvar_skill_is_rechecked_under_the_current_mdn_alpha(tmp_path):
+    library = SkillLibrary()
+    _add_cvar_skill(library)
+    current = (2.0, 8.0)
+    assert _cvar_value(current, 0.1) < 0.0
+
+    request = _service(tmp_path).build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current)
+    )
+
+    assert request.admitted_skills == ()
+    (exclusion,) = request.exclusions
+    assert (exclusion.skill_id, exclusion.reason_code) == ("cvar_skill", "NOT_RUNTIME_ADMISSIBLE")
+
+
+def test_a_cvar_skill_is_rechecked_at_the_current_tail_level(tmp_path):
+    current = (5.0, 5.0)
+    assert _cvar_value(current, 0.1) < 0.0 <= _cvar_value(current, 1.0)
+    library = SkillLibrary()
+    _add_cvar_skill(library)
+    service = _service(tmp_path)
+
+    strict = service.build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current), cvar_confidence=0.1
+    )
+    whole = service.build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current), cvar_confidence=1.0
+    )
+
+    assert strict.admitted_skills == ()
+    assert [skill.skill_id for skill in whole.admitted_skills] == ["cvar_skill"]
+
+
+def test_a_library_cvar_skill_is_explained_end_to_end(tmp_path):
+    library = SkillLibrary()
+    certificate = _add_cvar_skill(library)
+    audit_path = tmp_path / "cvar.jsonl"
+    service = SubRepOmegaRecommendationService(
+        OmegaRecommendationAdapter(SyntheticOmegaBackend(), JsonlAuditStore(audit_path))
+    )
+
+    outcome = service.recommend_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(certificate.mdn_alpha), cvar_confidence=0.1
+    )
+
+    assert outcome.status == "accepted"
+    assert outcome.selected_skill_id == "cvar_skill"
+    assert "cvar_skill was admitted by CVaR" in outcome.explanation
+    record = json.loads(audit_path.read_text(encoding="utf-8"))
+    evidence = record["request"]["audit_only_certificate_evidence"]["skills"]["cvar_skill"]
+    assert (evidence["gate_type"], evidence["weight_region_type"]) == ("CVAR", "MDN_WX")
+    assert evidence["cvar_value"] == evidence["certificate_admission_margin"] == certificate.cvar_value

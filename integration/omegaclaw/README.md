@@ -80,7 +80,11 @@ Each request contains:
   a skill the CVaR gate admitted after its base gate rejected it, is always
   `MDN_WX` and also carries its CVaR evidence: `cvar_value` (its admission
   margin, at least 0), the tail level `cvar_confidence`, `cvar_samples`,
-  `cvar_seed`, and the base gate's own negative `base_margin`,
+  `cvar_seed`, and the base gate's own negative `base_margin`. A library with
+  CVAR certificates needs the current `mdn_alpha`, and optionally the current tail
+  level `cvar_confidence`, on the service, as `SkillLibrary.query_admissible` does:
+  a CVAR skill is admitted only if its CVaR under them is at least 0, and is
+  otherwise excluded as `NOT_RUNTIME_ADMISSIBLE`,
 - explicit exclusions and SubRep-owned reason codes,
 - an evidence label, either `OBSERVED` or `SYNTHETIC`,
 - `context`, in three groups that are never mixed:
