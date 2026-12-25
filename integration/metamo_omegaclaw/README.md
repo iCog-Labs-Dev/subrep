@@ -6,6 +6,8 @@ explanation contract of the OmegaClaw package (`integration/omegaclaw/`). The pa
 own scenarios use synthetic evidence. This folder only translates SubRep's decisions into
 that contract and calls it; it adds no decision logic.
 
+The integration report is `docs/metamo_subrep_omegaclaw_integration.md`.
+
 It covers both of the loop's modes (`bridge/mdn_controller.py`):
 
 - **The MDN mode (the default):** an MDN conditioned on MetaMo's state predicts a
@@ -15,7 +17,9 @@ It covers both of the loop's modes (`bridge/mdn_controller.py`):
   When the mean lies outside its own region, the prediction is refused and the
   step runs as the direct mapping.
 - **The direct mapping:** MetaMo's weights, and the PDS gate over the full
-  simplex.
+  simplex. With `gates` `pds-or-cvar` or `cvar` in its settings, the CVaR gate
+  also runs, over the distribution of the MDN at the settings' `mdn` for the
+  start observation: beside PDS, or deciding alone.
 
 ```text
 MetaMo: goals and modulators; weights w, PDS budget ε, CVaR tail level α
@@ -69,19 +73,28 @@ certificates, while the loop certifies every candidate afresh on each start.
   - **PDS over the MDN's region:** the same split, with the worst objective
     change over W_x in place of min Δn. The region is `MDN_WX`, with the step's
     ψ, the MDN's concentration and its support values.
-  - **CVaR alone:** `CVAR`. The margin is the CVaR value, at least 0; `epsilon`
-    is the PDS tolerance, the base gate's budget. The CVaR evidence holds the
-    value, the tail level α, the sample count, the sample seed and the base gate's
-    own negative margin. The region is `MDN_WX` with the MDN's concentration; its
-    support values are the MDN's in the `mdn` arm, and 1 for every objective in an
-    arm whose PDS gate checks the full simplex.
+  - **CVaR:** `CVAR`. The margin is the CVaR value, at least 0; `epsilon` is the
+    PDS tolerance, the base gate's budget. The CVaR evidence holds the value, the
+    tail level α, the sample count, the sample seed and the base gate's own
+    margin. That margin is negative where the base gate or CVaR admits (the MDN
+    mode, and the direct mapping with `pds-or-cvar`), and of any sign where CVaR
+    decides alone (`cvar`). The region is `MDN_WX` with the MDN's concentration;
+    its support values are the MDN's in the `mdn` arm, and 1 for every objective
+    where the PDS gate checks the full simplex. Like every `MDN_WX` skill, a
+    `CVAR` skill is certified for the MDN's distribution, not for every
+    weighting, so it has no certified alternatives; in the MDN mode most
+    admissions are `MDN_WX`, so `certified_alternatives` is mostly empty.
 
   In a live run every margin the adapter computes is checked against the
-  pipeline's own, and a difference raises.
+  pipeline's own, and a difference raises. A CVaR value is computed again from
+  the seed the MDN mode's pipeline derives, and must equal the record's. The
+  direct mapping draws its CVaR seeds at random, so there the value is read from
+  the result the pipeline stored for the step, and must equal the record's
+  margin.
 - **Rejected skills:** `GATE_FAILED` exclusions. The reason says which check
   rejected the skill: the task-failure guard (its own payoff is below the floor),
-  the PDS gate, or, in the MDN mode, both the PDS gate and the CVaR gate. Reasons
-  contain no numbers.
+  the PDS gate, both the PDS gate and the CVaR gate where either admits, or the
+  CVaR gate where it decides alone. Reasons contain no numbers.
 - **The decision:** the contract ranks the admitted skills itself. The builder
   checks that the contract's pick is SubRep's, or that both abstain, and raises
   `DecisionMismatch` otherwise.
@@ -89,8 +102,8 @@ certificates, while the loop certifies every candidate afresh on each start.
   start the candidates were certified on), `flight_seed` (the start the pick
   flies from), `pds_epsilon` (the ε the gate used), `pds_tolerance`, `mode`
   (`mdn` or `direct`), and MetaMo's Securing, Threshold and Approach when the arm
-  has them. The MDN mode adds `prediction_refused`, and `cvar_tail_level` (α) on
-  the steps where CVaR can admit.
+  has them. The MDN mode adds `prediction_refused`, and every step where CVaR can
+  admit adds `cvar_tail_level` (α).
 
 ## Running it
 
@@ -131,6 +144,16 @@ python -m integration.metamo_omegaclaw live --mode direct \
   --first-seed 5000 --steps 10 --execution held_out
 ```
 
+The direct mapping takes `gates` `pds`, `pds-or-cvar` or `cvar` from its settings.
+The frozen evaluation ran with `pds`, so to explain its CVaR, pass a settings file
+whose `gates` is changed, for example a copy of
+`experiments/lunar_lander_adaptive/development_settings.json`:
+
+```bash
+python -m integration.metamo_omegaclaw live --mode direct \
+  --settings runs/settings_cvar.json --first-seed 2 --steps 5 --execution held_out
+```
+
 Both commands default to a deterministic synthetic backend and write the audit log
 and a JSON report under `runs/omegaclaw_lunar_lander/`. The report holds, for
 every decision, its step, both seeds, SubRep's pick or abstention, the gate of
@@ -161,22 +184,18 @@ all fourteen LunarLander candidates are excluded, that reply runs past the
   recorded ones for those starts: from 300000 in the MDN mode (the comparison's
   `mdn` arm) and from 5000 in the direct mapping (the evaluation's `adaptive`
   arm).
+- **Live, the direct mapping's CVaR:** five held-out steps from development seed 2
+  with `pds-or-cvar` (17 admitted skills `CVAR`) and with `cvar` (all 40 `CVAR`,
+  every pick a CVaR admission whose base gate also passed): every request builds,
+  and all ten come back `accepted` on the first attempt.
 
 ## Limitations
 
-- **Omega explains; it does not decide.** Advisory concerns are recorded before
-  the flight and never change SubRep's pick.
-- **Both modes are explained, and the MDN mode is the default.** The direct
-  mapping refuses settings whose gates include CVaR: there a CVaR admission has
-  no MDN prediction to describe it with.
-- **The request is JSON by default.** `--evidence-format metta` sends the same
-  request as MeTTa text, which Omega reads as text in its prompt.
+- **Both modes are explained, and the MDN mode is the default.** In the direct
+  mapping, CVaR runs with an MDN that is not conditioned on MetaMo: the one at the
+  settings' `mdn`.
 - **Guard rejections are reported as `GATE_FAILED`,** the certification stage,
   with the reason naming the guard. The contract has no separate code for them.
-- **A CVaR admission is certified for the MDN's distribution, not for every
-  weighting,** so, like every `MDN_WX` skill, it has no certified alternatives.
-  In the MDN mode most admissions are `MDN_WX`, so `certified_alternatives` is
-  mostly empty.
 - **Omega keeps one memory per run,** so explanations within a run are not
   independent of each other. Every report states this.
 - **The checks attribute scores, weights, deltas and gates to their skill and
@@ -187,8 +206,6 @@ all fourteen LunarLander candidates are excluded, that reply runs past the
   one passes too; the request names them apart (`pds_epsilon`,
   `cvar_tail_level`). The checks flag known kinds of error; they cannot prove an
   explanation correct.
-- **Live results depend on the provider, model and Omega image,** which every
-  live report records.
 - **Two objectives only,** Safety and Fuel. The builder takes the objective names
   as input and checks them against each Δn, so more objectives need no change to
   it.
@@ -214,6 +231,8 @@ The live tests fly a short MetaMo loop in each mode: the direct mapping on
 development seeds, and the MDN mode on the comparison's first starts, whose first
 step must equal the comparison's own record. They check that each explanation
 comes before its flight, and that the loop's records are identical with OmegaClaw,
-without it, with an advisory concern, and with a failing backend. These tests need
-MetaMo and are skipped without it; the MDN-mode ones also need the MDN and PPO
+without it, with an advisory concern, and with a failing backend. The direct
+mapping is also flown with `pds-or-cvar` and with `cvar`, and the MDN mode's CVaR
+values computed live must equal the replay's. These tests need MetaMo and are
+skipped without it; the MDN-mode and CVaR ones also need the MDN and PPO
 checkpoints.

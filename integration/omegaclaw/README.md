@@ -5,7 +5,7 @@
 SubRep and Omega have different responsibilities:
 
 - **SubRep** executes candidate policies, compares them with a baseline, certifies
-  them with CDS/PDS (or CVaR, when its base gate rejects a skill), stores
+  them with CDS/PDS (or CVaR, beside the base gate or alone), stores
   certificates, and decides which skills are admissible.
 - **Omega** is a stateful neural-symbolic agent. The sibling checkout currently
   identifies itself as `Omega`, although the task and some upstream artifacts use
@@ -77,13 +77,14 @@ Each request contains:
   `wx_support_values` (the largest weight each objective may have, in
   `objective_order`), `wx_support_directions`, `mdn_alpha` and the
   `certification_context` the region was predicted from. A `CVAR` certificate, for
-  a skill the CVaR gate admitted after its base gate rejected it, is always
-  `MDN_WX` and also carries its CVaR evidence: `cvar_value` (its admission
-  margin, at least 0), the tail level `cvar_confidence`, `cvar_samples`,
-  `cvar_seed`, and the base gate's own negative `base_margin`. A library with
-  CVAR certificates needs the current `mdn_alpha`, and optionally the current tail
-  level `cvar_confidence`, on the service, as `SkillLibrary.query_admissible` does:
-  a CVAR skill is admitted only if its CVaR under them is at least 0, and is
+  a skill the CVaR gate admitted, is always `MDN_WX` and also carries its CVaR
+  evidence: `cvar_value` (its admission margin, at least 0), the tail level
+  `cvar_confidence`, `cvar_samples`, `cvar_seed`, and the base gate's own
+  `base_margin`. The base margin is negative when the base gate rejected the
+  skill and CVaR admitted it, and of any sign when CVaR alone decided. A library
+  with CVAR certificates needs the current `mdn_alpha`, and optionally the current
+  tail level `cvar_confidence`, on the service, as `SkillLibrary.query_admissible`
+  does: a CVAR skill is admitted only if its CVaR under them is at least 0, and is
   otherwise excluded as `NOT_RUNTIME_ADMISSIBLE`,
 - explicit exclusions and SubRep-owned reason codes,
 - an evidence label, either `OBSERVED` or `SYNTHETIC`,
@@ -236,9 +237,9 @@ finding with a category:
   CVaR gate", that the selected skill was admitted by it. Advisory-concern messages
   are not held to this.
 - An advisory concern must also cite the evidence that supports its code.
-  `CVAR_ONLY_ADMISSION`, for a pick only the CVaR gate admitted, cites the selected
-  skill's `gate_type` and `cvar_value`, as `PDS_EPSILON_USED` cites its `gate_type`
-  and `epsilon`.
+  `CVAR_ONLY_ADMISSION`, for a pick only the CVaR gate admitted after its base gate
+  rejected it (a negative `base_margin`), cites the selected skill's `gate_type` and
+  `cvar_value`, as `PDS_EPSILON_USED` cites its `gate_type` and `epsilon`.
 
 A rejected response gets one correction prompt that quotes its findings. The factual
 checks match known kinds of wrong statements, one clause at a time, and ignore

@@ -333,8 +333,9 @@ class CvarEvidence:
     delta_r + w . delta_n over `cvar_samples` weights w drawn from the MDN's
     Dirichlet distribution (the skill's weight_region.mdn_alpha), from `cvar_seed`.
     That average, `cvar_value`, is at least 0, and is the skill's admission
-    margin. `base_margin` is the base gate's own margin: negative, because the
-    base gate did not admit the skill. The fields mirror the certificate's
+    margin. `base_margin` is the base gate's own margin: negative when the base
+    gate rejected the skill and CVaR admitted it; of any sign when CVaR alone
+    decided. The fields mirror the certificate's
     (certification/certificate_schema.py), so the value can be computed again.
     """
 
@@ -362,12 +363,7 @@ class CvarEvidence:
         if self.cvar_seed < 0:
             raise ValueError(f"cvar_seed must be non-negative, got {self.cvar_seed}")
         if self.base_margin is not None:
-            base_margin = _finite(self.base_margin, "base_margin")
-            if base_margin >= 0.0:
-                raise ValueError(
-                    f"base_margin must be negative: the base gate did not admit the skill, got {base_margin}"
-                )
-            object.__setattr__(self, "base_margin", base_margin)
+            object.__setattr__(self, "base_margin", _finite(self.base_margin, "base_margin"))
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {

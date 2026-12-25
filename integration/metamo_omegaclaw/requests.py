@@ -22,6 +22,11 @@ describes the certificates of the mode the step ran in:
   over the MDN's region W_x is `MDN_WX`, with the region; PDS over the full
   simplex is `FULL_SIMPLEX`. A skill the CVaR gate admitted after PDS rejected
   it is `CVAR`, with its CVaR evidence and the MDN's distribution.
+* the direct mapping with a CVaR gate: an `MdnCertification` of the full
+  simplex, with the distribution of the MDN the pipeline runs CVaR with. With
+  PDS or CVaR, a skill CVaR admitted after PDS rejected it is `CVAR`; when CVaR
+  decides alone (`cvar_alone`), every admitted skill is `CVAR`, and its base
+  gate's own margin can be of any sign.
 
 Candidates come from two sources: the controller's records during a live run
 (`candidates_from_records`) and a recorded evaluation step
@@ -81,6 +86,10 @@ PDS_CVAR_REASON = (
     "Rejected by the PDS gate and by the CVaR gate: its reward change plus its worst "
     "objective change is below the negative PDS tolerance, and the average of its lowest "
     "scores under the MDN distribution is below zero."
+)
+CVAR_REASON = (
+    "Rejected by the CVaR gate: the average of its lowest scores under the MDN distribution "
+    "is below zero."
 )
 
 # The modulators that set the budgets; the context carries these when the arm has them.
@@ -144,17 +153,25 @@ class Candidate:
 
 @dataclass(frozen=True)
 class MdnCertification:
-    """What the gates checked on one MDN-mode step whose prediction was used.
+    """What the gates checked on one step where an MDN took part.
+
+    That is an MDN-mode step whose prediction was used, or a direct-mapping
+    step whose pipeline runs a CVaR gate.
 
     Args:
-        psi: the MDN's input on this step (bridge/mdn_context.py).
+        psi: the MDN's input on this step (bridge/mdn_context.py in the MDN
+            mode; the start observation in the direct mapping).
         concentration: the Dirichlet concentration the MDN predicted.
         support: the support values s of the MDN's region W_x = {w in the
-            simplex : w_i <= s_i}, in objective order.
+            simplex : w_i <= s_i}, in objective order; 1 for every objective
+            when the PDS gate checks the full simplex.
         region: the PDS gate checked W_x; otherwise the full simplex.
-        cvar: the CVaR gate could admit a skill PDS rejected.
+        cvar: the CVaR gate could admit a skill.
+        cvar_alone: the CVaR verdict alone decided, so every admitted skill is
+            a CVaR admission, whatever the base gate's own margin.
 
-    The two flags are the step's arm in `bridge.mdn_controller.MDN_MODES`.
+    In the MDN mode the first two flags are the step's arm in
+    `bridge.mdn_controller.MDN_MODES`.
     """
 
     psi: tuple[float, ...]
@@ -162,6 +179,7 @@ class MdnCertification:
     support: tuple[float, ...]
     region: bool
     cvar: bool
+    cvar_alone: bool = False
 
     def __post_init__(self) -> None:
         for name in ("psi", "concentration", "support"):
@@ -172,6 +190,9 @@ class MdnCertification:
             )
         object.__setattr__(self, "region", bool(self.region))
         object.__setattr__(self, "cvar", bool(self.cvar))
+        object.__setattr__(self, "cvar_alone", bool(self.cvar_alone))
+        if self.cvar_alone and not self.cvar:
+            raise ValueError("cvar_alone needs a CVaR gate")
 
     def raw_margin(self, candidate: Candidate) -> float:
         """delta_r plus the worst objective change over the weights the PDS gate checked.
@@ -200,6 +221,8 @@ class MdnCertification:
         )
 
     def rejection_reason(self) -> str:
+        if self.cvar_alone:
+            return CVAR_REASON
         if self.cvar:
             return MDN_REGION_PDS_CVAR_REASON if self.region else PDS_CVAR_REASON
         return PDS_REASON
@@ -216,18 +239,24 @@ def _cvar_for(item: Any, skill_id: str, cvar_evidence: Optional[Callable[[Any], 
 def candidates_from_records(
     records: Iterable[Any],
     cvar_evidence: Optional[Callable[[Any], CvarEvidence]] = None,
+    route_of: Optional[Callable[[Any], Optional[str]]] = None,
 ) -> list[Candidate]:
     """The controller's records for one step: its verdicts and task-failure marks.
 
     An admitted record keeps its admission route and the pipeline's margin.
     `cvar_evidence` gives a CVaR admission's evidence from its record; the
     caller supplies it, because it knows the pipeline (`controller.py`).
+    `route_of` gives an admitted record's route when its metadata does not
+    carry one: a pipeline that records no gate verdicts keeps the route only on
+    its stored result.
     """
     candidates = []
     for record in records:
         metadata = getattr(record, "metadata", None) or {}
         admitted = bool(getattr(record, "is_certified", False))
         route = metadata.get("admission_route") if admitted else None
+        if admitted and route is None and route_of is not None:
+            route = route_of(record)
         candidates.append(
             Candidate(
                 skill_id=record.skill_id,
@@ -307,7 +336,9 @@ def _evidence(
     if candidate.route == CVAR_ROUTE:
         if not certification.cvar:
             raise ValueError(f"{candidate.skill_id!r} was admitted by CVaR on a step where CVaR does not admit")
-        if base_margin >= 0.0:
+        # Where the base gate or CVaR admits, CVAR means the base gate rejected the
+        # skill. Where CVaR decides alone, the base gate's verdict does not count.
+        if base_margin >= 0.0 and not certification.cvar_alone:
             raise ValueError(
                 f"{candidate.skill_id!r} is marked admitted by CVaR alone but its PDS margin "
                 f"{base_margin!r} passes the PDS gate"
