@@ -1627,6 +1627,23 @@ SKILL_COUNTS = [
     pytest.param("Two excluded skills were listed.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-before"),
     pytest.param("Two skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-after"),
     pytest.param("Seven skills were admitted.", {"SKILL_COUNT_MISMATCH"}, id="total-is-not-admitted"),
+    # From the stored CVaR replies: a count of the skills listed after it.
+    pytest.param(
+        "Four skills were excluded (operator_pick, rejected_candidate, narrow_region and risky_pds).",
+        set(), id="count-of-its-list",
+    ),
+    pytest.param(
+        "Four skills were excluded by SubRep (operator_pick, rejected_candidate, narrow_region, risky_pds).",
+        set(), id="count-of-its-list-after-words",
+    ),
+    pytest.param(
+        "Four skills were excluded (operator_pick, rejected_candidate, narrow_region).",
+        {"SKILL_COUNT_MISMATCH"}, id="count-longer-than-its-list",
+    ),
+    pytest.param(
+        "Four admitted skills (skill_safety, skill_efficiency, operator_pick, risky_pds) were ranked.",
+        set(), id="count-of-its-list-before-the-verb",
+    ),
 ]
 
 

@@ -222,7 +222,9 @@ finding with a category:
   - a number of skills that counts none of the request's groups: the admitted, the
     excluded, all of them, or the exclusions at one stage or for one reason
     (`SKILL_COUNT_MISMATCH`). A count that names its group, such as "five admitted
-    skills" or "two skills were excluded", must count that group. "Two other skills"
+    skills" or "two skills were excluded", must count that group, unless it is followed
+    by a bracketed list of that many skills ("four skills were excluded (a, b, c, d)"),
+    which it then counts. "Two other skills"
     may leave one out, and "the top two skills" may be any number up to the admitted
     count.
 - The explanation must also be complete: it gives every objective delta of the selected

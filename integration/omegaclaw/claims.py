@@ -1513,6 +1513,9 @@ _SKILL_COUNT = re.compile(
     r"(?:\s+(?:were|are|was|is|have\s+been|has\s+been|had\s+been|got|remained?)\s+(?:\w+ly\s+)?"
     r"(?P<state>admitted|excluded|rejected|eligible|ranked)\b)?"
 )
+# "Four skills were excluded (a, b, c and d)": the count of its own list.
+_LISTED = re.compile(r"(?:\s+[a-z_-]+){0,4}?\s*\((?P<items>[^()]+)\)")
+_LIST_SEPARATOR = re.compile(r"\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+")
 _ADMITTED_GROUP = frozenset({"admitted", "eligible", "ranked"})
 _EXCLUDED_GROUP = frozenset({"excluded", "rejected"})
 
@@ -1525,7 +1528,8 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
     one reason; "two other skills" leaves one out, and "the top two skills" may be any
     number up to the admitted count. A count that names its group ("five admitted
     skills", "two skills were excluded") must count that group: with two admitted and five
-    excluded, "five admitted skills" is wrong although five counts the exclusions.
+    excluded, "five admitted skills" is wrong although five counts the exclusions. A count
+    followed by a bracketed list of that many items counts the list.
     """
 
     groups = Counter(exclusion.stage for exclusion in request.exclusions)
@@ -1535,6 +1539,11 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
     exclusion_groups = {excluded, *groups.values()}
     wrong: set[str] = set()
     for sentence in _SENTENCE_BREAK.split(text):
+        listed = {
+            (match.group(0).strip(), len([item for item in _LIST_SEPARATOR.split(found["items"]) if item.strip()]))
+            for match in _SKILL_COUNT.finditer(sentence)
+            if (found := _LISTED.match(sentence, match.end())) is not None
+        }
         for clause in _clauses(sentence):
             for match in _SKILL_COUNT.finditer(clause):
                 written = match["count"]
@@ -1548,6 +1557,8 @@ def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Findi
                     counts = any_group
                 allowed = counts | ({count - 1 for count in counts} if match["other"] else set())
                 if match["before"] and number <= admitted:
+                    continue
+                if (match.group(0).strip(), number) in listed:
                     continue
                 if number not in allowed and not _negated(clause, match.start()):
                     wrong.add(match.group(0).strip())
