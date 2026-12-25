@@ -202,6 +202,9 @@ _NOT_A_SKILL_ID = frozenset(
     small smaller very close closer narrow narrower tiny slight large larger big wide
     negligible modest marginal minimal slim substantial considerable significant clear
     comfortable quite rather relatively fairly much far well
+    holds hold held trails trail trailed lags lagged follows followed sits sat stays
+    remains comes came leads led reaches reached earns earned gets got receives received
+    finishes finished falls fell
     """.split()
 )
 # After "the runner-up" a verb can stand where a name could ("the runner-up trails by

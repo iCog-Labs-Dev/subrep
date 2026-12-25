@@ -726,6 +726,11 @@ ROLE_WORDING_THAT_NAMES_NO_SKILL = [
     ),
     pytest.param(f"{RANKING} The runner-up is very close behind.", id="runner-up-is-very-close"),
     pytest.param(f"{RANKING} The lead over the runner-up is narrow.", id="runner-up-is-narrow"),
+    # From the stored CVaR replies: a verb after "runner-up" read as its ID.
+    pytest.param(f"{RANKING} The runner-up holds 0.28.", id="runner-up-holds"),
+    pytest.param(f"{RANKING} The runner-up trails at 0.28.", id="runner-up-trails"),
+    pytest.param(f"{RANKING} The runner-up lags at 0.28.", id="runner-up-lags"),
+    pytest.param(f"{RANKING} The runner-up comes in at 0.28.", id="runner-up-comes-in"),
 ]
 
 
