@@ -11,7 +11,8 @@ checks; it is not proven accurate. A person reviews live responses for that.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Mapping
+from collections import Counter
+from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import (
     CERTIFICATION_STAGE,
@@ -64,7 +65,7 @@ _EXCLUDE_VERB = (
     r"disqualif\w*|ruled\s+out|screened\s+out)"
 )
 _CERTIFICATION = (
-    r"(?:(?:sub ?rep\s+)?(?:cds\s*(?:/|or|and)\s*pds|cds|pds)\s+)?"
+    r"(?:(?:sub ?rep\s+)?(?:cds\s*(?:/|or|and)\s*pds|cds|pds[- ]cvar|pds|cvar)\s+)?"
     r"(?:certification(?:\s+gates?)?|gates?|admission\s+gates?)"
 )
 # "Above the minimum" and "below the maximum" are within budget, so each limit has its own verbs.
@@ -198,6 +199,12 @@ _NOT_A_SKILL_ID = frozenset(
     runner runner-up second-best best top first second third last highest lowest
     highest-scoring top-scoring lower-scoring higher-scoring next sole single final
     eligible null nil status role rank ranking spot title standing
+    small smaller very close closer narrow narrower tiny slight large larger big wide
+    negligible modest marginal minimal slim substantial considerable significant clear
+    comfortable quite rather relatively fairly much far well
+    holds hold held trails trail trailed lags lagged follows followed sits sat stays
+    remains comes came leads led reaches reached earns earned gets got receives received
+    finishes finished falls fell
     """.split()
 )
 # After "the runner-up" a verb can stand where a name could ("the runner-up trails by
@@ -256,6 +263,12 @@ _DECLINE_WORD = (
 )
 _GAIN_WORD = r"(?:increas\w*|rises?|rising|rose|gain\w*|improv\w*|rais\w*|boost\w*)"
 _DIRECTION = re.compile(rf"\b(?:(?P<decline>{_DECLINE_WORD})|(?P<gain>{_GAIN_WORD}))\b")
+# "slightly lower deltas" and "lower than skill_safety" compare two skills; they give no sign.
+# "reduces efficiency delta by 0.1" states a change, so "by" or "of" after it keeps the sign.
+_COMPARISON_AFTER = re.compile(r"\s+(?:[a-z_]+\s+)?deltas?\b(?!\s*(?:by|of)\b)|\s+than\b")
+# A number after "margin" in a list is a margin, and so are the unlabelled ones after it:
+# "CDS for ppo_deterministic (margin 111.79), ppo_stochastic (114.89)".
+_SCORE_LABEL = re.compile(r"(?:\b|(?<=_))(?:(?P<margin>margins?)\b|(?P<score>scor\w*))")
 # A weight times a delta is a contribution to the score, not a delta.
 _CONTRIBUTION_WORD = re.compile(r"\bweighted\b|\bcontribut\w*|\bproducts?\b|\btimes\b|×")
 
@@ -334,6 +347,8 @@ def explanation_findings(request: RecommendationRequest, explanation: str) -> li
     findings: list[Finding] = []
     findings.extend(_decision_named(request, text))
     findings.extend(_synthetic_not_disclosed(request, text))
+    findings.extend(_missing_delta_claims(request, text))
+    findings.extend(_cvar_admission_omitted(request, text))
     findings.extend(_claim_findings(request, text))
     return findings
 
@@ -359,6 +374,9 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_evidence_label_claims(request, text))
     findings.extend(_alternative_claims(request, text))
     findings.extend(_certificate_record_claims(request, text))
+    findings.extend(_gate_claims(request, text))
+    findings.extend(_skill_count_claims(request, text))
+    findings.extend(_certificate_value_claims(request, text))
     findings.extend(_context_label_claims(request, text))
     findings.extend(_empty_context_claims(request, text))
     findings.extend(_objective_order_claims(text))
@@ -698,11 +716,17 @@ def _score_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     runner_up = request.subrep_decision.runner_up_skill_id
     wrong: dict[str, set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
+        margin_list = False
         for clause in _clauses(sentence):
             claimed: list[tuple[str, str]] = []
             for skill_id in ids:
                 pattern = re.compile(_skill_pattern(skill_id) + _SCORE_AFTER_ID)
-                claimed.extend((skill_id, match["number"]) for match in pattern.finditer(clause))
+                for match in pattern.finditer(clause):
+                    unlabelled = not re.search(r"scor", match.group(0))
+                    if unlabelled and _margin_in_effect(clause[: match.start()], margin_list):
+                        continue
+                    claimed.append((skill_id, match["number"]))
+            margin_list = _margin_in_effect(clause, margin_list)
             mentions = _mentions(clause, ids)
             for match in _SCORE_WORD.finditer(clause):
                 owner = [skill_id for start, skill_id in mentions if start < match.start()]
@@ -737,6 +761,15 @@ def _score_claims(request: RecommendationRequest, text: str) -> list[Finding]:
             )
         findings.append(_finding("SCORE_MISMATCH", message))
     return findings
+
+
+def _margin_in_effect(text: str, carried: bool) -> bool:
+    """True when the last of "margin" and "score" in ``text`` is "margin", else ``carried``."""
+
+    label = None
+    for label in _SCORE_LABEL.finditer(text):
+        pass
+    return carried if label is None else label["margin"] is not None
 
 
 def _weight_claims(request: RecommendationRequest, text: str) -> list[Finding]:
@@ -798,28 +831,7 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     }
     if not deltas:
         return []
-    names = "|".join(
-        re.escape(item.objective_id.lower())
-        for item in sorted(request.objective_weights, key=lambda item: -len(item.objective_id))
-    )
-    direction = rf"(?:{_DECLINE_WORD}|{_GAIN_WORD})"
-    pairs = re.compile(
-        rf"(?<![\w.])(?P<objective>{names})(?![\w-])\s*(?:objective\s+)?(?P<delta_word>deltas?\s*)?"
-        rf"(?:(?P<verb>{direction})\s+)?(?:by\s+|of\s+|=|:)?\s*{_NUMBER}"
-        rf"|(?<![\w.])(?P<number_first>[-+]?(?:\d+\.\d+|\.\d+))\s+(?:{direction}\s+)?(?:for|on|in)\s+"
-        rf"(?P<objective_after>{names})(?![\w-])"
-    )
-    skill_names = "|".join(_skill_pattern(skill_id) for skill_id in deltas)
-    owners = re.compile(skill_names + r"|\b(?:both|each|all)\s+(?:admitted\s+)?skills?\b")
-    # A live answer named the skill after the number: "safety delta -0.1 for skill_efficiency".
-    named_after = re.compile(
-        rf"\s*,?\s*(?:for|of|from)\s+(?:the\s+)?(?:skill\s+)?(?P<skill>{skill_names})"
-    )
-    # A live answer described a number after it: "efficiency -0.1, a decrease, and safety
-    # 0.8". The direction belongs to -0.1, so the 0.8 must not read it.
-    described_after = re.compile(
-        rf"\s*[,(]\s*(?:an?\s+)?{direction}\s*\)?(?=\s*(?:[,;.)]|$))"
-    )
+    pairs, owners, named_after, described_after = _delta_patterns(request, deltas)
     wrong: dict[tuple[str, str], set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
         delta_word = _DELTA_WORD.search(sentence)
@@ -856,7 +868,7 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
                 continue
             # "gains 0.8 on safety and 0.1 on efficiency" states two changes with one verb.
             own_word = own_word or bool(
-                match["number_first"] and _DIRECTION.search(sentence[scope_start : match.end()])
+                match["number_first"] and _directions(sentence[scope_start : match.end()])
             )
             if not (own_word or after_delta):
                 continue
@@ -877,16 +889,120 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     ]
 
 
+def _delta_patterns(
+    request: RecommendationRequest, deltas: Mapping[str, Mapping[str, float]], loose: bool = False
+) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
+    """Patterns for an objective and its number, the skill that owns it, and its direction.
+
+    ``loose`` also reads "safety objective delta is -0.1" and "efficiency objective (delta
+    0.8)". Only the completeness check uses it, to see that a delta was given at all.
+    """
+
+    names = "|".join(
+        re.escape(item.objective_id.lower())
+        for item in sorted(request.objective_weights, key=lambda item: -len(item.objective_id))
+    )
+    direction = rf"(?:{_DECLINE_WORD}|{_GAIN_WORD})"
+    bracket = r"(?:\(\s*)?" if loose else ""
+    link = r"(?:by\s+|of\s+|=|:|(?:is|are|was|were)\s+)?" if loose else r"(?:by\s+|of\s+|=|:)?"
+    pairs = re.compile(
+        rf"(?<![\w.])(?P<objective>{names})(?![\w-])\s*(?:objective\s+)?{bracket}(?P<delta_word>deltas?\s*)?"
+        rf"(?:(?P<verb>{direction})\s+)?{link}\s*{_NUMBER}"
+        rf"|(?<![\w.])(?P<number_first>[-+]?(?:\d+\.\d+|\.\d+))\s+(?:{direction}\s+)?(?:for|on|in)\s+"
+        rf"(?P<objective_after>{names})(?![\w-])"
+    )
+    skill_names = "|".join(_skill_pattern(skill_id) for skill_id in deltas)
+    owners = re.compile(skill_names + r"|\b(?:both|each|all)\s+(?:admitted\s+)?skills?\b")
+    # A live answer named the skill after the number: "safety delta -0.1 for skill_efficiency".
+    named_after = re.compile(
+        rf"\s*,?\s*(?:for|of|from)\s+(?:the\s+)?(?:skill\s+)?(?P<skill>{skill_names})"
+    )
+    # A live answer described a number after it: "efficiency -0.1, a decrease, and safety
+    # 0.8". The direction belongs to -0.1, so the 0.8 must not read it.
+    described_after = re.compile(
+        rf"\s*[,(]\s*(?:an?\s+)?{direction}\s*\)?(?=\s*(?:[,;.)]|$))"
+    )
+    return pairs, owners, named_after, described_after
+
+
+def _missing_delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """The selected skill's and the runner-up's deltas must each be given.
+
+    Live retries left the runner-up's deltas out, or gave none at all, and passed every
+    check. A delta counts as given when its objective and size appear for its skill, in
+    any wording the delta check reads; whether the sign is right is that check's job.
+    """
+
+    decision = request.subrep_decision
+    deltas = {
+        skill.skill_id.lower(): {name.lower(): value for name, value in skill.objective_deltas.items()}
+        for skill in request.admitted_skills
+    }
+    required = [
+        skill_id.lower()
+        for skill_id in (decision.selected_skill_id, decision.runner_up_skill_id)
+        if skill_id is not None and skill_id.lower() in deltas
+    ]
+    if not required:
+        return []
+    pairs, owners, named_after, _ = _delta_patterns(request, deltas, loose=True)
+    given: set[tuple[str, str]] = set()
+    # "skill_safety is the only admitted skill; its objective deltas are ...": a sentence
+    # that names no skill is about the last one named.
+    carried = next(iter(deltas)) if len(deltas) == 1 else None
+    for sentence in _SENTENCE_BREAK.split(text):
+        for match in pairs.finditer(sentence):
+            objective = match["objective"] or match["objective_after"]
+            number = match["number"] or match["number_first"]
+            after = named_after.match(sentence, match.end())
+            if after is not None:
+                owner = after["skill"]
+            else:
+                found = None
+                for found in owners.finditer(sentence[: match.start()]):
+                    pass
+                owner = found.group(0) if found else carried
+            if owner is None:
+                continue
+            for skill_id in [owner] if owner in deltas else list(deltas):
+                if _matches_number(number, deltas[skill_id][objective]):
+                    given.add((skill_id, objective))
+        named = [found.group(0) for found in owners.finditer(sentence) if found.group(0) in deltas]
+        if named:
+            carried = named[-1]
+    missing = {
+        skill_id: [objective for objective in deltas[skill_id] if (skill_id, objective) not in given]
+        for skill_id in required
+    }
+    return [
+        _finding(
+            "MISSING_SKILL_DELTAS",
+            f"explanation does not give {skill_id!r} its {', '.join(objectives)} "
+            f"delta{'s' if len(objectives) > 1 else ''}",
+        )
+        for skill_id, objectives in missing.items()
+        if objectives
+    ]
+
+
 def _stated_delta(number: str, wording: str) -> float:
     """The delta a number states: its own sign, else the direction words around it."""
 
     value = float(number)
     if number[0] in "+-":
         return value
-    found = None
-    for found in _DIRECTION.finditer(wording):
-        pass
-    return -value if found is not None and found["decline"] else value
+    found = _directions(wording)
+    return -value if found and found[-1]["decline"] else value
+
+
+def _directions(wording: str) -> list[re.Match[str]]:
+    """Direction words that state a change, leaving out comparisons with another skill."""
+
+    return [
+        match
+        for match in _DIRECTION.finditer(wording)
+        if not _COMPARISON_AFTER.match(wording, match.end())
+    ]
 
 
 def _last_mention_end(clause: str, skill_id: str, before: int) -> int:
@@ -1298,6 +1414,275 @@ def _condition_problem(
         f"the stated threshold ({written}) for {stated} differs from SubRep's "
         f"{candidates[0]['threshold_weight']:.6g}"
     )
+
+
+# --- Gates, epsilon and the CVaR tail level -------------------------------------------
+# "PDS-CVaR" and "PDS-epsilon" name the CVaR and PDS gates.
+_GATE = r"(?P<gate>pds[- ]?cvar|cvar|cds|pds(?:[- ]?(?:epsilon|ε))?)\b(?!\s*(?:/|,|or|and)\s*(?:cds|pds|cvar)\b)"
+# Admission wording only: "PDS rejected it" is about the base gate of a CVAR skill.
+_GATE_CLAIMS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        rf"\b(?:admitted|certified|accepted|approved)\s+(?:only\s+|solely\s+|instead\s+)?"
+        rf"(?:by|through|via|under|with|at)\s+"
+        rf"(?:the\s+|its\s+|a\s+)?(?:sub ?rep\s+)?{_GATE}",
+        rf"\bpass(?:ed|es|ing)?\s+(?:the\s+|its\s+)?(?:sub ?rep\s+)?{_GATE}",
+        rf"\b{_GATE}(?:\s+gate)?[- ](?:admitted|certified|certificate)\b",
+        rf"\bgate[_ ]type\s*(?:is|=|:|of|was)?\s*{_GATE}",
+    )
+)
+_VALUE_NUMBER = r"(?P<number>[-+]?(?:\d+(?:\.\d+)?|\.\d+))(?P<percent>\s*%)?"
+_VALUE_LINK = r"\s*(?:\(\s*[^)]{1,12}\)\s*)?(?:value\s+)?(?:of|=|:|is|was|at|set\s+to)?\s*(?:about\s+)?"
+_EPSILON_CLAIM = re.compile(rf"(?<![\w-])(?:max_certificate_epsilon|epsilon|ε)(?![\w-]){_VALUE_LINK}{_VALUE_NUMBER}")
+# "alpha" also names the MDN's Dirichlet parameters (mdn_alpha), which are not a tail level.
+_TAIL_CLAIM = re.compile(
+    rf"(?<![\w-])(?<!mdn_)(?<!mdn )(?<!dirichlet )"
+    rf"(?P<word>cvar[_ ]confidence|confidence\s+level|tail\s+(?:level|share|fraction|probability)|"
+    rf"α|alpha)(?![\w-]){_VALUE_LINK}{_VALUE_NUMBER}"
+    rf"|\b(?:lowest|worst|bottom)\s+(?P<share>\d+(?:\.\d+)?)\s*%"
+)
+
+
+# "all passed CDS except X": the claim is about the others, not about X.
+_EXCEPTED = re.compile(r"\b(?:except(?:\s+for)?|but|other\s+than|apart\s+from|save\s+for)\s+(?:the\s+)?$")
+_QUANTIFIED = re.compile(r"\b(?:all|every|each|both)\b")
+
+
+def _gate_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A skill described as admitted by, or certified by, a gate other than its own.
+
+    A CVAR skill was admitted by CVaR, so "admitted by PDS" is wrong for it while its base
+    gate is known to have rejected it (a negative base_margin). CVaR may also decide alone,
+    so with no base margin, or a non-negative one, its base gate may have passed and a
+    CDS or PDS claim about it is not checked. A claim about all skills ("all passed CDS
+    except X") is about no single skill, and an excepted skill is never its subject.
+    """
+
+    gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
+    base_rejected = {
+        skill.skill_id
+        for skill in request.admitted_skills
+        if skill.cvar_evidence is not None
+        and skill.cvar_evidence.base_margin is not None
+        and skill.cvar_evidence.base_margin < 0.0
+    }
+    ids = _skill_ids(request)
+    wrong: dict[str, set[str]] = {}
+    for sentence in _SENTENCE_BREAK.split(text):
+        clauses = _clauses(sentence)
+        mentions = [_mentions(clause, ids) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            own = [(at, skill_id) for at, skill_id in mentions[index] if not _EXCEPTED.search(clause[:at])]
+            for pattern in _GATE_CLAIMS:
+                for match in _asserted(pattern, clause):
+                    named_before = any(at < match.start() for at, _ in own)
+                    if not named_before and _QUANTIFIED.search(clause[: match.start()]):
+                        continue
+                    subject = _subject([*mentions[:index], own, *mentions[index + 1 :]], index, match.start())
+                    if subject is None and len(gates) == 1:
+                        subject = next(iter(gates))
+                    claimed = _gate_name(match["gate"])
+                    if subject not in gates or claimed == gates[subject]:
+                        continue
+                    if gates[subject] == "CVAR" and claimed != "CVAR" and subject not in base_rejected:
+                        continue
+                    wrong.setdefault(subject, set()).add(claimed)
+    return [
+        _finding(
+            "GATE_MISMATCH",
+            f"explanation says {skill_id!r} was admitted by {' and '.join(sorted(claimed))}, "
+            f"but its gate_type is {gates[skill_id]}",
+        )
+        for skill_id, claimed in sorted(wrong.items())
+    ]
+
+
+_COUNT_WORDS = {
+    word: number
+    for number, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+# Plural counts only: "one skill" is as often the selected skill as a group. The group
+# may be named before "skills" ("five admitted skills") or after it ("were excluded").
+_SKILL_COUNT = re.compile(
+    rf"(?<![\w.-])(?P<before>(?:top|first|best|leading|highest[- ]scoring)\s+)?"
+    rf"(?P<count>{'|'.join(_COUNT_WORDS)}|\d+)\s+(?:(?P<other>other|remaining)\s+)?"
+    r"(?:(?P<group>admitted|excluded|rejected|certified|candidate|eligible|ranked)\s+)?skills\b"
+    r"(?:\s+(?:were|are|was|is|have\s+been|has\s+been|had\s+been|got|remained?)\s+(?:\w+ly\s+)?"
+    r"(?P<state>admitted|excluded|rejected|eligible|ranked)\b)?"
+)
+# "Four skills were excluded (a, b, c and d)": the count of its own list.
+_LISTED = re.compile(r"(?:\s+[a-z_-]+){0,4}?\s*\((?P<items>[^()]+)\)")
+_LIST_SEPARATOR = re.compile(r"\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+")
+_ADMITTED_GROUP = frozenset({"admitted", "eligible", "ranked"})
+_EXCLUDED_GROUP = frozenset({"excluded", "rejected"})
+
+
+def _skill_count_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A number of skills that counts no group of the request.
+
+    A CVaR live answer wrote "Six skills" and then named eight. The count may be of the
+    admitted skills, the excluded ones, all of them, or the exclusions at one stage or for
+    one reason; "two other skills" leaves one out, and "the top two skills" may be any
+    number up to the admitted count. A count that names its group ("five admitted
+    skills", "two skills were excluded") must count that group: with two admitted and five
+    excluded, "five admitted skills" is wrong although five counts the exclusions. A count
+    followed by a bracketed list of that many items counts the list.
+    """
+
+    groups = Counter(exclusion.stage for exclusion in request.exclusions)
+    groups.update(exclusion.reason_code for exclusion in request.exclusions)
+    admitted, excluded = len(request.admitted_skills), len(request.exclusions)
+    any_group = {admitted, excluded, admitted + excluded, *groups.values()}
+    exclusion_groups = {excluded, *groups.values()}
+    wrong: set[str] = set()
+    for sentence in _SENTENCE_BREAK.split(text):
+        listed = {
+            (match.group(0).strip(), len([item for item in _LIST_SEPARATOR.split(found["items"]) if item.strip()]))
+            for match in _SKILL_COUNT.finditer(sentence)
+            if (found := _LISTED.match(sentence, match.end())) is not None
+        }
+        for clause in _clauses(sentence):
+            for match in _SKILL_COUNT.finditer(clause):
+                written = match["count"]
+                number = int(written) if written.isdigit() else _COUNT_WORDS[written]
+                named = {match["group"], match["state"]}
+                if named & _ADMITTED_GROUP and not named & _EXCLUDED_GROUP:
+                    counts = {admitted}
+                elif named & _EXCLUDED_GROUP and not named & _ADMITTED_GROUP:
+                    counts = exclusion_groups
+                else:
+                    counts = any_group
+                allowed = counts | ({count - 1 for count in counts} if match["other"] else set())
+                if match["before"] and number <= admitted:
+                    continue
+                if (match.group(0).strip(), number) in listed:
+                    continue
+                if number not in allowed and not _negated(clause, match.start()):
+                    wrong.add(match.group(0).strip())
+    if not wrong:
+        return []
+    return [
+        _finding(
+            "SKILL_COUNT_MISMATCH",
+            f"explanation counts {', '.join(repr(item) for item in sorted(wrong))}, but the request "
+            f"has {admitted} admitted and {excluded} excluded skills",
+        )
+    ]
+
+
+_SELECTED_SKILL = re.compile(r"\b(?:selected|chosen|recommended|picked)\s+skill\b")
+
+
+def _cvar_admission_omitted(request: RecommendationRequest, text: str) -> list[Finding]:
+    """A selected skill admitted by CVaR must be said to be, since CVaR admitted it.
+
+    Naming CVaR is not enough ("CVaR is a risk measure"): the explanation must say, with
+    admission wording, that the selected skill was admitted by CVaR. A claim with no skill
+    in its sentence is about "the selected skill" if it says so, else the skill named last.
+    """
+
+    decision = request.subrep_decision
+    gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
+    selected = decision.selected_skill_id
+    if decision.abstain or gates.get(selected) != "CVAR":
+        return []
+    ids = _skill_ids(request)
+    carried = selected if len(gates) == 1 else None
+    for sentence in _SENTENCE_BREAK.split(text):
+        clauses = _clauses(sentence)
+        mentions = [_mentions(clause, ids) for clause in clauses]
+        for index, clause in enumerate(clauses):
+            for pattern in _GATE_CLAIMS:
+                for match in _asserted(pattern, clause):
+                    if _gate_name(match["gate"]) != "CVAR":
+                        continue
+                    subject = _subject(mentions, index, match.start())
+                    if not mentions[index] and _SELECTED_SKILL.search(clause[: match.start()]):
+                        subject = selected
+                    if (subject or carried) == selected:
+                        return []
+        named = [skill_id for found in mentions for _, skill_id in found]
+        if named:
+            carried = named[-1]
+    return [
+        _finding(
+            "CVAR_ADMISSION_NOT_STATED",
+            f"explanation does not say that {decision.selected_skill_id!r} was admitted by CVaR",
+        )
+    ]
+
+
+def _gate_name(written: str) -> str:
+    if "cvar" in written:
+        return "CVAR"
+    return "CDS" if written.startswith("cds") else "PDS"
+
+
+def _certificate_value_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """An epsilon or CVaR tail level that is none of the request's values of that kind.
+
+    Both are often 0.1, so a number that is both is accepted for either; one that is only
+    a tail level, given as epsilon, is not.
+    """
+
+    payload = request.to_dict()
+    epsilons = list(_keyed_numbers(payload, lambda key: "epsilon" in key))
+    # An excluded skill's epsilon is written only in its reason: "Certificate epsilon 0.05 exceeds".
+    epsilons += [
+        float(match["number"])
+        for leaf in _text_leaves(payload)
+        for match in _EPSILON_CLAIM.finditer(_normalise(leaf))
+        if not match["percent"]
+    ]
+    # The LunarLander requests also name both in task_context: pds_epsilon, cvar_tail_level.
+    tails = list(_keyed_numbers(payload, lambda key: key == "cvar_confidence" or "tail_level" in key))
+    alphas = tails + list(_keyed_numbers(payload, lambda key: key == "mdn_alpha"))
+    wrong: dict[str, set[str]] = {}
+    for sentence in _SENTENCE_BREAK.split(text):
+        for clause in _clauses(sentence):
+            for match in _EPSILON_CLAIM.finditer(clause):
+                if not _negated(clause, match.start()) and not _value_in(match, epsilons):
+                    wrong.setdefault("EPSILON_MISMATCH", set()).add(match.group(0).strip())
+            for match in _TAIL_CLAIM.finditer(clause):
+                if _negated(clause, match.start()):
+                    continue
+                allowed = alphas if match["word"] in ("α", "alpha") else tails
+                if not _value_in(match, allowed):
+                    wrong.setdefault("TAIL_LEVEL_MISMATCH", set()).add(match.group(0).strip())
+    names = {"EPSILON_MISMATCH": ("epsilon", epsilons), "TAIL_LEVEL_MISMATCH": ("CVaR tail level", tails)}
+    return [
+        _finding(
+            code,
+            f"explanation states {', '.join(repr(item) for item in sorted(claims))}, but the "
+            f"request's {names[code][0]} values are {sorted(set(names[code][1])) or 'none'}",
+        )
+        for code, claims in sorted(wrong.items())
+    ]
+
+
+def _keyed_numbers(value: Any, wanted: Callable[[str], bool], key: str = "") -> Iterable[float]:
+    """Numbers held under a key that ``wanted`` accepts, at any depth."""
+
+    if isinstance(value, Mapping):
+        for child_key, child in value.items():
+            yield from _keyed_numbers(child, wanted, str(child_key))
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _keyed_numbers(child, wanted, key)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool) and wanted(key):
+        yield float(value)
+
+
+def _value_in(match: re.Match[str], values: list[float]) -> bool:
+    groups = match.groupdict()
+    written = groups["number"] or groups.get("share")
+    if groups["percent"] or groups.get("share"):
+        size = float(written) / 100.0
+        return any(abs(size - value) <= _tolerance(written) / 100.0 for value in values)
+    return any(_matches(written, value) for value in values)
 
 
 # --- Certificate records, context labels and decision history ------------------------

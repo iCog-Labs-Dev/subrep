@@ -257,7 +257,7 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
 
     payload = request.to_dict()["exclusions"][0]
     assert payload["stage"] == "CERTIFICATION"
-    assert payload["stage_description"].startswith("Failed the SubRep CDS/PDS")
+    assert payload["stage_description"].startswith("Failed the SubRep certification gates (CDS, PDS or CVaR)")
 
 
 def _add_cvar_skill(
@@ -376,6 +376,7 @@ def test_a_library_cvar_skill_is_explained_end_to_end(tmp_path):
 
     assert outcome.status == "accepted"
     assert outcome.selected_skill_id == "cvar_only"
+    assert "cvar_only was admitted by CVaR" in outcome.explanation
     record = json.loads(audit_path.read_text(encoding="utf-8"))
     evidence = record["request"]["audit_only_certificate_evidence"]["skills"]["cvar_only"]
     assert evidence["gate_type"] == "CVAR"
@@ -433,3 +434,47 @@ def test_a_cvar_skill_takes_its_region_and_cvar_evidence_from_its_certificate():
     assert skill.cvar_evidence.cvar_confidence == 0.1
     assert (skill.cvar_evidence.cvar_samples, skill.cvar_evidence.cvar_seed) == (1000, 7)
     assert skill.cvar_evidence.base_margin == -1.0
+
+
+_CVAR_DELTA_R, _CVAR_DELTA_N, _CVAR_SAMPLES, _CVAR_SEED = 0.1, (0.6, -0.4), 200, 11
+
+
+def _cvar_value(alpha, confidence):
+    from certification.cvar_test import CVaRGate
+
+    return CVaRGate(confidence=confidence, n_samples=_CVAR_SAMPLES).get_cvar(
+        _CVAR_DELTA_R, np.asarray(_CVAR_DELTA_N), np.asarray(alpha), seed=_CVAR_SEED
+    )
+
+
+def test_a_cvar_skill_is_rechecked_under_the_current_mdn_alpha(tmp_path):
+    library = SkillLibrary()
+    _add_cvar_skill(library)
+    current = (2.0, 8.0)
+    assert _cvar_value(current, 0.1) < 0.0
+
+    request = _service(tmp_path).build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current)
+    )
+
+    assert request.admitted_skills == ()
+    (exclusion,) = request.exclusions
+    assert (exclusion.skill_id, exclusion.reason_code) == ("cvar_only", "NOT_RUNTIME_ADMISSIBLE")
+
+
+def test_a_cvar_skill_is_rechecked_at_the_current_tail_level(tmp_path):
+    current = (5.0, 5.0)
+    assert _cvar_value(current, 0.1) < 0.0 <= _cvar_value(current, 1.0)
+    library = SkillLibrary()
+    _add_cvar_skill(library)
+    service = _service(tmp_path)
+
+    strict = service.build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current), cvar_confidence=0.1
+    )
+    whole = service.build_request_from_library(
+        **_cvar_arguments(library), mdn_alpha=np.asarray(current), cvar_confidence=1.0
+    )
+
+    assert strict.admitted_skills == ()
+    assert [skill.skill_id for skill in whole.admitted_skills] == ["cvar_only"]

@@ -49,6 +49,17 @@ class GroupedSyntheticBackend:
                     f"SubRep selected {selected} with score {score:.3f}, ahead of {runner} "
                     f"at {float(decision['runner_up_score']):.3f}."
                 )
+            # A complete explanation gives each ranked skill's deltas (MISSING_SKILL_DELTAS).
+            skills = request["explanation_evidence"]["skills"]
+            if request["audit_only_certificate_evidence"]["skills"][selected]["gate_type"] == "CVAR":
+                explanation += f" {selected} was admitted by CVaR."
+            for skill_id in (selected, runner):
+                if skill_id is not None:
+                    stated = " and ".join(
+                        f"a {name} delta of {value:.4f}"
+                        for name, value in skills[skill_id]["objective_deltas"].items()
+                    )
+                    explanation += f" {skill_id} has {stated}."
         return json.dumps(
             {
                 "schema_version": RESPONSE_SCHEMA_VERSION,

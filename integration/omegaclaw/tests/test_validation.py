@@ -13,6 +13,7 @@ from integration.omegaclaw.contracts import (
     OmegaRecommendationResponse,
 )
 from integration.omegaclaw.tests.test_adapter import (
+    SAFE_DELTAS,
     StaticBackend,
     _request,
     _request_with_excluded_skill,
@@ -47,7 +48,7 @@ def test_malformed_response_is_a_format_finding_only():
 
 def test_schema_violation_still_has_its_explanation_fact_checked():
     raw = json.loads(
-        _response(explanation="excluded_skill was excluded during certification; safe_skill won.")
+        _response(explanation="excluded_skill was excluded during certification; safe_skill won." + SAFE_DELTAS)
     )
     raw["unexpected"] = True
 
@@ -74,7 +75,7 @@ def test_schema_violation_without_an_explanation_is_not_fact_checked():
 def test_every_problem_is_reported_not_only_the_first():
     raw = _response(
         request_id="other-request",
-        explanation="safe_skill was executed with a score of 9.5.",
+        explanation="safe_skill was executed with a score of 9.5." + SAFE_DELTAS,
         evidence_refs=["subrep_decision.selected_score", "not.a.path"],
     )
 
@@ -152,7 +153,7 @@ def test_every_problem_with_an_advisory_concern_is_reported():
 )
 def test_bracket_and_dotted_indexes_name_the_same_evidence_path(reference, stored, expected):
     raw = _response(
-        explanation="safe_skill was selected; the operator excluded excluded_skill.",
+        explanation="safe_skill was selected; the operator excluded excluded_skill." + SAFE_DELTAS,
         evidence_refs=["subrep_decision.selected_score", reference],
     )
 
@@ -180,7 +181,7 @@ def test_adapter_records_findings_for_each_attempt(tmp_path):
     adapter = OmegaRecommendationAdapter(
         StaticBackend(
             response=_response(
-                explanation="safe_skill was selected; excluded_skill failed certification."
+                explanation="safe_skill was selected; excluded_skill failed certification." + SAFE_DELTAS
             )
         ),
         JsonlAuditStore(tmp_path / "audit.jsonl"),
@@ -207,8 +208,8 @@ def test_correction_prompt_quotes_the_findings(tmp_path):
     class RecordingBackend:
         def __init__(self):
             self.responses = [
-                _response(explanation="safe_skill was selected; excluded_skill failed certification."),
-                _response(explanation="safe_skill was selected; the operator excluded excluded_skill."),
+                _response(explanation="safe_skill was selected; excluded_skill failed certification." + SAFE_DELTAS),
+                _response(explanation="safe_skill was selected; the operator excluded excluded_skill." + SAFE_DELTAS),
             ]
 
         def complete(self, prompt, request_id, timeout_seconds):

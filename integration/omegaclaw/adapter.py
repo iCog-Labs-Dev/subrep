@@ -278,6 +278,7 @@ def build_recommendation_prompt(request: RecommendationRequest, evidence_format:
         f"{_region_rule(request)}"
         f"{_cvar_rule(request)}"
         f"{_alternatives_rule(request)}"
+        f"{_style_rule(request)}"
         "RESPONSE: (8) Return exact dotted request paths in evidence_refs; every reference "
         "must exist in the request. For a selection, cite subrep_decision.selected_score "
         "and, when present, subrep_decision.runner_up_score. For abstention, cite "
@@ -427,11 +428,55 @@ def _cvar_rule(request: RecommendationRequest) -> str:
     )
 
 
+def _style_rule(request: RecommendationRequest) -> str:
+    """Ask for plain sentences in a fixed order, with every delta the checks require.
+
+    Live answers read like the request pasted back ("selected_score 0.82 under selection_rule
+    MAX_FINAL_SELECTION_SCORE"), and some retries left the runner-up's deltas out. Skill IDs
+    and objective names stay exact, and deltas keep one wording, so the checks can read them.
+    A CVaR pick must be said to be admitted by CVaR (CVAR_ADMISSION_NOT_STATED); live CVaR
+    picks mostly left it out, so the wording is given.
+    """
+
+    if request.subrep_decision.abstain:
+        order = (
+            "that SubRep made no recommendation and why; each exclusion with its stage; then "
+            "any caveat"
+        )
+    else:
+        order = (
+            "SubRep decision and its score; why, from the objective weights and the selected "
+            "skill deltas; the runner-up, its score and its deltas; each exclusion with its "
+            "stage; then any caveat, such as synthetic evidence or an advisory alternative"
+        )
+        order += (
+            ". Give every objective delta of the selected skill and of the runner-up, worded like "
+            "this example: a safety delta of 0.8 and an efficiency delta of -0.1, but with the "
+            "objective names and values of this request"
+        )
+        selected = request.subrep_decision.selected_skill_id
+        if any(skill.skill_id == selected and skill.gate_type == "CVAR" for skill in request.admitted_skills):
+            order += f". Say that {selected} was admitted by CVaR, in these words: {selected} was admitted by CVaR"
+    return (
+        f"STYLE: Write the explanation for an operator, in plain sentences, in this order: "
+        f"{order}. Name skills by their exact IDs and objectives by their exact names, but do not "
+        "write other request field names, such as selection_rule or objective_deltas, in the "
+        "explanation: request paths belong in evidence_refs.\n"
+    )
+
+
 def _alternatives_rule(request: RecommendationRequest) -> str:
-    """Let Omega mention a certified alternative, only on SubRep's computed conditions."""
+    """Let Omega mention a certified alternative, only on SubRep's computed conditions.
+
+    With none, say so: a live answer described "advisory certified-alternative conditions"
+    for a request that had no alternatives.
+    """
 
     if not request.certified_alternatives()["skills"]:
-        return ""
+        return (
+            "ALTERNATIVES: certified_alternatives has no skills: no other skill has a certified "
+            "condition under which it would score higher, so do not describe any alternative.\n"
+        )
     selected = request.subrep_decision.selected_skill_id
     return (
         "ALTERNATIVES: certified_alternatives.skills lists admitted skills that would score "

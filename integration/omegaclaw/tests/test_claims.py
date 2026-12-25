@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime, timezone
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from integration.omegaclaw.claims import explanation_findings
 from integration.omegaclaw.contracts import (
     EXCLUSION_REASONS,
+    CertifiedWeightRegion,
+    CvarEvidence,
     FACTUAL_FINDING,
     ObjectiveWeight,
     RecommendationRequest,
@@ -72,6 +75,13 @@ def _request(*, admitted=None, label: str = "SYNTHETIC") -> RecommendationReques
 
 
 def _codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
+    """The finding codes, apart from what is missing: most cases test one claim in a short
+    sentence. The completeness checks have their own cases (MISSING_DELTAS and the CVaR one)."""
+
+    return _all_codes(explanation, request) - {"MISSING_SKILL_DELTAS", "CVAR_ADMISSION_NOT_STATED"}
+
+
+def _all_codes(explanation: str, request: RecommendationRequest | None = None) -> set[str]:
     findings = explanation_findings(request or _request(), explanation)
     assert all(finding.category == FACTUAL_FINDING for finding in findings)
     return {finding.code for finding in findings}
@@ -601,7 +611,10 @@ def test_live_answer_quoting_a_number_from_an_exclusion_reason_passes():
 def test_a_number_absent_from_the_request_text_is_still_flagged():
     wrong = LIVE_RISK_BUDGET_ANSWER.replace("epsilon 0.05", "epsilon 0.06")
 
-    assert _codes(wrong, _scenario_request("risk_budget_exclusion")) == {"UNSUPPORTED_NUMBER"}
+    assert _codes(wrong, _scenario_request("risk_budget_exclusion")) == {
+        "UNSUPPORTED_NUMBER",
+        "EPSILON_MISMATCH",
+    }
 
 
 def test_live_answer_negating_a_list_of_real_evidence_words_passes():
@@ -706,6 +719,18 @@ ROLE_WORDING_THAT_NAMES_NO_SKILL = [
         id="selected-then-adverb",
     ),
     pytest.param(f"{RANKING} skill_safety was chosen solely on its final selection score.", id="chosen-solely"),
+    # From the CVaR live runs: a description of the gap where an ID could stand.
+    pytest.param(
+        f"{RANKING} The score gap between the selected skill and runner-up is small (0.54).",
+        id="runner-up-is-small",
+    ),
+    pytest.param(f"{RANKING} The runner-up is very close behind.", id="runner-up-is-very-close"),
+    pytest.param(f"{RANKING} The lead over the runner-up is narrow.", id="runner-up-is-narrow"),
+    # From the stored CVaR replies: a verb after "runner-up" read as its ID.
+    pytest.param(f"{RANKING} The runner-up holds 0.28.", id="runner-up-holds"),
+    pytest.param(f"{RANKING} The runner-up trails at 0.28.", id="runner-up-trails"),
+    pytest.param(f"{RANKING} The runner-up lags at 0.28.", id="runner-up-lags"),
+    pytest.param(f"{RANKING} The runner-up comes in at 0.28.", id="runner-up-comes-in"),
 ]
 
 
@@ -889,11 +914,49 @@ DELTA_WORDING = [
     ),
     pytest.param("skill_safety has an efficiency delta of 0.1 (a decrease).", set(), id="decrease-signs-its-number"),
     pytest.param("skill_safety has a safety delta of 0.8, a decrease.", {"DELTA_MISMATCH"}, id="decrease-for-a-positive-delta"),
+    # From the CVaR live runs: "lower" compares the runner-up with the selected skill.
+    pytest.param(
+        "The runner-up skill_efficiency has slightly lower deltas: efficiency 0.8 and safety -0.1.",
+        set(),
+        id="lower-deltas-is-a-comparison",
+    ),
+    pytest.param(
+        "skill_efficiency's deltas are lower than the selected skill's: efficiency 0.8 and safety -0.1.",
+        set(),
+        id="lower-than-is-a-comparison",
+    ),
+    pytest.param("skill_efficiency's efficiency fell by 0.8.", {"DELTA_MISMATCH"}, id="fell-by-still-states-a-sign"),
+    # A change verb before "delta by" states the sign; it compares nothing.
+    pytest.param("skill_safety reduces efficiency delta by 0.1.", set(), id="reduces-delta-by"),
+    pytest.param("skill_safety lowers efficiency delta by 0.1.", set(), id="lowers-delta-by"),
+    pytest.param("skill_safety decreases efficiency delta by 0.1.", set(), id="decreases-delta-by"),
+    pytest.param("skill_efficiency lowers efficiency delta by 0.8.", {"DELTA_MISMATCH"}, id="lowers-delta-by-wrong"),
 ]
 
 
 @pytest.mark.parametrize(("sentence", "expected"), DELTA_WORDING)
 def test_each_delta_must_belong_to_its_skill_and_objective(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
+
+
+MARGIN_LISTS = [
+    # From the CVaR live runs: unlabelled numbers after "margin" in a list are margins.
+    pytest.param(
+        "Both skills passed CDS: skill_safety (margin 0.1), skill_efficiency (0.1).",
+        set(),
+        id="margin-list",
+    ),
+    pytest.param("Their scores: skill_safety (0.1), skill_efficiency (0.28).", {"SCORE_MISMATCH"}, id="score-list"),
+    pytest.param(
+        "skill_safety (margin 0.1) has a final score of 0.82, ahead of skill_efficiency (0.82).",
+        {"SCORE_MISMATCH"},
+        id="score-after-margin-is-a-score",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), MARGIN_LISTS)
+def test_numbers_in_a_margin_list_are_not_scores(sentence, expected):
     assert _codes(f"{RANKING} {sentence}") == expected
 
 
@@ -1354,3 +1417,291 @@ ORDER_NOT_PRIORITY = [
 @pytest.mark.parametrize("explanation", ORDER_NOT_PRIORITY)
 def test_objective_order_described_correctly_is_accepted(explanation):
     assert "OBJECTIVE_ORDER_AS_PRIORITY" not in _codes(explanation, _request())
+
+
+def _cvar_request() -> RecommendationRequest:
+    """skill_safety was admitted by CVaR alone (tail level 0.2); skill_efficiency by PDS (epsilon 0.05)."""
+
+    region = CertifiedWeightRegion(
+        certification_context=(0.25,),
+        mdn_alpha=(2.0, 6.0),
+        wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+        wx_support_values=(0.7, 0.6),
+    )
+    cvar_skill = SkillEvidence(
+        **{
+            **_skill("skill_safety", 0.2, 0.8, -0.1).__dict__,
+            "gate_type": "CVAR",
+            "admission_margin": 0.3,
+            "weight_region_type": "MDN_WX",
+            "weight_region": region,
+            "cvar_evidence": CvarEvidence(
+                cvar_value=0.3, cvar_confidence=0.2, cvar_samples=1000, cvar_seed=7, base_margin=-0.2
+            ),
+        }
+    )
+    pds_skill = SkillEvidence(
+        **{**_skill("skill_efficiency", 0.2, -0.1, 0.8).__dict__, "gate_type": "PDS", "epsilon": 0.05}
+    )
+    return RecommendationRequest(
+        request_id="golden-cvar",
+        created_at=datetime.now(timezone.utc).isoformat(),
+        task_context={"scenario": "cvar regression set"},
+        objective_weights=(ObjectiveWeight("safety", 0.8), ObjectiveWeight("efficiency", 0.2)),
+        risk_budget=RiskBudget(),
+        admitted_skills=(cvar_skill, pds_skill),
+        evidence_label="SYNTHETIC",
+    )
+
+
+GATE_AND_VALUE_CLAIMS = [
+    pytest.param("skill_safety was admitted by CVaR after its base gate PDS rejected it.", set(), id="cvar-admission"),
+    pytest.param("skill_safety was admitted by the PDS-CVaR gate.", set(), id="pds-cvar-gate"),
+    pytest.param("PDS rejected skill_safety, and CVaR admitted it.", set(), id="base-gate-rejection"),
+    pytest.param("skill_efficiency passed the PDS gate.", set(), id="pds-skill-passed-pds"),
+    pytest.param("skill_safety's gate_type is CVAR.", set(), id="gate-type-field"),
+    pytest.param("A skill admitted by CDS or PDS holds a certificate.", set(), id="gate-list"),
+    pytest.param("skill_safety was not admitted by PDS.", set(), id="negated-admission"),
+    # From the CVaR live runs: the base gate given as the admitting gate.
+    pytest.param("skill_safety was admitted by PDS.", {"GATE_MISMATCH"}, id="cvar-skill-admitted-by-pds"),
+    pytest.param("skill_safety was admitted only by PDS.", {"GATE_MISMATCH"}, id="cvar-skill-admitted-only-by-pds"),
+    pytest.param("skill_safety holds a CDS certificate.", {"GATE_MISMATCH"}, id="cvar-skill-cds-certificate"),
+    pytest.param("skill_efficiency passed the CDS gate.", {"GATE_MISMATCH"}, id="pds-skill-passed-cds"),
+    pytest.param("skill_safety has gate_type PDS.", {"GATE_MISMATCH"}, id="wrong-gate-type-field"),
+    pytest.param("skill_efficiency has epsilon 0.05.", set(), id="epsilon"),
+    pytest.param("skill_efficiency was admitted by PDS-ε with ε = 0.05.", set(), id="epsilon-symbol"),
+    pytest.param("skill_safety's CVaR tail level is 0.2.", set(), id="tail-level"),
+    pytest.param("Its cvar_confidence of 0.2 sets the tail.", set(), id="cvar-confidence-field"),
+    pytest.param("The CVaR averages the lowest 20% of its scores.", set(), id="tail-as-percent"),
+    pytest.param("The MDN's mdn_alpha is 2.0 and 6.0.", set(), id="mdn-alpha-is-not-a-tail"),
+    # From the CVaR live runs: the tail level quoted as epsilon, and the reverse.
+    pytest.param("skill_efficiency has epsilon 0.2.", {"EPSILON_MISMATCH"}, id="tail-level-as-epsilon"),
+    pytest.param("The tail level α is 0.05.", {"TAIL_LEVEL_MISMATCH"}, id="epsilon-as-tail-level"),
+    pytest.param("The CVaR averages the lowest 5% of its scores.", {"TAIL_LEVEL_MISMATCH"}, id="wrong-tail-percent"),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), GATE_AND_VALUE_CLAIMS)
+def test_gates_epsilons_and_tail_levels_are_compared_with_the_request(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}", _cvar_request()) == expected
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        ("skill_safety passed the CDS gate, with epsilon 0.", set()),
+        ("skill_safety was admitted by PDS.", {"GATE_MISMATCH"}),
+        ("The tail level is 0.1.", {"TAIL_LEVEL_MISMATCH"}),
+    ],
+)
+def test_a_request_without_cvar_checks_gates_and_values_too(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
+
+
+def _cds_and_pds_request() -> RecommendationRequest:
+    """skill_safety admitted by CDS, skill_efficiency by PDS (epsilon 0.05)."""
+
+    pds_skill = SkillEvidence(
+        **{**_skill("skill_efficiency", 0.2, -0.1, 0.8).__dict__, "gate_type": "PDS", "epsilon": 0.05}
+    )
+    return dataclasses.replace(
+        _request(), risk_budget=RiskBudget(), admitted_skills=(_skill("skill_safety", 0.2, 0.8, -0.1), pds_skill)
+    )
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        # From the stored CVaR replies: an excepted skill read as the subject of "passed CDS".
+        ("All passed CDS except skill_efficiency, which passed PDS.", set()),
+        ("All passed CDS but skill_efficiency, which passed PDS.", set()),
+        ("Every skill except skill_efficiency passed CDS.", set()),
+        ("Both skills passed SubRep certification, skill_efficiency through PDS.", set()),
+        ("All passed CDS except skill_efficiency, which passed CDS.", {"GATE_MISMATCH"}),
+        ("All passed CDS except skill_safety, which passed PDS.", {"GATE_MISMATCH"}),
+        ("skill_efficiency passed CDS.", {"GATE_MISMATCH"}),
+    ],
+)
+def test_a_skill_excepted_from_a_gate_claim_is_not_its_subject(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}", _cds_and_pds_request()) == expected
+
+
+def test_a_cvar_skill_with_no_base_rejection_may_be_said_to_pass_its_base_gate():
+    request = _cvar_request()
+    cvar_skill, other = request.admitted_skills
+    alone = dataclasses.replace(
+        cvar_skill, cvar_evidence=dataclasses.replace(cvar_skill.cvar_evidence, base_margin=None)
+    )
+    decided_alone = dataclasses.replace(request, admitted_skills=(alone, other))
+    sentence = f"{RANKING} skill_safety passed the PDS gate."
+
+    assert _codes(sentence, request) == {"GATE_MISMATCH"}
+    assert _codes(sentence, decided_alone) == set()
+    assert _codes(f"{RANKING} skill_safety was admitted by CDS.", decided_alone) == set()
+
+
+def test_epsilon_and_tail_level_named_in_the_task_context_are_accepted():
+    request = dataclasses.replace(_request(), task_context={"pds_epsilon": 0.15, "cvar_tail_level": 0.25})
+
+    assert _codes(f"{RANKING} The PDS epsilon is 0.15 and the CVaR tail level is 0.25.", request) == set()
+    assert _codes(f"{RANKING} The CVaR tail level is 0.15.", request) == {"TAIL_LEVEL_MISMATCH"}
+
+
+SAFETY_DELTAS = "skill_safety has a safety delta of 0.8 and an efficiency delta of -0.1."
+EFFICIENCY_DELTAS = "skill_efficiency has a safety delta of -0.1 and an efficiency delta of 0.8."
+
+MISSING_DELTAS = [
+    pytest.param(f"{RANKING} {SAFETY_DELTAS} {EFFICIENCY_DELTAS}", set(), id="both-skills-complete"),
+    # From the live retries: the runner-up's deltas left out, or every delta left out.
+    pytest.param(f"{RANKING} {SAFETY_DELTAS}", {"MISSING_SKILL_DELTAS"}, id="runner-up-left-out"),
+    pytest.param(RANKING, {"MISSING_SKILL_DELTAS"}, id="no-deltas"),
+    pytest.param(
+        f"{RANKING} skill_safety has a safety delta of 0.8. {EFFICIENCY_DELTAS}",
+        {"MISSING_SKILL_DELTAS"},
+        id="one-objective-left-out",
+    ),
+    # Wordings of complete live answers.
+    pytest.param(
+        f"{RANKING} skill_safety leads on the safety objective (delta 0.8) while its efficiency "
+        f"objective delta is -0.1; {EFFICIENCY_DELTAS}",
+        set(),
+        id="bracketed-and-is-forms",
+    ),
+    pytest.param(
+        f"{RANKING} skill_safety gains 0.8 on safety and loses 0.1 on efficiency. {EFFICIENCY_DELTAS}",
+        set(),
+        id="gain-and-loss-form",
+    ),
+]
+
+
+@pytest.mark.parametrize(("explanation", "expected"), MISSING_DELTAS)
+def test_the_selected_and_runner_up_deltas_must_be_given(explanation, expected):
+    assert _all_codes(explanation) & {"MISSING_SKILL_DELTAS"} == expected
+
+
+def test_a_sole_skill_needs_only_its_own_deltas_named_once():
+    explanation = (
+        "Using synthetic evidence, skill_safety was selected with a score of 0.64; it is the only "
+        "admitted skill. Its objective deltas: safety +0.8, efficiency -0.1."
+    )
+    request = _scenario_request("mixed_exclusions")
+
+    assert "MISSING_SKILL_DELTAS" not in _all_codes(explanation, request)
+
+
+def test_an_abstention_and_an_advisory_concern_need_no_deltas():
+    from integration.omegaclaw.claims import claim_findings
+
+    abstention = _scenario_request("no_admissible_options")
+    assert "MISSING_SKILL_DELTAS" not in _all_codes(
+        "Using synthetic evidence, no recommendation was made: SubRep found no admissible skill.",
+        abstention,
+    )
+    assert claim_findings(_request(), "the two admitted scores are close.") == []
+
+
+SKILL_COUNTS = [
+    # The golden request has 2 admitted skills and 5 excluded ones, one per stage.
+    pytest.param("Two admitted skills were ranked.", set(), id="admitted-count"),
+    pytest.param("Five skills were excluded.", set(), id="excluded-count"),
+    pytest.param("Of the seven skills, two were admitted.", set(), id="total-count"),
+    pytest.param("One skill was excluded by the operator.", set(), id="one-stage-count"),
+    pytest.param("No skills were executed.", set(), id="no-skills"),
+    pytest.param("SubRep selects one skill, skill_safety.", set(), id="one-skill-is-the-selection"),
+    pytest.param("Four other skills were excluded.", set(), id="other-leaves-one-out"),
+    pytest.param("The top two skills were ranked.", set(), id="top-two"),
+    # From the CVaR live runs: a count that matches no group.
+    pytest.param("Six skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="wrong-excluded-count"),
+    pytest.param("Three admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="wrong-admitted-count"),
+    pytest.param("8 skills were considered.", {"SKILL_COUNT_MISMATCH"}, id="wrong-count-in-digits"),
+    # A count that names its group must count that group, not another of the same size.
+    pytest.param("Two skills were admitted.", set(), id="admitted-named-after"),
+    pytest.param("Five excluded skills were listed.", set(), id="excluded-named-before"),
+    pytest.param("Five skills were rejected.", set(), id="rejected-count"),
+    pytest.param("Two eligible skills were compared.", set(), id="eligible-count"),
+    pytest.param("Four other skills were excluded.", set(), id="other-excluded-leaves-one-out"),
+    pytest.param("Five admitted skills were ranked.", {"SKILL_COUNT_MISMATCH"}, id="swapped-admitted-before"),
+    pytest.param("Five skills were admitted.", {"SKILL_COUNT_MISMATCH"}, id="swapped-admitted-after"),
+    pytest.param("Five ranked skills were compared.", {"SKILL_COUNT_MISMATCH"}, id="swapped-ranked"),
+    pytest.param("Two excluded skills were listed.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-before"),
+    pytest.param("Two skills were excluded.", {"SKILL_COUNT_MISMATCH"}, id="swapped-excluded-after"),
+    pytest.param("Seven skills were admitted.", {"SKILL_COUNT_MISMATCH"}, id="total-is-not-admitted"),
+    # From the stored CVaR replies: a count of the skills listed after it.
+    pytest.param(
+        "Four skills were excluded (operator_pick, rejected_candidate, narrow_region and risky_pds).",
+        set(), id="count-of-its-list",
+    ),
+    pytest.param(
+        "Four skills were excluded by SubRep (operator_pick, rejected_candidate, narrow_region, risky_pds).",
+        set(), id="count-of-its-list-after-words",
+    ),
+    pytest.param(
+        "Four skills were excluded (operator_pick, rejected_candidate, narrow_region).",
+        {"SKILL_COUNT_MISMATCH"}, id="count-longer-than-its-list",
+    ),
+    pytest.param(
+        "Four admitted skills (skill_safety, skill_efficiency, operator_pick, risky_pds) were ranked.",
+        set(), id="count-of-its-list-before-the-verb",
+    ),
+]
+
+
+@pytest.mark.parametrize(("sentence", "expected"), SKILL_COUNTS)
+def test_a_number_of_skills_must_count_a_group_of_the_request(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}") == expected
+
+
+CVAR_ADMISSIONS = [
+    # skill_safety, the selected skill, was admitted by CVaR alone; skill_efficiency by PDS.
+    pytest.param("skill_safety was admitted by CVaR after its base gate PDS rejected it.", False, id="stated"),
+    pytest.param("skill_safety ranks first. It was admitted by CVaR.", False, id="stated-of-the-skill-named-last"),
+    pytest.param("The selected skill was admitted by the CVaR gate.", False, id="the-selected-skill"),
+    pytest.param("CVaR admitted skill_safety after PDS rejected it.", False, id="cvar-admitted"),
+    pytest.param("skill_safety passed the CVaR gate.", False, id="passed-the-gate"),
+    pytest.param("skill_safety was admitted only by CVaR.", False, id="admitted-only-by"),
+    pytest.param("PDS rejected skill_safety, and CVaR admitted it.", False, id="it-in-the-next-clause"),
+    pytest.param("", True, id="not-mentioned"),
+    pytest.param("CVaR is a risk measure.", True, id="cvar-named-without-an-admission"),
+    # From the stored CVaR replies: the gate-failure wording names CVaR in most explanations.
+    pytest.param(
+        "rejected_candidate failed the SubRep certification gates (CDS, PDS or CVaR), so it holds no certificate.",
+        True, id="gate-failure-wording",
+    ),
+    pytest.param("skill_safety was not admitted by CVaR.", True, id="negated"),
+    pytest.param("skill_efficiency was admitted by CVaR.", True, id="another-skill"),
+    pytest.param("skill_safety ranks first. skill_efficiency was admitted by CVaR.", True, id="another-skill-named-last"),
+    pytest.param("skill_safety was admitted by PDS.", True, id="another-gate"),
+]
+
+
+@pytest.mark.parametrize(("sentence", "omitted"), CVAR_ADMISSIONS)
+def test_a_cvar_selection_must_be_said_to_be_admitted_by_cvar(sentence, omitted):
+    codes = _all_codes(f"{RANKING} {sentence}", _cvar_request())
+
+    assert ("CVAR_ADMISSION_NOT_STATED" in codes) is omitted
+
+
+def test_a_selection_by_another_gate_need_not_mention_cvar():
+    assert "CVAR_ADMISSION_NOT_STATED" not in _all_codes(RANKING)
+
+
+def test_a_count_of_the_exclusions_for_one_reason_is_accepted():
+    request = dataclasses.replace(
+        _request(),
+        exclusions=tuple(
+            SkillExclusion(skill_id, code, "Golden regression exclusion.", evidence_label="SYNTHETIC")
+            # Groups of 2 (gate failures), 4 (re-verification failures) and 6 (all of them).
+            for skill_id, code in (
+                ("e1", "GATE_FAILED"), ("e2", "GATE_FAILED"),
+                ("r1", "LIBRARY_REVERIFICATION_FAILED"), ("r2", "LIBRARY_REVERIFICATION_FAILED"),
+                ("r3", "LIBRARY_REVERIFICATION_FAILED"), ("r4", "LIBRARY_REVERIFICATION_FAILED"),
+            )
+        ),
+    )
+
+    assert _codes(f"{RANKING} Four skills (r1 to r4) failed library reverification.", request) == set()
+    assert _codes(f"{RANKING} SubRep selects one skill, skill_safety.", request) == set()
+    assert _codes(f"{RANKING} Seven skills failed library reverification.", request) == {"SKILL_COUNT_MISMATCH"}
+    assert _codes(f"{RANKING} Four skills were excluded after library reverification.", request) == set()
+    assert _codes(f"{RANKING} Four admitted skills were ranked.", request) == {"SKILL_COUNT_MISMATCH"}
