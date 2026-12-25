@@ -616,6 +616,54 @@ def test_the_cvar_only_concern_needs_a_cvar_pick(tmp_path):
     assert refused.selected_skill_id == _mdn_step(300000)["selected"]
 
 
+def _with_selected_base_margin(request, base_margin):
+    """The request with its selected CVAR skill's base margin replaced, as CVaR alone would issue it."""
+    selected = request.subrep_decision.selected_skill_id
+    skills = tuple(
+        replace(skill, cvar_evidence=replace(skill.cvar_evidence, base_margin=base_margin))
+        if skill.skill_id == selected
+        else skill
+        for skill in request.admitted_skills
+    )
+    return replace(request, admitted_skills=skills)
+
+
+@pytest.mark.parametrize(
+    ("base_margin", "status"),
+    [
+        pytest.param(None, "accepted", id="base-gate-rejected"),
+        pytest.param(0.3, "invalid_response", id="base-gate-passed"),
+        pytest.param("none", "invalid_response", id="no-base-margin"),
+    ],
+)
+def test_the_cvar_only_concern_needs_a_rejecting_base_gate(tmp_path, base_margin, status):
+    """CVaR alone admitted the pick only when its base gate rejected it; the two refs stay enough."""
+    request = _mdn_request(300139)
+    if base_margin == "none":
+        request = _with_selected_base_margin(request, None)
+    elif base_margin is not None:
+        request = _with_selected_base_margin(request, base_margin)
+    adapter = OmegaRecommendationAdapter(
+        CvarConcernBackend(), JsonlAuditStore(tmp_path / "audit.jsonl"), invalid_response_retries=0
+    )
+
+    outcome = adapter.recommend(request)
+
+    assert outcome.status == status
+    if status == "invalid_response":
+        assert "its base gate rejected" in outcome.error
+
+
+def test_the_cvar_prompt_covers_both_settings():
+    """The CVaR rule no longer says the base gate rejected every CVAR skill."""
+    from integration.omegaclaw.adapter import build_recommendation_prompt
+
+    prompt = build_recommendation_prompt(_mdn_request(300139))
+    assert "was admitted by CVaR" in prompt
+    assert "rejected by its base gate" not in prompt
+    assert "base_margin, when present" in prompt
+
+
 def test_mdn_replay_with_the_synthetic_backend(tmp_path):
     items = [
         item
@@ -793,12 +841,110 @@ def test_a_backend_failure_keeps_the_decision(live_runs):
         assert entry["outcome"]["subrep_decision"]["selected_skill_id"] == entry["subrep_selected"]
 
 
-def test_live_refuses_settings_where_cvar_admits():
+def test_live_direct_mapping_refuses_an_unknown_gate():
     from integration.metamo_omegaclaw import run_live
 
-    settings = {**json.loads(DEVELOPMENT_SETTINGS.read_text(encoding="utf-8")), "gates": "pds-or-cvar"}
-    with pytest.raises(ValueError, match="PDS gate alone"):
+    settings = {**json.loads(DEVELOPMENT_SETTINGS.read_text(encoding="utf-8")), "gates": "nonsense"}
+    with pytest.raises(ValueError, match="explained with gates"):
         run_live(settings, first_seed=FIRST_SEED, steps=1, flight_seed_offset=0, explain=None)
+
+
+def test_a_cvar_alone_admission_with_a_passing_base_gate_maps_to_cvar():
+    """Where CVaR decides alone, a CVaR admission's base gate may also have passed."""
+    from integration.metamo_omegaclaw.requests import CVAR_REASON, MdnCertification
+    from integration.omegaclaw.contracts import CvarEvidence
+
+    evidence = CvarEvidence(cvar_value=150.0, cvar_confidence=0.1, cvar_samples=100, cvar_seed=3)
+    passing = Candidate("lands", 200.0, (120.0, -60.0), admitted=True, route="CVAR", margin=150.0, cvar=evidence)
+    rejected = Candidate("drifts", -10.0, (5.0, -40.0), admitted=False)
+    common = dict(objective_ids=LUNAR_LANDER_OBJECTIVES, weights=(0.6, 0.4), tolerance=10.0,
+                  candidates=[passing, rejected], selected_skill_id="lands",
+                  task_context={"environment": "MO-LunarLander"}, request_id="cvar-alone")
+
+    def certification(alone):
+        return MdnCertification(psi=(0.0,) * 8, concentration=(5.0, 2.0), support=(1.0, 1.0),
+                                region=False, cvar=True, cvar_alone=alone)
+
+    request = build_request(**common, certification=certification(True))
+    (skill,) = request.admitted_skills
+    assert skill.gate_type == "CVAR" and skill.admission_margin == 150.0
+    assert skill.cvar_evidence.base_margin == 200.0 - 60.0 + 10.0 > 0.0
+    assert skill.weight_region_type == "MDN_WX" and skill.weight_region.wx_support_values == (1.0, 1.0)
+    assert request.exclusions[0].reason == CVAR_REASON
+    with pytest.raises(ValueError, match="passes the PDS gate"):
+        build_request(**common, certification=certification(False))
+    with pytest.raises(ValueError, match="cvar_alone needs a CVaR gate"):
+        MdnCertification(psi=(0.0,), concentration=(1.0, 1.0), support=(1.0, 1.0),
+                         region=False, cvar=False, cvar_alone=True)
+
+
+def _direct_cvar_ready() -> bool:
+    if not _metamo_available():
+        return False
+    repo = DEVELOPMENT_SETTINGS.parents[2]
+    settings = json.loads(DEVELOPMENT_SETTINGS.read_text(encoding="utf-8"))
+    return (repo / settings["mdn"]).is_file() and (repo / "models" / "pilot_ppo.pt").is_file()
+
+
+live_direct_cvar = pytest.mark.skipif(
+    not _direct_cvar_ready(),
+    reason="needs MetaMo, the MDN the direct mapping's CVaR uses, and the PPO checkpoint",
+)
+
+
+@pytest.fixture(scope="module", params=["pds-or-cvar", "cvar"])
+def direct_cvar_runs(request, tmp_path_factory):
+    """The direct mapping with a CVaR gate, twice: without OmegaClaw, and with it."""
+    from experiments.lunar_lander_adaptive.run_evaluation import load_settings
+    from integration.metamo_omegaclaw import run_live
+
+    settings = {**load_settings(DEVELOPMENT_SETTINGS), "gates": request.param}
+    adapter = _adapter(tmp_path_factory.mktemp(f"direct_{request.param}"))
+    requests = []
+
+    def recorded_explain(explanation_request):
+        requests.append(explanation_request)
+        return adapter.recommend(explanation_request)
+
+    common = dict(settings=settings, first_seed=FIRST_SEED, steps=STEPS, flight_seed_offset=0,
+                  candidates="tradeoff")
+    plain = run_live(explain=None, **common)
+    explained = run_live(explain=recorded_explain, **common)
+    return {"gates": request.param, "plain": plain, "explained": explained, "requests": requests}
+
+
+@live_direct_cvar
+def test_live_direct_mapping_explains_its_cvar_decisions(direct_cvar_runs):
+    from integration.metamo_omegaclaw.requests import CVAR_REASON, GUARD_REASON, PDS_CVAR_REASON
+
+    alone = direct_cvar_runs["gates"] == "cvar"
+    explanations = direct_cvar_runs["explained"]["controller"].explanations
+    assert len(explanations) == STEPS
+    for entry in explanations:
+        assert "error" not in entry
+        assert entry["mode"] == "direct"
+        assert entry["outcome"]["status"] in ("accepted", "abstained")
+    cvar_skills = [s for r in direct_cvar_runs["requests"] for s in r.admitted_skills if s.gate_type == "CVAR"]
+    assert cvar_skills, "the tradeoff candidates on the development seeds give CVaR admissions"
+    for skill in cvar_skills:
+        assert skill.weight_region_type == "MDN_WX"
+        assert skill.weight_region.wx_support_values == (1.0, 1.0)
+        assert skill.admission_margin == skill.cvar_evidence.cvar_value >= 0.0
+    for request in direct_cvar_runs["requests"]:
+        assert "cvar_tail_level" in request.task_context
+        if alone:
+            assert all(s.gate_type == "CVAR" for s in request.admitted_skills)
+        reasons = {e.reason for e in request.exclusions} - {GUARD_REASON}
+        assert reasons <= {CVAR_REASON if alone else PDS_CVAR_REASON}
+
+
+@live_direct_cvar
+def test_explaining_changes_no_direct_cvar_decision(direct_cvar_runs):
+    plain, explained = direct_cvar_runs["plain"], direct_cvar_runs["explained"]
+    assert json.dumps(explained["steps"]) == json.dumps(plain["steps"])
+    assert [e["subrep_selected"] for e in explained["controller"].explanations] == [
+        s["selected"] for s in plain["steps"]
+    ]
 
 
 @live
@@ -857,15 +1003,17 @@ def mdn_live_runs(tmp_path_factory):
             return super().execute(skill_id, seed)
 
     adapter = _adapter(tmp_path_factory.mktemp("mdn_live"))
+    requests = []
 
     def logged_explain(request):
         log.append(("explain", request.task_context["flight_seed"]))
+        requests.append(request)
         return adapter.recommend(request)
 
     common = dict(settings=settings, first_seed=MDN_FIRST_SEED, steps=MDN_STEPS, flight_seed_offset=offset)
     plain = run_live(explain=None, **common)
     explained = run_live(explain=logged_explain, make_episodes=LoggedEpisodes, **common)
-    return {"plain": plain, "explained": explained, "log": log, "offset": offset}
+    return {"plain": plain, "explained": explained, "log": log, "offset": offset, "requests": requests}
 
 
 @live_mdn
@@ -908,6 +1056,17 @@ def test_the_live_mdn_loop_matches_the_comparison(mdn_live_runs):
     assert live["mdn_prediction"]["support"] == recorded["mdn"]["support"]
     routes = {c["skill_id"]: (c["admitted"], c["admission_route"]) for c in live["candidates"]}
     assert routes == {c["skill_id"]: (c["admitted"], c["admission_route"]) for c in recorded["candidates"]}
+
+
+@live_mdn
+def test_the_live_mdn_hook_recomputes_cvar_values(mdn_live_runs):
+    """The live hook computes each CVaR value again from the derived seed, as the replay does."""
+    live = {s.skill_id: s.cvar_evidence for s in mdn_live_runs["requests"][0].admitted_skills
+            if s.gate_type == "CVAR"}
+    replayed = {s.skill_id: s.cvar_evidence for s in _mdn_request(MDN_FIRST_SEED).admitted_skills
+                if s.gate_type == "CVAR"}
+    assert live, "the comparison's first start has skills CVaR alone admitted"
+    assert live == replayed
 
 
 def test_live_refuses_a_mode_the_settings_do_not_run():

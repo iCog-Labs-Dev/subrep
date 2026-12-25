@@ -18,6 +18,7 @@ from .contracts import (
     OPERATOR_STAGE,
     CertificateProvenance,
     CertifiedWeightRegion,
+    CvarEvidence,
     ObjectiveWeight,
     RecommendationOutcome,
     RecommendationRequest,
@@ -50,6 +51,8 @@ class SubRepOmegaRecommendationService:
         request_id: str | None = None,
         user_requirements: Mapping[str, Any] | None = None,
         assumptions: Mapping[str, Any] | None = None,
+        mdn_alpha: np.ndarray | None = None,
+        cvar_confidence: float | None = None,
     ) -> RecommendationOutcome:
         request = self.build_request_from_library(
             task_context=task_context,
@@ -64,6 +67,8 @@ class SubRepOmegaRecommendationService:
             request_id=request_id,
             user_requirements=user_requirements,
             assumptions=assumptions,
+            mdn_alpha=mdn_alpha,
+            cvar_confidence=cvar_confidence,
         )
         return self.adapter.recommend(request)
 
@@ -82,8 +87,16 @@ class SubRepOmegaRecommendationService:
         request_id: str | None = None,
         user_requirements: Mapping[str, Any] | None = None,
         assumptions: Mapping[str, Any] | None = None,
+        mdn_alpha: np.ndarray | None = None,
+        cvar_confidence: float | None = None,
     ) -> RecommendationRequest:
-        """Build the exact validated snapshot used by every recommendation path."""
+        """Build the exact validated snapshot used by every recommendation path.
+
+        A library with CVAR certificates needs the current MDN concentration
+        `mdn_alpha`, and optionally the current CVaR tail level
+        `cvar_confidence`: a CVAR skill is admissible only when its CVaR under
+        them is at least 0. Without `mdn_alpha` the library raises.
+        """
 
         ordered_ids = tuple(objective_order)
         if len(ordered_ids) < 2:
@@ -108,6 +121,8 @@ class SubRepOmegaRecommendationService:
                 current_weight=weights_array,
                 support_directions=support_directions,
                 support_values=support_values,
+                mdn_alpha=mdn_alpha,
+                cvar_confidence=cvar_confidence,
             )
         }
 
@@ -244,6 +259,9 @@ def _skill_evidence(
         for objective_id, delta in zip(objective_ids, entry.delta_n)
     }
     score = float(entry.delta_r + np.dot(weights, np.asarray(entry.delta_n, dtype=np.float64)))
+    # The library gives an entry FULL_SIMPLEX unless told otherwise, but a CVaR certificate is
+    # always MDN_WX: its CVaR is taken over the MDN distribution. The certificate decides.
+    cvar = entry.gate_type == "CVAR"
     return SkillEvidence(
         skill_id=entry.skill_id,
         score=score,
@@ -252,10 +270,11 @@ def _skill_evidence(
         gate_type=entry.gate_type,
         admission_margin=float(entry.admission_margin),
         epsilon=float(entry.epsilon),
-        weight_region_type=entry.weight_region_type,
+        weight_region_type=entry.certificate.weight_region_type if cvar else entry.weight_region_type,
         evidence_label=evidence_label,
         provenance=_provenance(entry.certificate),
         weight_region=_weight_region(entry.certificate),
+        cvar_evidence=_cvar_evidence(entry.certificate) if cvar else None,
     )
 
 
@@ -269,6 +288,18 @@ def _weight_region(certificate: Certificate) -> CertifiedWeightRegion | None:
         mdn_alpha=certificate.mdn_alpha,
         wx_support_directions=certificate.wx_support_directions,
         wx_support_values=certificate.wx_support_values,
+    )
+
+
+def _cvar_evidence(certificate: Certificate) -> CvarEvidence:
+    """Copy the evidence a CVAR certificate's value was computed from."""
+
+    return CvarEvidence(
+        cvar_value=float(certificate.cvar_value),
+        cvar_confidence=float(certificate.cvar_confidence),
+        cvar_samples=int(certificate.cvar_samples),
+        cvar_seed=int(certificate.cvar_seed),
+        base_margin=None if certificate.base_margin is None else float(certificate.base_margin),
     )
 
 

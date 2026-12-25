@@ -418,12 +418,12 @@ def _cvar_rule(request: RecommendationRequest) -> str:
     if not any(skill.gate_type == "CVAR" for skill in request.admitted_skills):
         return ""
     return (
-        "CVAR: a CVAR skill in audit_only_certificate_evidence.skills was rejected by its "
-        "base gate, whose own margin is base_margin, and admitted by CVaR alone: cvar_value, "
-        "at least 0, is the average of the lowest cvar_confidence share of its scores over "
-        "cvar_samples weights drawn from the MDN distribution given by mdn_alpha. It is "
-        "certified for that distribution, not for every weighting. Describe it only with "
-        "these values, and do not use them to rank or abstain.\n"
+        "CVAR: a CVAR skill in audit_only_certificate_evidence.skills was admitted by CVaR: "
+        "cvar_value, at least 0, is the average of the lowest cvar_confidence share of its "
+        "scores over cvar_samples weights drawn from the MDN distribution given by mdn_alpha. "
+        "base_margin, when present, is its base gate's own margin: negative when the base gate "
+        "rejected it. It is certified for that distribution, not for every weighting. Describe "
+        "it only with these values, and do not use them to rank or abstain.\n"
     )
 
 

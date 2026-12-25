@@ -256,10 +256,14 @@ def _unsupported_concern(
 
     if concern.code == "CVAR_ONLY_ADMISSION":
         required = {f"{certificate_prefix}.gate_type", f"{certificate_prefix}.cvar_value"}
-        if selected.gate_type != "CVAR" or not required.issubset(refs):
+        evidence = selected.cvar_evidence
+        rejected_by_base = (
+            evidence is not None and evidence.base_margin is not None and evidence.base_margin < 0.0
+        )
+        if selected.gate_type != "CVAR" or not rejected_by_base or not required.issubset(refs):
             return (
-                "CVAR_ONLY_ADMISSION requires a selected skill admitted by CVaR alone and its "
-                "gate_type and cvar_value refs"
+                "CVAR_ONLY_ADMISSION requires a selected skill its base gate rejected and CVaR "
+                "admitted, and its gate_type and cvar_value refs"
             )
         return None
 

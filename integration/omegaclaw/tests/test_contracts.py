@@ -505,12 +505,18 @@ def test_only_a_cvar_skill_carries_cvar_evidence(gate_type):
         pytest.param({"cvar_samples": 5}, "cvar_samples must be at least 10", id="few-samples"),
         pytest.param({"cvar_samples": True}, "cvar_samples must be an integer", id="bool-samples"),
         pytest.param({"cvar_seed": -1}, "cvar_seed must be non-negative", id="negative-seed"),
-        pytest.param({"base_margin": 0.0}, "base_margin must be negative", id="base-gate-passed"),
+        pytest.param({"base_margin": float("inf")}, "base_margin must be finite", id="non-finite-base-margin"),
     ],
 )
 def test_malformed_cvar_evidence_is_refused(changes, message):
     with pytest.raises(ValueError, match=message):
         _cvar_evidence(**changes)
+
+
+@pytest.mark.parametrize("base_margin", [-0.2, 0.0, 0.3])
+def test_cvar_evidence_accepts_a_base_margin_of_any_sign(base_margin):
+    """Negative when the base gate rejected the skill; 0 or more when CVaR alone decided."""
+    assert _cvar_evidence(base_margin=base_margin).to_dict()["base_margin"] == base_margin
 
 
 def test_cvar_evidence_without_a_base_margin_sends_none():
