@@ -1498,6 +1498,48 @@ def test_a_request_without_cvar_checks_gates_and_values_too(sentence, expected):
     assert _codes(f"{RANKING} {sentence}") == expected
 
 
+def _cds_and_pds_request() -> RecommendationRequest:
+    """skill_safety admitted by CDS, skill_efficiency by PDS (epsilon 0.05)."""
+
+    pds_skill = SkillEvidence(
+        **{**_skill("skill_efficiency", 0.2, -0.1, 0.8).__dict__, "gate_type": "PDS", "epsilon": 0.05}
+    )
+    return dataclasses.replace(
+        _request(), risk_budget=RiskBudget(), admitted_skills=(_skill("skill_safety", 0.2, 0.8, -0.1), pds_skill)
+    )
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        # From the stored CVaR replies: an excepted skill read as the subject of "passed CDS".
+        ("All passed CDS except skill_efficiency, which passed PDS.", set()),
+        ("All passed CDS but skill_efficiency, which passed PDS.", set()),
+        ("Every skill except skill_efficiency passed CDS.", set()),
+        ("Both skills passed SubRep certification, skill_efficiency through PDS.", set()),
+        ("All passed CDS except skill_efficiency, which passed CDS.", {"GATE_MISMATCH"}),
+        ("All passed CDS except skill_safety, which passed PDS.", {"GATE_MISMATCH"}),
+        ("skill_efficiency passed CDS.", {"GATE_MISMATCH"}),
+    ],
+)
+def test_a_skill_excepted_from_a_gate_claim_is_not_its_subject(sentence, expected):
+    assert _codes(f"{RANKING} {sentence}", _cds_and_pds_request()) == expected
+
+
+def test_a_cvar_skill_with_no_base_rejection_may_be_said_to_pass_its_base_gate():
+    request = _cvar_request()
+    cvar_skill, other = request.admitted_skills
+    alone = dataclasses.replace(
+        cvar_skill, cvar_evidence=dataclasses.replace(cvar_skill.cvar_evidence, base_margin=None)
+    )
+    decided_alone = dataclasses.replace(request, admitted_skills=(alone, other))
+    sentence = f"{RANKING} skill_safety passed the PDS gate."
+
+    assert _codes(sentence, request) == {"GATE_MISMATCH"}
+    assert _codes(sentence, decided_alone) == set()
+    assert _codes(f"{RANKING} skill_safety was admitted by CDS.", decided_alone) == set()
+
+
 def test_epsilon_and_tail_level_named_in_the_task_context_are_accepted():
     request = dataclasses.replace(_request(), task_context={"pds_epsilon": 0.15, "cvar_tail_level": 0.25})
 

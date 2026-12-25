@@ -1443,28 +1443,50 @@ _TAIL_CLAIM = re.compile(
 )
 
 
+# "all passed CDS except X": the claim is about the others, not about X.
+_EXCEPTED = re.compile(r"\b(?:except(?:\s+for)?|but|other\s+than|apart\s+from|save\s+for)\s+(?:the\s+)?$")
+_QUANTIFIED = re.compile(r"\b(?:all|every|each|both)\b")
+
+
 def _gate_claims(request: RecommendationRequest, text: str) -> list[Finding]:
     """A skill described as admitted by, or certified by, a gate other than its own.
 
-    A CVAR skill was rejected by its base gate (CDS or PDS) and admitted by CVaR alone,
-    so "admitted by PDS" is wrong for it; the base gate's rejection is not checked.
+    A CVAR skill was admitted by CVaR, so "admitted by PDS" is wrong for it while its base
+    gate is known to have rejected it (a negative base_margin). CVaR may also decide alone,
+    so with no base margin, or a non-negative one, its base gate may have passed and a
+    CDS or PDS claim about it is not checked. A claim about all skills ("all passed CDS
+    except X") is about no single skill, and an excepted skill is never its subject.
     """
 
     gates = {skill.skill_id: skill.gate_type for skill in request.admitted_skills}
+    base_rejected = {
+        skill.skill_id
+        for skill in request.admitted_skills
+        if skill.cvar_evidence is not None
+        and skill.cvar_evidence.base_margin is not None
+        and skill.cvar_evidence.base_margin < 0.0
+    }
     ids = _skill_ids(request)
     wrong: dict[str, set[str]] = {}
     for sentence in _SENTENCE_BREAK.split(text):
         clauses = _clauses(sentence)
         mentions = [_mentions(clause, ids) for clause in clauses]
         for index, clause in enumerate(clauses):
+            own = [(at, skill_id) for at, skill_id in mentions[index] if not _EXCEPTED.search(clause[:at])]
             for pattern in _GATE_CLAIMS:
                 for match in _asserted(pattern, clause):
-                    subject = _subject(mentions, index, match.start())
+                    named_before = any(at < match.start() for at, _ in own)
+                    if not named_before and _QUANTIFIED.search(clause[: match.start()]):
+                        continue
+                    subject = _subject([*mentions[:index], own, *mentions[index + 1 :]], index, match.start())
                     if subject is None and len(gates) == 1:
                         subject = next(iter(gates))
                     claimed = _gate_name(match["gate"])
-                    if subject in gates and claimed != gates[subject]:
-                        wrong.setdefault(subject, set()).add(claimed)
+                    if subject not in gates or claimed == gates[subject]:
+                        continue
+                    if gates[subject] == "CVAR" and claimed != "CVAR" and subject not in base_rejected:
+                        continue
+                    wrong.setdefault(subject, set()).add(claimed)
     return [
         _finding(
             "GATE_MISMATCH",

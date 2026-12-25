@@ -210,8 +210,11 @@ finding with a category:
     safety first, so safety dominates" (`OBJECTIVE_ORDER_AS_PRIORITY`). Priority traced
     to the weights, or denied, is accepted;
   - a skill said to be admitted by, or to hold a certificate of, a gate other than its
-    `gate_type` (`GATE_MISMATCH`), such as "admitted by PDS" for a CVaR skill. The base
-    gate's rejection of a CVaR skill ("PDS rejected it") is accepted;
+    `gate_type` (`GATE_MISMATCH`), such as "admitted by PDS" for a CVaR skill whose base
+    gate rejected it (a negative `base_margin`). The base gate's rejection ("PDS rejected
+    it") is accepted, and so is a CDS or PDS claim about a CVaR skill with no negative
+    `base_margin`, since CVaR may decide alone after its base gate passed. A claim about
+    all skills ("all passed CDS except X") is not read as a claim about X;
   - an epsilon, or a CVaR tail level (`cvar_confidence`, α, "the lowest 10%"), that is
     none of the request's values of that kind (`EPSILON_MISMATCH`,
     `TAIL_LEVEL_MISMATCH`). The two are often both 0.1, so a number that is both is
