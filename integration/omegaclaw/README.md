@@ -137,7 +137,9 @@ characters (`MAX_EXPLANATION_CHARS`). The prompt asks for about 1,000
 the live run every over-long answer had been asked for "under 1500". It also asks for
 plain sentences in a fixed order (the decision, why, the runner-up, each exclusion, then
 caveats), with field names kept to `evidence_refs`, and for every delta of the selected
-skill and the runner-up worded as "a safety delta of 0.8". It says so when
+skill and the runner-up worded as "a safety delta of 0.8". When the selected skill was
+admitted by CVaR, it asks for the sentence "<skill> was admitted by CVaR", since most
+live CVaR picks left that out. It says so when
 `certified_alternatives` is empty, since a live answer described alternative conditions
 that did not exist. One invalid response may be retried; all attempts remain in the
 audit record. See [When Omega Fails](#when-omega-fails).

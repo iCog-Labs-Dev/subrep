@@ -434,6 +434,8 @@ def _style_rule(request: RecommendationRequest) -> str:
     Live answers read like the request pasted back ("selected_score 0.82 under selection_rule
     MAX_FINAL_SELECTION_SCORE"), and some retries left the runner-up's deltas out. Skill IDs
     and objective names stay exact, and deltas keep one wording, so the checks can read them.
+    A CVaR pick must be said to be admitted by CVaR (CVAR_ADMISSION_NOT_STATED); live CVaR
+    picks mostly left it out, so the wording is given.
     """
 
     if request.subrep_decision.abstain:
@@ -452,6 +454,9 @@ def _style_rule(request: RecommendationRequest) -> str:
             "this example: a safety delta of 0.8 and an efficiency delta of -0.1, but with the "
             "objective names and values of this request"
         )
+        selected = request.subrep_decision.selected_skill_id
+        if any(skill.skill_id == selected and skill.gate_type == "CVAR" for skill in request.admitted_skills):
+            order += f". Say that {selected} was admitted by CVaR, in these words: {selected} was admitted by CVaR"
     return (
         f"STYLE: Write the explanation for an operator, in plain sentences, in this order: "
         f"{order}. Name skills by their exact IDs and objectives by their exact names, but do not "

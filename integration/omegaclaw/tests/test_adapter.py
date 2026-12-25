@@ -19,6 +19,7 @@ from integration.omegaclaw.contracts import (
     AUDIT_SCHEMA_VERSION,
     CertificateProvenance,
     CertifiedWeightRegion,
+    CvarEvidence,
     EXCLUSION_STAGES,
     INTEGRATION_MODE,
     MAX_EXPLANATION_CHARS,
@@ -1208,6 +1209,27 @@ def test_prompt_asks_for_plain_sentences_in_a_fixed_order_with_every_ranked_delt
     assert "the runner-up, its score and its deltas; each exclusion with its stage" in instructions
     assert "a safety delta of 0.8 and an efficiency delta of -0.1" in instructions
     assert "do not write other request field names" in instructions
+
+
+def test_prompt_asks_a_cvar_pick_to_be_said_to_be_admitted_by_cvar():
+    cvar_pick = _request_with_selected_skill(
+        gate_type="CVAR",
+        admission_margin=0.3,
+        weight_region_type="MDN_WX",
+        weight_region=CertifiedWeightRegion(
+            certification_context=(0.25,),
+            mdn_alpha=(2.0, 6.0),
+            wx_support_directions=((1.0, 0.0), (0.0, 1.0)),
+            wx_support_values=(0.7, 0.6),
+        ),
+        cvar_evidence=CvarEvidence(
+            cvar_value=0.3, cvar_confidence=0.2, cvar_samples=1000, cvar_seed=7, base_margin=-0.2
+        ),
+    )
+    style = _instructions(build_recommendation_prompt(cvar_pick)).split("STYLE:")[1].split("\n")[0]
+
+    assert "in these words: safe_skill was admitted by CVaR." in style
+    assert "admitted by CVaR" not in _instructions(build_recommendation_prompt(_request_with_selected_skill()))
 
 
 def test_prompt_for_an_abstention_asks_for_no_deltas():
