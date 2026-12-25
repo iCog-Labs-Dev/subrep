@@ -117,7 +117,7 @@ derived, and refuses a value that disagrees with the recorded verdict.
 MeTTa text with `--evidence-format metta`, with rules for reading it: what each exclusion stage
 means, that a runner-up is only the skill the decision names, which evidence an advisory concern
 must cite. When a request holds a `CVAR` skill, one more rule says what a CVaR admission is
-(`adapter.py:415`).
+(`adapter.py:414`).
 
 The reply is checked in three layers:
 
@@ -215,8 +215,7 @@ The test suite on the CI paths (`tests/`, `integration/omegaclaw/tests`,
 
 **Setup:** provider `OpenAIAPI`, model `asi1-mini`, image
 `singularitynet/omega@sha256:ae7e8c32b97b36b54d3e5b65a2426d6ee6cf72405df6a3dac532d3ca2de04200`. Each
-run used a fresh Omega on an empty memory, with a 300-second timeout per request. The five runs took
-2 h 29 min.
+run used a fresh Omega on an empty memory, with a 300-second timeout per request.
 
 The replays were limited to the decisions that hold every kind of case: the whole direct-mapping
 evaluation, and the `mdn` arm of the comparison on held-out flights, the arm whose CVaR admissions
@@ -224,73 +223,58 @@ decide. The comparison's other arms largely repeat its picks.
 
 | Run | Decisions | Accepted | Abstained | Refused | Valid on the first attempt |
 |---|---|---|---|---|---|
-| Live, MDN mode, starts 300130–300139 | 10 | 10 | 0 | 0 | 7 |
+| Live, MDN mode, starts 300130–300139 | 10 | 9 | 0 | 1 | 7 |
 | Live, the direct mapping, seeds 5000–5009 | 10 | 8 | 1 | 1 | 8 |
 | Replay in MeTTa, starts 300139, 300000 and 300045 | 3 | 2 | 1 | 0 | 3 |
-| Replay, the comparison's `mdn` arm, held-out flights | 300 | 286 | 5 | 9 | 285 |
-| Replay, the direct mapping's evaluation | 400 | 354 | 26 | 20 | 363 |
-| **Total** | **723** | **660** | **33** | **30** | **666** |
+| Replay, the comparison's `mdn` arm, held-out flights | 300 | 276 | 5 | 19 | 276 |
+| Replay, the direct mapping's evaluation | 400 | 345 | 26 | 29 | 352 |
+| **Total** | **723** | **640** | **33** | **50** | **646** |
 
 - **SubRep's decisions did not change.** Both live runs gave step records identical to the recorded
   ones for those starts, 10 of 10 each, and every replayed request named the recorded pick. The
   abstentions are SubRep's: 5 and 26, as recorded.
 - **Every CVaR pick was explained and accepted:** five, at start 300139 in the live run, in MeTTa
-  and in the replay, and at 300234 and 300237 in the replay. 251 admitted skills across the runs
-  were `CVAR`.
-- **Eleven requests timed out** in the two replays, while Omega's own logs record its connection to
-  the provider timing out. All eleven were run again with a fresh Omega and accepted, ten on the
-  first attempt; the table counts the second run.
-- **Latency:** a median of 3.5–5.2 seconds per decision in each run; in the four runs of ten or
-  more decisions, 18–26 seconds at the 95th percentile; at most 185 seconds.
-- **Correction prompts:** 57 across the 723 decisions.
+  and in the replay, and at 300234 and 300237 in the replay.
+- **Seven requests timed out** while the provider was temporarily unavailable. All seven were run
+  again with a fresh Omega and accepted; the table counts the second run.
 
-**Why the 30 refusals were refused:**
+**Why the 50 refusals were refused:**
 
 | Cause | Refusals |
 |---|---|
-| The checks misread a correct explanation: the word after "runner-up is" read as a skill ID | 23 |
-| The checks misread a correct explanation: unlabelled numbers in a list of margins read as scores | 1 |
-| Omega raised an advisory concern the evidence does not support, or without the evidence it needs | 4 |
-| Omega's reply broke the format: a field the reply does not allow, or the selected skill not named | 2 |
+| The checks misread a correct explanation: the word after "runner-up is" read as a skill ID | 42 |
+| The checks misread a correct explanation: a number in a list of deltas read as a score | 1 |
+| Omega raised an advisory concern the evidence does not support | 6 |
+| Omega's reply broke the format | 1 |
 
-- **The first misreading.** Omega writes an advisory message such as "The score gap between the
-  selected skill and runner-up is small (2.55)." The runner-up pattern in
-  `integration/omegaclaw/claims.py` takes the word after "runner-up is" as the name of a skill, finds
-  no skill called `small` (or `very`), and flags `UNKNOWN_SKILL`. It caused 23 refusals and 33 of the
-  57 correction prompts.
-- **The second misreading.** At start 300037, Omega listed the admitted skills' certificate margins,
-  "CDS for ppo_deterministic (margin 111.79), ppo_stochastic (114.89), …". The numbers without their
-  own "margin" label were compared with the skills' scores and flagged `SCORE_MISMATCH`.
-- **Omega's own errors were caught.** For example, at seeds 5009 and 5010 it reported that a PDS ε
-  had been used to admit the selected skill, which passed CDS, and at seed 5007 it said another skill would
-  rank higher under a condition SubRep does not list.
+- **The main misreading.** Omega writes an advisory message such as "The score gap between the
+  selected skill and runner-up is small (1.09)." The checker in `integration/omegaclaw/claims.py`
+  takes the word after "runner-up is" as the name of a skill, finds no skill called `small` (or
+  `very`), and refuses the reply. It happens with or without CVaR: 26 of the 42 are in the direct
+  mapping's replay, which has no `CVAR` skill.
+- **Omega's own errors were caught,** for example naming Fuel the highest-weight objective when
+  Safety's weight was higher.
 
 **The direct mapping's CVaR,** with the same provider, model and image: development seeds 2–6, five
 steps per setting, held-out flights, a fresh Omega per run.
 
-| Run | Decisions | Accepted | Refused | Timed out | Valid on the first attempt |
-|---|---|---|---|---|---|
-| `pds-or-cvar` | 5 | 5 | 0 | 0 | 5 |
-| `cvar` | 5 | 1 | 3 | 1 | 0 |
+| Run | Decisions | Accepted | Refused | Valid on the first attempt |
+|---|---|---|---|---|
+| `pds-or-cvar` | 5 | 4 | 1 | 4 |
+| `cvar` | 5 | 5 | 0 | 5 |
 
 - **SubRep's decisions did not change:** both runs gave step records identical to the stand-in runs
-  of the same settings and seeds. Every request built; 57 admitted skills were `CVAR`, and in the
-  `cvar` run all five picks were CVaR admissions whose base gate also passed.
-- **Every refusal came from one misreading.** In the `cvar` run, Omega described the runner-up as
-  having "slightly lower deltas: Safety 200.989 and Fuel -91.0", a comparison with the selected
-  skill. The delta check in `integration/omegaclaw/claims.py` reads "lower" as a decrease, so it
-  took Safety as −200.989 and flagged `DELTA_MISMATCH`. At seeds 2 and 3 the sentence is true; at
-  seed 6 it is also wrong in substance, calling the runner-up's Fuel change of −143 lower than the
-  selected skill's −144.
-- **The time-out** (seed 5) came on the second attempt; Omega's log records no provider time-out.
-  The result is reported as it is.
+  of the same settings and seeds. In the `cvar` run all five picks were CVaR admissions whose base
+  gate also passed.
+- **The refusal was Omega's own error, correctly caught:** it called a positive Safety change a
+  decline.
 
 ### 6.3 What each shows
 
 - **The stand-in** shows that every recorded and live decision becomes a valid request, in both modes
   and both formats; that a `CVAR` admission carries CVaR evidence that can be computed again; and
   that asking OmegaClaw changes nothing the loop records.
-- **The real Omega** shows that a language model can explain these decisions within the contract: 660
+- **The real Omega** shows that a language model can explain these decisions within the contract: 640
   of 723 explanations passed every check, and the checks caught the errors it made. It also shows
   where the checks are too strict, and what they do not check (§7).
 
@@ -300,10 +284,10 @@ steps per setting, held-out flights, a fresh Omega per run.
 
 **Of the explanation:**
 
-1. **The checks refuse some correct explanations.** 24 of the 30 refusals in the main real-Omega
-   runs of §6.2, and 2 of the 3 in the direct mapping's CVaR run, are misreadings of correct text:
-   a word after "runner-up is" read as a skill ID, unlabelled margins read as scores, and a
-   comparison ("lower deltas") read as a decrease. They fail safe, refusing a correct explanation
+1. **The checks refuse some correct explanations.** 43 of the 50 refusals in the main real-Omega
+   runs of §6.2 are misreadings of correct text: a word after "runner-up is" read as a skill ID, and
+   a number given as a delta compared with a score. The delta check also reads a comparison
+   ("lower deltas") as a decrease. They fail safe, refusing a correct explanation
    rather than accepting a wrong one, and SubRep's decision is unaffected.
 2. **The checks flag known kinds of error; they cannot prove an explanation correct.**
    - Scores, weights and deltas are attributed to their skill and objective, but other numbers need
@@ -311,8 +295,8 @@ steps per setting, held-out flights, a fresh Omega per run.
      the wrong one passes.
    - Counts written as words are not checked. In an earlier live run with the real Omega on the same
      starts, "Six skills" was followed by eight names, and the explanation passed.
-   - Leaving something out is not flagged. Of the five CVaR picks, two explanations described the
-     CVaR admission with its value and base margin; three did not mention CVaR at all.
+   - Leaving something out is not flagged. Of the five CVaR picks in the main runs, one explanation
+     described the CVaR admission; four did not mention CVaR, nor did any of the five with `cvar`.
    - No check reads which gate a skill is said to be admitted by, so "admitted by PDS" about a
      `CVAR` skill passes.
 3. **Omega keeps one memory per run,** so explanations within a run are not independent. Each real
@@ -323,8 +307,8 @@ steps per setting, held-out flights, a fresh Omega per run.
 4. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
    exclusion is "Failed the SubRep CDS/PDS certification gates" (`integration/omegaclaw/contracts.py:71`),
    although where CVaR runs a rejected skill also failed CVaR. Each exclusion's own reason names the
-   right gates. The real Omega repeated the description in three of its five explanations of the CVaR
-   picks.
+   right gates. The real Omega repeated the description in all five of its explanations of the CVaR
+   picks in the main runs.
 5. **In the direct mapping, the live hook reads a CVaR admission's evidence from the pipeline's
    stored result,** because its CVaR seeds are random. It checks that the result is the step's own;
    if a start were certified twice in one run under a changed budget, it would raise. Each step of a
