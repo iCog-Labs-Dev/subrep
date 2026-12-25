@@ -1663,6 +1663,11 @@ CVAR_ADMISSIONS = [
     pytest.param("PDS rejected skill_safety, and CVaR admitted it.", False, id="it-in-the-next-clause"),
     pytest.param("", True, id="not-mentioned"),
     pytest.param("CVaR is a risk measure.", True, id="cvar-named-without-an-admission"),
+    # From the stored CVaR replies: the gate-failure wording names CVaR in most explanations.
+    pytest.param(
+        "rejected_candidate failed the SubRep certification gates (CDS, PDS or CVaR), so it holds no certificate.",
+        True, id="gate-failure-wording",
+    ),
     pytest.param("skill_safety was not admitted by CVaR.", True, id="negated"),
     pytest.param("skill_efficiency was admitted by CVaR.", True, id="another-skill"),
     pytest.param("skill_safety ranks first. skill_efficiency was admitted by CVaR.", True, id="another-skill-named-last"),

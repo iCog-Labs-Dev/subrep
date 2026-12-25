@@ -556,7 +556,7 @@ def test_metamo_weights_quoted_as_the_scored_weights_are_flagged():
     assert abs(scored - metamo) > 0.01
     decision = request.subrep_decision
     gates = {s.skill_id: s.gate_type for s in request.admitted_skills}
-    cvar = " It was admitted by CVaR after its base gate rejected it." if gates[step["selected"]] == "CVAR" else ""
+    cvar = " It was admitted by CVaR." if gates[step["selected"]] == "CVAR" else ""
     selected = f"SubRep selected {step['selected']}.{cvar}" + _deltas_text(
         request, *filter(None, (decision.selected_skill_id, decision.runner_up_skill_id))
     )

@@ -1577,7 +1577,7 @@ _SELECTED_SKILL = re.compile(r"\b(?:selected|chosen|recommended|picked)\s+skill\
 
 
 def _cvar_admission_omitted(request: RecommendationRequest, text: str) -> list[Finding]:
-    """A selected skill admitted by CVaR alone must be said to be, since its base gate failed.
+    """A selected skill admitted by CVaR must be said to be, since CVaR admitted it.
 
     Naming CVaR is not enough ("CVaR is a risk measure"): the explanation must say, with
     admission wording, that the selected skill was admitted by CVaR. A claim with no skill
@@ -1610,8 +1610,7 @@ def _cvar_admission_omitted(request: RecommendationRequest, text: str) -> list[F
     return [
         _finding(
             "CVAR_ADMISSION_NOT_STATED",
-            f"explanation does not say that {decision.selected_skill_id!r} was admitted by CVaR "
-            "after its base gate rejected it",
+            f"explanation does not say that {decision.selected_skill_id!r} was admitted by CVaR",
         )
     ]
 

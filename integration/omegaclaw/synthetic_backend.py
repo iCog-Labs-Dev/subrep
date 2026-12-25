@@ -62,7 +62,7 @@ class SyntheticOmegaBackend:
             )
         skills = request["explanation_evidence"]["skills"]
         if request["audit_only_certificate_evidence"]["skills"][selected_id]["gate_type"] == "CVAR":
-            explanation += f" {selected_id} was admitted by CVaR after its base gate rejected it."
+            explanation += f" {selected_id} was admitted by CVaR."
         explanation += "".join(
             _describe_deltas(skill_id, skills[skill_id]["objective_deltas"])
             for skill_id in (selected_id, runner_id)

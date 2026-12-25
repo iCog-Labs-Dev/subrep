@@ -229,7 +229,7 @@ finding with a category:
     count.
 - The explanation must also be complete: it gives every objective delta of the selected
   skill and of the runner-up (`MISSING_SKILL_DELTAS`), and says that a selected skill
-  admitted by CVaR alone was (`CVAR_ADMISSION_NOT_STATED`). Naming CVaR is not enough:
+  admitted by CVaR was (`CVAR_ADMISSION_NOT_STATED`). Naming CVaR is not enough:
   a sentence must say, with admission wording such as "admitted by CVaR" or "passed the
   CVaR gate", that the selected skill was admitted by it. Advisory-concern messages
   are not held to this.
