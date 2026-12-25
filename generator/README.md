@@ -21,26 +21,53 @@ The skill generator is a supervised rollout-outcome model.
 | `losses.py` | Weighted MSE loss for payoff and motives |
 | `train_generator.py` | Trains from `--data-dir` (default `data/raw`) and writes `models/generator.pt` |
 
-### Quickstart (mixed candidate training)
+### SkillGenerator workflow
 
-**Note:** The Generator is trained on a "mixed candidate set" (PPO variants, fixed engines, and random policies) to match the actual candidates encountered by the SubRep admission pipeline. The generator remains purely a **prediction pre-filter**. Final skill admission always requires a measured real-world execution.
+Train on `data/raw`, which contains rollouts from the deterministic PPO pilot.
+The generator is a supervised prediction pre-filter; final admission still
+requires a measured policy execution. 
 
-To reproduce or update the trained model (`models/generator.pt`):
+```bash
+python -m data_collector.collect --episodes 7000 --save-dir data/raw --seed 42
+python -m generator.train_generator --data-dir data/raw --output models/generator.pt
+python -m generator.evaluate_generator_mse --model-path models/generator.pt --data-dir data/raw
+python -m generator.compare_dataset_sizes --data-dir data/raw --sizes 1000 3000 5250 --epochs 80 --patience 10
+```
 
-1. **Collect Mixed Data:**
+The dataset-size comparison reuses one validation and test set for every model,
+compares each model with the mean predictor from its own training subset, and
+writes the JSON/Markdown reports to `demo/artifacts/` and plots to
+`plots/dataset_size_comparison/`. See
+`docs/GENERATOR_TRAINING_PIPELINE.md` for split and output details.
+
+The separate candidate-set evaluator uses multi-policy held-out outcomes; it is
+not the `SkillGenerator` MSE evaluator. It reads every `.npz` in the evaluation
+directory, so the three runs in *Candidate-Set Data Collection → Recommended
+held-out collection* are evaluated together:
+
 ```bash
-   python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
+python -m generator.evaluate_generator_report --model-path models/generator.pt --eval-dir data/mdn_candidate_sets_eval
 ```
-2. **Train Generator:**
+## Multi-policy SkillGenerator workflow
+
+The policy-conditioned extension is separate from the single-policy `SkillGenerator` and MDN workflows documented. It trains from complete nine-policy starting contexts in `data/raw_mixed`; predictions do not replace measured CDS or PDS admission.
+
 ```bash
-   python -m generator.train_generator --data-dir data/raw_mixed --output models/generator.pt
+python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
+python -m generator.multi_policy_pipeline train --data-dir data/raw_mixed --epochs 50
+python -m generator.multi_policy_pipeline evaluate --data-dir data/raw_mixed
+python -m generator.multi_policy_pipeline sizes --data-dir data/raw_mixed --sizes 100 300 500 --epochs 50
+python -m generator.tune_motive_weights --data-dir data/raw_mixed --fixed-top-k 3 --grid-step 0.1
+python -m generator.evaluate_candidate_filter --data-dir data/raw_mixed --k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
+python -m generator.evaluate_generator_report --multi-policy --data-dir data/raw_mixed
+python -u -m data_collector.run_filtered_candidates --model-path models/multi_policy_generator.pt --pilot-checkpoint models/pilot_ppo.pt --contexts 20 --top-k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
 ```
-3. **Evaluate Predictions:**
-```bash
-   python -m generator.evaluate_generator_mse --model-path models/generator.pt --data-dirs data/raw data/raw_mixed
-```
-The generator predicts collected rollout totals. It is not a bootstrapped TD
-learner in the current implementation.
+
+`train` creates a context-disjoint split and saves `models/multi_policy_generator.pt`, `models/observation_only_baseline.pt`, and `data/mixed_split_manifest.json`. `evaluate` compares the conditioned model, observation-only model, and per-policy training means on held-out test contexts, writing `reports/multi_policy/prediction_metrics.json` with overall and per-policy MAE/MSE. `sizes` varies complete training-context counts while holding validation and test fixed, writing `reports/multi_policy/dataset_size_metrics.json`. `tune_motive_weights` is an optional validation-only experiment that writes `reports/multi_policy/motive_weights.json`.
+
+Both offline and live filtering require exactly one weight source: `--equal-weights` or `--ranking-config reports/multi_policy/motive_weights.json`. Offline filtering compares top-K selection against random, fixed-order, and full-budget candidates using recorded outcomes. Live filtering executes only selected candidates, measures an idle baseline, and writes `reports/multi_policy/live_filter.json`. In both modes, final CDS/PDS admission uses measured rollouts rather than generator predictions.
+
+For the full argument reference, commands, outputs, and caveats, see [`docs/MULTI_POLICY_GENERATOR.md`](../docs/MULTI_POLICY_GENERATOR.md)
 
 ## MDN Model Contract
 
@@ -144,9 +171,9 @@ shared context and multiple candidate policy outcomes from that same reset seed.
 Recommended training collection:
 
 ```bash
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 42 --prefix seed42
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 10042 --prefix seed10042
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 20042 --prefix seed20042
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 11000 --prefix seed11000
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 12000 --prefix seed12000
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets --seed 13000 --prefix seed13000
 ```
 
 This gives 3,000 contexts and 21,000 candidate outcomes with the default seven
@@ -155,14 +182,15 @@ candidate policies.
 Recommended held-out collection:
 
 ```bash
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 30042 --prefix seed30042
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 40042 --prefix seed40042
-python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 50042 --prefix seed50042
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 8000 --prefix seed8000
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 9000 --prefix seed9000
+python -m data_collector.collect_candidate_sets --contexts 1000 --save-dir data/mdn_candidate_sets_eval --seed 10000 --prefix seed10000
 ```
 
-These ranges are intentionally separated. Do not use consecutive base seeds for
-multi-context collections: each run uses `base_seed + context_index`, so
-consecutive bases create almost entirely overlapping context seeds.
+These runs produce context-seed ranges 8001-9000, 9001-10000, and 10001-11000.
+They do not overlap the SkillGenerator training range 42-2041. Each context seed
+is `base_seed + context_index` for indices 1-1000. The report checks evaluation
+seeds against every training record before producing results.
 
 ## Train the MDN
 

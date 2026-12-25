@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,8 +10,16 @@ import torch
 from data_collector.collect_candidate_sets import (
     PpoThenSideTradeoff,
     PpoNoisyActions,
+    parse_args as parse_candidate_set_args,
 )
-from data_collector.collect_mixed_generator_data import MixedGeneratorDataCollector
+from data_collector.collect_mixed_generator_data import (
+    MixedGeneratorDataCollector,
+    parse_args as parse_mixed_args,
+)
+from data_collector.collect_probability_aware_runtime_logs import (
+    ProbabilityAwareRuntimeLogCollector,
+    parse_args as parse_probability_aware_args,
+)
 from generator.train_generator import SkillDataset
 
 
@@ -26,6 +35,24 @@ class MockPilot:
     """A tiny mock just to test stateful policy resets without loading heavy models."""
     def predict(self, obs, deterministic=True, return_probability=True):
         return 0, 1.0
+
+
+def test_lunar_lander_collectors_default_to_full_environment_horizon(monkeypatch):
+    parsers = (
+        parse_candidate_set_args,
+        parse_mixed_args,
+        parse_probability_aware_args,
+    )
+    for parse_args in parsers:
+        monkeypatch.setattr(sys, "argv", ["collector"])
+        args = parse_args()
+        assert args.max_steps is None
+        assert args.gamma == 0.99
+
+        monkeypatch.setattr(sys, "argv", ["collector", "--max-steps", "17"])
+        args = parse_args()
+        assert args.max_steps == 17
+        assert isinstance(args.max_steps, int)
 
 
 def test_mixed_collector_creates_valid_npz_records(mixed_data_dir):
@@ -47,6 +74,12 @@ def test_mixed_collector_creates_valid_npz_records(mixed_data_dir):
         assert "motives" in data
         assert "skill_id" in data
         assert "terminated" in data
+        assert "checkpoint_sha256" in data
+        assert "gamma" in data
+        assert "max_steps" in data
+        assert len(str(data["checkpoint_sha256"].item())) == 64
+        assert float(data["gamma"].item()) == pytest.approx(0.99)
+        assert int(data["max_steps"].item()) == -1
         
         assert data["obs"].shape == (8,)
         assert data["motives"].shape == (2,)
@@ -122,3 +155,24 @@ def test_train_generator_loads_mixed_records(mixed_data_dir):
     assert obs.shape == (8,)
     assert payoff.shape == (1,)
     assert motives.shape == (2,)
+
+
+def test_multi_policy_raw_mixed_loader_requires_fresh_context_metadata(tmp_path):
+    from generator.multi_policy_data import load_records
+    from generator.policy_registry import POLICY_NAMES
+    data_dir = tmp_path / 'raw_mixed'
+    data_dir.mkdir()
+    name = POLICY_NAMES[0]
+    path = data_dir / 'sample.npz'
+    np.savez(path, obs=np.zeros(8, dtype=np.float32), payoff=1.,
+             motives=np.array([0., -1.], dtype=np.float32), skill_id=name)
+    with pytest.raises(ValueError, match='context_seed'):
+        load_records(str(data_dir))
+    np.savez(path, obs=np.zeros(8, dtype=np.float32), payoff=1.,
+             motives=np.array([0., -1.], dtype=np.float32), skill_id=name,
+             context_seed=42, checkpoint_sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", gamma=0.99,
+             max_steps=-1)
+    rows = load_records(str(data_dir))
+    assert rows[0]['context_id'] == 'seed:42'
+    assert rows[0]['policy_id'] == 0
+    assert rows[0]['motives'][1] == -1.  # Preserve measured fuel sign.

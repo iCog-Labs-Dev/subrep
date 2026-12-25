@@ -430,7 +430,39 @@ the source before mapping a new environment.
 - **Architecture:** 2-head MLP
 - **Input:** state vector `(8,)`
 - **Outputs:** scalar payoff `(1,)`, motive vector `(2,)`
-- **Training:** supervised MSE on collected rollout payoff/motive totals
+- **Training data:** single-policy rollouts (`data/raw`), split into train
+  (75%), validation (12.5%), and test (12.5%) sets; the split
+  assignment is persisted to `data/generator_split_manifest.json`
+- **Training:** supervised MSE on the train split only; validation loss
+  drives model selection and early stopping; the best-validation checkpoint
+  is saved, with mid-training checkpoints written as new bests are found
+- **Evaluation:** MSE on the held-out test split (`evaluate_generator_mse.py`);
+  certification-focused metrics — admission rate, rejection reasons,
+  payoff/motive improvement over baseline, and comparison against the
+  non-neural candidate policies — on held-out seeds
+  (`evaluate_generator_report.py`)
+
+## Multi-policy Neural Generator
+
+The policy-conditioned generator predicts payoff, Safety, and Fuel for each of the nine existing candidate policies from a shared observation and policy ID. The original single-policy generator and MDN workflows above remain unchanged. Prediction ranks candidates; **only measured rollouts** are passed to the existing CDS/PDS certification gates.
+
+Run from the repository root, after installing the project dependencies and preparing `models/pilot_ppo.pt`:
+
+```bash
+python -m data_collector.collect_mixed_generator_data --episodes 1000 --save-dir data/raw_mixed --seed 42
+python -m generator.multi_policy_pipeline train --data-dir data/raw_mixed --epochs 50
+python -m generator.multi_policy_pipeline evaluate --data-dir data/raw_mixed
+python -m generator.multi_policy_pipeline sizes --data-dir data/raw_mixed --sizes 100 300 500 --epochs 50
+python -m generator.tune_motive_weights --data-dir data/raw_mixed --fixed-top-k 3 --grid-step 0.1
+python -m generator.evaluate_candidate_filter --data-dir data/raw_mixed --k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
+python -m generator.evaluate_generator_report --multi-policy --data-dir data/raw_mixed
+python -u -m data_collector.run_filtered_candidates --model-path models/multi_policy_generator.pt --pilot-checkpoint models/pilot_ppo.pt --contexts 20 --top-k 3 --baseline-episodes 20 --ranking-config reports/multi_policy/motive_weights.json
+```
+
+The collection command writes nine `.npz` policy outcomes per context to `data/raw_mixed/`. Training writes `models/multi_policy_generator.pt`, `models/observation_only_baseline.pt`, and the context-level `data/mixed_split_manifest.json`; evaluation writes `reports/multi_policy/prediction_metrics.json`; size comparisons write `reports/multi_policy/dataset_size_metrics.json`; held-out generator evaluation writes `reports/multi_policy/generator_evaluation_report.json`; optional weight tuning writes `reports/multi_policy/motive_weights.json`; offline filtering writes `reports/multi_policy/filter_metrics.json` and `reports/multi_policy/results_summary.md`; live filtering writes `reports/multi_policy/live_filter.json`.
+
+Offline and live filtering require exactly one weight source. Replace `--equal-weights` with `--ranking-config reports/multi_policy/motive_weights.json` to use validation-tuned weights. Supplying neither option or both options is an argument error.
+See [multi-policy commands and outputs](docs/MULTI_POLICY_GENERATOR.md) for argument details, direct-entry-point alternatives, and interpretation.
 
 ### MDN
 
@@ -458,6 +490,84 @@ weights at every training step and at inference — no penalty term or coefficie
 The construction is permutation-equivariant, so no objective is privileged by its index, and
 `slack_floor` prevents `W_x` collapsing to a single point.
 
+### MDN training order
+
+Candidate-set and probability-aware log workflows train auxiliary features first,
+restore the selected auxiliary checkpoint, and train alpha with the other
+parameters frozen. The final policy checkpoint preserves normalization metadata.
+The candidate-set `--legacy-policy-first` option retains the previous workflow
+for reproduction. See [training-order notes](docs/MDN_TRAINING_ORDER.md).
+
+### Optional outcome-based alpha training
+
+`python -m generator.train_mdn_alpha --help` trains only alpha from a finalized
+auxiliary/support checkpoint using measured candidate outcomes and explicit
+utility weights. It reports fixed-priority baselines and preserves frozen heads.
+See [data contract, portable commands, and limitations](docs/MDN_ALPHA_TRAINING.md).
+
+### Optional margin-based support-head training
+
+`python -m generator.train_mdn_margin_support --help` describes the
+**environment-independent** offline trainer. Users supply their own measured
+candidate outcomes and a dimension-compatible base MDN checkpoint. No simulator
+or environment-specific imports are required by the trainer. The existing
+architecture and exact CDS/PDS gates remain unchanged.
+
+Each `.npz` file represents one starting-context rollout and contains:
+
+- `context`: finite numeric vector `(D,)`.
+- `candidate_skill_ids`: distinct string IDs `(K,)`, including the baseline.
+- `candidate_payoffs`: finite cumulative scalar payoffs `(K,)`.
+- `candidate_motives`: finite cumulative motive returns `(K,M)`, with M >= 2.
+
+All outcomes must be measured from that same starting context using consistent
+horizons, discounts, and objective order. Higher values must mean better outcomes
+(negate costs). The same candidates in the same order are currently required
+across files. At least ten distinct context groups are required. Repeated observations (rounded
+to four decimals) stay together in one split; all their outcomes are retained.
+Training weights rollout records equally, so contexts with more repeats have
+more influence. Optional metadata
+`env_id`, `gamma`, and `objective_names` must be consistent across files. Legacy
+files without these fields are accepted; their semantics are the collector's
+responsibility. If `values_are_raw` is supplied it must be true. The existing
+MO-LunarLander candidate collector emits the required fields, with `noop` as an
+available baseline. No Safety objective or environment is assumed.
+
+The trainer subtracts the explicitly named baseline separately from payoffs and
+motives. Optional `--scales-file` JSON contains positive `divisors` of length M;
+without it motive scales are identity. `--payoff-scale` independently scales
+payoff improvements (default 1). Scales must be fitted before final evaluation
+and then frozen; no automatic coordinate is used as payoff.
+
+Example after collecting MO-LunarLander candidate data and training a compatible
+base MDN:
+
+```bash
+python -m generator.train_mdn_margin_support \
+  --data-dir data/my_candidates \
+  --baseline-candidate-id noop \
+  --base-checkpoint models/my_auxiliary.pth \
+  --output-dir data/my_margin_run \
+  --eligibility feasible --epsilon 0.2 --regularization 0.1 --epochs 500
+```
+
+Eligibility is explicit: `all` uses every non-baseline candidate; `feasible`
+(default) uses candidates whose recorded payoff/motives could pass at some
+simplex weight; `positive-payoff` further requires positive payoff improvement.
+Hinge penalties are averaged within records, then across eligible records.
+The anchor `regularization * mean((1-caps)^2)` discourages gratuitous shrinking.
+The default 0.1 is a development choice, not a validated optimum or semantic
+guarantee. Only support-head parameters are optimized. Epsilon zero uses the CDS
+margin; positive epsilon uses existing PDS-epsilon, not draft coverage-PDS.
+The solver is exact for capped simplices and differentiable almost everywhere.
+
+A seeded context-disjoint 70/15/15 split selects the validation-best checkpoint,
+including the initial model. Data, base checkpoint and optional scales hashes
+are recorded. If the base MDN saw these contexts, this is only a head-fitting
+split, not independent end-to-end evaluation. Always certify predicted regions
+with the exact gates on fresh contexts. Existing target-regression training
+remains available. This method is a documented adaptation of the draft.
+
 ### Certification
 
 - **CDS:** Cone-Dominant Subtask, universal-benefit admission
@@ -479,12 +589,14 @@ Vertex enumeration was retired because its cost grows combinatorially with M.
 ## Documentation
 
 - `generator/README.md`: skill-generator and MDN training/evaluation
+- `docs/GENERATOR_TRAINING_PIPELINE.md`: skill-generator train/val/test pipeline, exact commands, and file outputs
 - `data/README.md`: rollout and candidate-set data schemas
 - `docs/CERTIFICATE_STORAGE.md`: certificate schema and MeTTa atom format
 - `docs/ZERO_SHOT_PROTOCOL.md`: full-simplex and MDN_WX reuse protocol
 - `docs/INTEGRATION_REPORT.md`: integration and validation report
 - `docs/METTA_INTEGRATION.md`: MeTTa and Hyperon integration notes
 - `docs/IPS_DR_LOGGED_TRAINING.md`: probability-aware logged-data workflow for IPS/DR checkpoints
+- `docs/MULTI_POLICY_GENERATOR.md`:  policy conditioned skill-generator train/val/test pipeline, exact commands, and file outputs
 - `docs/subrep_metamo_integration.md`: the MetaMo → SubRep coupling (`bridge/`), and its MO-LunarLander loop
 - `docs/lunar_lander_adaptive_evaluation.md`: frozen, held-out evaluation of adaptive against fixed MetaMo settings on MO-LunarLander
 - [MeTTa Python Integration Guide](https://metta-lang.dev/docs/learn/tutorials/python_use/metta_python_basics.html)
@@ -495,6 +607,6 @@ Vertex enumeration was retired because its cost grows combinatorially with M.
 - Exercise the MDN on a testbed with more than two objectives. The support head, certification chain,
   certificate schema and MeTTa storage are all correct at any `M >= 2`, but MO-LunarLander only
   provides `[Safety, Fuel]`, so M > 2 is currently covered by tests rather than by a live environment.
-- Add MetaMo integration for dynamic weight management and risk budgets.
+- Extend the existing MetaMo integration to additional environments and use cases.
 - Explore cross-paradigm skill sources through logic macros and evolutionary programs.
 - Expand benchmark comparisons against MORL baselines.

@@ -73,6 +73,7 @@ def load_mdn_checkpoint(
     model.load_state_dict(state)
     model.to(torch.device(map_location))
     model.eval()
+    model.alpha_training_protected = bool(isinstance(checkpoint, dict) and checkpoint.get("training_protection", {}).get("freeze_trunk"))
     return model
 
 

@@ -48,3 +48,10 @@ data/safety_gymnasium_library_seed44_lagrangian.json
 data/certificates.metta
 demo/artifacts/*
 data/raw_mixed/
+
+# Additional generated training outputs
+.venv39
+data/dataset_size_comparison_rollouts
+data/generator_split_manifest.json
+data/mixed_split_manifest.json
+reports/*
