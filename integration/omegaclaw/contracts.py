@@ -68,7 +68,7 @@ EXCLUSION_REASONS: Mapping[str, ExclusionReason] = MappingProxyType(
     {
         "GATE_FAILED": ExclusionReason(
             CERTIFICATION_STAGE,
-            "Failed the SubRep certification gates (CDS, PDS or CVaR), so it holds no certificate.",
+            "Failed the configured SubRep admission checks, so it holds no certificate.",
         ),
         "LIBRARY_REVERIFICATION_FAILED": ExclusionReason(
             CERTIFICATION_STAGE,
