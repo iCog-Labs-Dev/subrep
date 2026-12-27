@@ -247,10 +247,10 @@ decide. The comparison's other arms largely repeat its picks.
 | Omega raised an advisory concern the evidence does not support | 6 |
 | Omega's reply broke the format | 1 |
 
-- **The main misreading.** Omega writes an advisory message such as "The score gap between the
+- **The main misreading.** Omega wrote advisory messages such as "The score gap between the
   selected skill and runner-up is small (1.09)." The checker in `integration/omegaclaw/claims.py`
-  takes the word after "runner-up is" as the name of a skill, finds no skill called `small` (or
-  `very`), and refuses the reply. It happens with or without CVaR: 26 of the 42 are in the direct
+  took the word after "runner-up is" as the name of a skill, found no skill called `small` (or
+  `very`), and refused the reply. It happened with or without CVaR: 26 of the 42 are in the direct
   mapping's replay, which has no `CVAR` skill.
 - **Omega's own errors were caught,** for example naming Fuel the highest-weight objective when
   Safety's weight was higher.
@@ -284,37 +284,31 @@ steps per setting, held-out flights, a fresh Omega per run.
 
 **Of the explanation:**
 
-1. **The checks refuse some correct explanations.** 43 of the 50 refusals in the main real-Omega
-   runs of §6.2 are misreadings of correct text: a word after "runner-up is" read as a skill ID, and
-   a number given as a delta compared with a score. The delta check also reads a comparison
-   ("lower deltas") as a decrease. They fail safe, refusing a correct explanation
-   rather than accepting a wrong one, and SubRep's decision is unaffected.
+1. **The checks can refuse a correct explanation** worded in a way they misread. They fail safe,
+   refusing it rather than accepting a wrong one, and SubRep's decision is unaffected.
 2. **The checks flag known kinds of error; they cannot prove an explanation correct.**
-   - Scores, weights and deltas are attributed to their skill and objective, but other numbers need
-     only appear in the request: at MetaMo's neutral state ε and α are both 0.1, so a 0.1 quoted for
-     the wrong one passes.
-   - Counts written as words are not checked. In an earlier live run with the real Omega on the same
-     starts, "Six skills" was followed by eight names, and the explanation passed.
-   - Leaving something out is not flagged. Of the five CVaR picks in the main runs, one explanation
-     described the CVaR admission; four did not mention CVaR, nor did any of the five with `cvar`.
-   - No check reads which gate a skill is said to be admitted by, so "admitted by PDS" about a
-     `CVAR` skill passes.
+   - Scores, weights, deltas and gates are attributed to their skill and objective, and ε and α are
+     compared with the request's values of each, but other numbers need only appear in the
+     request: an admission margin, a Δr or a risk-budget value quoted for the wrong field passes. At
+     MetaMo's neutral state ε and α are both 0.1, so a 0.1 quoted for the wrong one passes too.
+   - Most omissions pass. Only the objective deltas of the selected skill and the runner-up, and a
+     CVaR admission of the selected skill, are required; an explanation that leaves out an
+     exclusion or the main reason for the selection is not flagged.
+   - Claims are read only in the wordings the checks know: a gate only from admission wording
+     ("admitted by", "passed"), ε and α only next to their names, and a comparison of the selected
+     skill and the runner-up only as a "higher" or "lower" delta of an objective. A wrong statement
+     worded another way passes.
 3. **Omega keeps one memory per run,** so explanations within a run are not independent. Each real
    run in §6.2 started on an empty memory.
 
 **Of the CVaR evidence:**
 
-4. **The rejection wording names CDS and PDS only.** The package's description of a `GATE_FAILED`
-   exclusion is "Failed the SubRep CDS/PDS certification gates" (`integration/omegaclaw/contracts.py:71`),
-   although where CVaR runs a rejected skill also failed CVaR. Each exclusion's own reason names the
-   right gates. The real Omega repeated the description in all five of its explanations of the CVaR
-   picks in the main runs.
-5. **In the direct mapping, the live hook reads a CVaR admission's evidence from the pipeline's
+4. **In the direct mapping, the live hook reads a CVaR admission's evidence from the pipeline's
    stored result,** because its CVaR seeds are random. It checks that the result is the step's own;
    if a start were certified twice in one run under a changed budget, it would raise. Each step of a
    run certifies a new start.
 
 **Of the test bed:**
 
-6. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
+5. **Two objectives only,** Safety and Fuel. The builder takes the objective names as input, so more
    objectives need no change to it.
