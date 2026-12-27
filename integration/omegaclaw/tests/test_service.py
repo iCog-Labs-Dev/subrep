@@ -245,11 +245,15 @@ def test_caller_cannot_supply_a_stage_that_subrep_computes(tmp_path, reason_code
         _build(_service(tmp_path), SkillLibrary(), exclusions=(exclusion,))
 
 
-def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp_path):
+@pytest.mark.parametrize("reason", [
+    "Failed the CDS and PDS gates.",
+    "Failed the configured PDS gate; the diagnostic CVaR check passed.",
+])
+def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp_path, reason):
     exclusion = SkillExclusion(
         skill_id="rejected_candidate",
         reason_code="GATE_FAILED",
-        reason="Failed the CDS and PDS gates.",
+        reason=reason,
         evidence_label="SYNTHETIC",
     )
 
@@ -257,7 +261,10 @@ def test_caller_may_report_certification_failure_for_an_unadmitted_candidate(tmp
 
     payload = request.to_dict()["exclusions"][0]
     assert payload["stage"] == "CERTIFICATION"
-    assert payload["stage_description"].startswith("Failed the SubRep certification gates (CDS, PDS or CVaR)")
+    assert payload["reason"] == reason
+    assert payload["stage_description"] == (
+        "Failed the configured SubRep admission checks, so it holds no certificate."
+    )
 
 
 def _add_cvar_skill(

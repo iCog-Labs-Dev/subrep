@@ -87,6 +87,46 @@ def _all_codes(explanation: str, request: RecommendationRequest | None = None) -
     return {finding.code for finding in findings}
 
 
+@pytest.mark.parametrize("direction,wrong", [("lower", True), ("higher", False)])
+def test_live_runner_up_safety_comparison(direction, wrong):
+    weights = (0.466313205019, 0.533686794981)
+    skills = []
+    for name, safety, fuel in [
+        ("ppo_deterministic", 206.68347168, -88.0),
+        ("ppo_waste_main_12", 209.405609131, -95.0),
+    ]:
+        skills.append(dataclasses.replace(
+            _skill(name, 200.0, safety, fuel),
+            objective_deltas={"safety": safety, "fuel": fuel},
+            score=200.0 + weights[0] * safety + weights[1] * fuel,
+        ))
+    request = dataclasses.replace(
+        _request(),
+        admitted_skills=tuple(skills),
+        subrep_decision=None,
+        objective_weights=(ObjectiveWeight("safety", weights[0]), ObjectiveWeight("fuel", weights[1])),
+    )
+    text = (
+        "The admitted runner-up is ppo_waste_main_12 with a score of 246.94835522, "
+        "which has a Safety delta of 209.405609131 and a Fuel delta of -95.0. "
+        f"Its {direction} Safety delta and worse Fuel delta result in a lower overall score."
+    )
+    assert ("DELTA_COMPARISON_MISMATCH" in _codes(text, request)) is wrong
+
+
+@pytest.mark.parametrize("text,wrong", [
+    ("skill_efficiency has a higher safety delta than skill_safety.", True),
+    ("skill_efficiency has a lower safety delta than skill_safety.", False),
+    ("skill_safety has a higher efficiency delta than skill_efficiency.", True),
+    ("skill_safety has a lower efficiency delta than skill_efficiency.", False),
+    ("skill_efficiency could have a higher safety delta.", False),
+    ("skill_efficiency does not have a higher safety delta.", False),
+    ("skill_safety and skill_efficiency are admitted. Its higher safety delta matters.", False),
+])
+def test_objective_delta_comparison_scope(text, wrong):
+    assert ("DELTA_COMPARISON_MISMATCH" in _codes(text)) is wrong
+
+
 WRONG_EXPLANATIONS = [
     pytest.param(
         f"{RANKING} operator_pick was excluded during certification.",

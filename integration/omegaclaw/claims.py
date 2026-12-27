@@ -369,6 +369,7 @@ def _claim_findings(request: RecommendationRequest, text: str) -> list[Finding]:
     findings.extend(_score_claims(request, text))
     findings.extend(_weight_claims(request, text))
     findings.extend(_delta_claims(request, text))
+    findings.extend(_delta_comparison_claims(request, text))
     findings.extend(_unsupported_numbers(request, text))
     findings.extend(_execution_claims(request, text))
     findings.extend(_evidence_label_claims(request, text))
@@ -887,6 +888,59 @@ def _delta_claims(request: RecommendationRequest, text: str) -> list[Finding]:
         )
         for (skill_id, objective), numbers in sorted(wrong.items())
     ]
+
+
+def _delta_comparison_claims(request: RecommendationRequest, text: str) -> list[Finding]:
+    """Check explicit higher/lower delta comparisons between the decision's top two.
+
+    Resolve sentence-initial 'its' only after a sentence naming one skill. Avoid
+    guessing owners in ambiguous prose or treating hypothetical changes as facts.
+    """
+    decision = request.subrep_decision
+    ids = [decision.selected_skill_id, decision.runner_up_skill_id]
+    if any(skill_id is None for skill_id in ids):
+        return []
+    deltas = {s.skill_id.lower(): s.objective_deltas for s in request.admitted_skills}
+    selected, runner = (skill_id.lower() for skill_id in ids)
+    names = re.compile("|".join(_skill_pattern(name) for name in deltas))
+    objectives = "|".join(re.escape(w.objective_id.lower()) for w in request.objective_weights)
+    comparison = re.compile(
+        rf"\b(?P<direction>higher|lower)\s+(?P<objective>{objectives})\s+(?:objective\s+)?delta\b"
+    )
+    carried = None
+    findings = []
+    for sentence in _SENTENCE_BREAK.split(text):
+        named = list(names.finditer(sentence))
+        hypothetical = re.search(r"\b(if|would|could|might|were|not|never)\b|n't\b", sentence)
+        for match in comparison.finditer(sentence):
+            if hypothetical:
+                continue
+            before = [n.group() for n in named if n.end() <= match.start()]
+            owner = before[-1] if before else (
+                carried if re.match(r"\s*its\b", sentence) else None
+            )
+            if owner not in (selected, runner):
+                continue
+            other = runner if owner == selected else selected
+            # An explicit comparison target must be the other top-two skill.
+            after = sentence[match.end():]
+            target = re.match(r"\s+than\s+", after)
+            if target:
+                named_target = names.match(after, target.end())
+                if named_target is None or named_target.group() != other:
+                    continue
+            values = [{k.lower(): v for k, v in deltas[s].items()} for s in (owner, other)]
+            left, right = (v[match['objective']] for v in values)
+            correct = left > right if match['direction'] == 'higher' else left < right
+            if not correct:
+                findings.append(_finding(
+                    "DELTA_COMPARISON_MISMATCH",
+                    f"explanation says {owner!r} has a {match['direction']} {match['objective']} "
+                    f"delta than {other!r}, but their deltas are {left:.12g} and {right:.12g}",
+                ))
+        unique = {n.group() for n in named}
+        carried = next(iter(unique)) if len(unique) == 1 else None
+    return findings
 
 
 def _delta_patterns(
