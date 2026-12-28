@@ -15,8 +15,10 @@ At each decision point the agent observes the world state x and:
    fail and the MDN gives a weight distribution D_x, with the paper's PDS-CVaR
    gate, and places their certificates in a skill library that holds only the
    options admitted at x;
-4. selects the admitted option with the highest delta_r + w . delta_n, or
-   waits in protection for one step when none beats the baseline (with
+4. by default admitted options are ranked by the mean improvement score
+   delta_r + w . delta_n; under the robust rule they are ranked by the
+   worst-case raw value over W_x. Waiting happens when no admitted option beats
+   the baseline under the active rule (with
    ``gated=False`` every assessed option competes, certified or not, which
    shows what the gates prevent);
 5. runs the chosen option in the world until it terminates.
@@ -46,7 +48,7 @@ from env.skill_executor import SkillExecutor
 from library.skill_library import SkillLibrary
 from schemas.minecraft_objective_schema import VILLAGE_SYNTHETIC_OBJECTIVE_SCHEMA
 from utils.mdn_contracts import CandidateSkillRecord
-from utils.mdn_selection import select_best_candidate
+from utils.mdn_selection import robust_raw_score, select_best_candidate
 from utils.support_geometry import make_basis_query_directions
 from utils.weight_set_store import WeightSetStore
 from village_sim.contexts import PARTITIONS, partition_of
@@ -76,7 +78,13 @@ def partition_context(state: VillageState) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Assessment:
-    """How one option fared at a decision point."""
+    """How one option fared at a decision point.
+
+    ``score`` is the mean improvement score ``mean_delta_r + w . mean_delta_n``.
+    The new raw fields are raw-form outcomes, and ``robust_score`` /
+    ``baseline_robust_score`` are robust raw scores under W_x, not values
+    comparable to zero.
+    """
 
     option_id: str
     gate: str | None
@@ -85,12 +93,21 @@ class Assessment:
     lower_bound: float
     mean_option_steps: float
     score: float
+    mean_raw_r: float
+    mean_raw_n: tuple[float, ...]
+    mean_baseline_r: float
+    mean_baseline_n: tuple[float, ...]
+    robust_score: float
+    baseline_robust_score: float
     cvar: float | None = None
 
 
 @dataclass(frozen=True)
 class Decision:
-    """One decision and what happened when its option ran in the world."""
+    """One decision and what happened when its option ran in the world.
+
+    ``score`` is the chosen option's score under ``selection_rule``.
+    """
 
     index: int
     world_tick: int
@@ -106,6 +123,7 @@ class Decision:
     events: tuple[str, ...]
     phi_before: tuple[float, ...]
     phi_after: tuple[float, ...]
+    selection_rule: str = "mean"
 
 
 @dataclass(frozen=True)
@@ -114,6 +132,7 @@ class Choice:
 
     A ``Decision`` is only complete once its option has finished; a viewer
     watching the world needs the choice while the bot is still carrying it out.
+    ``score`` is the chosen option's score under ``selection_rule``.
     """
 
     index: int
@@ -125,6 +144,7 @@ class Choice:
     score: float | None
     # The region W_x the options were certified over; None means the full simplex.
     support_values: tuple[float, ...] | None = None
+    selection_rule: str = "mean"
 
 
 @dataclass
@@ -173,12 +193,35 @@ def add_certified(library: SkillLibrary, cert: Certificate, policy: Callable) ->
     )
 
 
-def _best_assessed(assessments: list[Assessment]) -> tuple[str | None, float | None]:
+def _should_wait(selection_rule: str, score: float | None, baseline_robust_score: float | None = None) -> bool:
+    """Apply the active rule's wait threshold to a chosen option."""
+    if score is None:
+        return True
+    if selection_rule == "mean":
+        return score <= 0.0
+    if selection_rule == "robust_raw":
+        if baseline_robust_score is None:
+            raise ValueError("baseline_robust_score is required for robust_raw selection")
+        return score <= baseline_robust_score
+    raise ValueError(f"selection_rule must be 'mean' or 'robust_raw', got {selection_rule!r}")
+
+
+def _best_assessed(
+    assessments: list[Assessment],
+    selection_rule: str,
+) -> tuple[str | None, float | None]:
     """Highest-scoring option among all assessed ones, certified or not."""
     if not assessments:
         return None, None
-    best = sorted(assessments, key=lambda a: (-a.score, a.option_id))[0]
-    return best.option_id, best.score
+    if selection_rule == "mean":
+        best = sorted(assessments, key=lambda a: (-a.score, a.option_id))[0]
+        return best.option_id, best.score
+    if selection_rule == "robust_raw":
+        best = sorted(assessments, key=lambda a: (-a.robust_score, a.option_id))[0]
+        return best.option_id, best.robust_score
+    raise ValueError(
+        f"selection_rule must be 'mean' or 'robust_raw', got {selection_rule!r}"
+    )
 
 
 class _EventLog:
@@ -221,12 +264,17 @@ class NightRunner:
         gated: bool = True,
         wait_steps: int = 5,
         weight_store: WeightSetStore | None = None,
+        selection_rule: str = "mean",
     ) -> None:
         if model_seeds < 2:
             raise ValueError("model_seeds must be at least 2 for a confidence bound")
         if weight_store is not None and weight_store.num_objectives != len(MOTIVE_NAMES):
             raise ValueError(
                 f"weight_store has {weight_store.num_objectives} objectives; the village needs {len(MOTIVE_NAMES)}"
+            )
+        if selection_rule not in ("mean", "robust_raw"):
+            raise ValueError(
+                f"selection_rule must be 'mean' or 'robust_raw', got {selection_rule!r}"
             )
         self.weight_store = weight_store
         self.weight_model = weight_model or ScenarioWeights()
@@ -238,6 +286,7 @@ class NightRunner:
         self.max_decisions = max_decisions
         self.gated = gated
         self.wait_steps = wait_steps
+        self.selection_rule = selection_rule
         self.model = VillageEnv()
 
     def grow_region(self, state: VillageState, view: WeightView) -> WeightView:
@@ -313,6 +362,20 @@ class NightRunner:
             gate = family[skill_id].gate
             bound = stats.lower_bound_over(region)
             score = float(stats.mean_delta_r + np.dot(view.weights, stats.mean_delta_n))
+            mean_raw_r = float(np.mean([p.candidate.payoff for p in pairs]))
+            mean_raw_n = tuple(
+                float(v) for v in np.mean([p.candidate.motives for p in pairs], axis=0)
+            )
+            mean_baseline_r = float(np.mean([p.baseline.payoff for p in pairs]))
+            mean_baseline_n = tuple(
+                float(v) for v in np.mean([p.baseline.motives for p in pairs], axis=0)
+            )
+            robust_score = robust_raw_score(mean_raw_r, mean_raw_n, region)
+            baseline_robust_score = robust_raw_score(
+                mean_baseline_r,
+                mean_baseline_n,
+                region,
+            )
             cvar = None
             outcomes = None
             if view.alpha is not None:
@@ -380,11 +443,22 @@ class NightRunner:
                 lower_bound=bound,
                 mean_option_steps=float(np.mean([p.candidate.option_steps for p in pairs])),
                 score=score,
+                mean_raw_r=mean_raw_r,
+                mean_raw_n=mean_raw_n,
+                mean_baseline_r=mean_baseline_r,
+                mean_baseline_n=mean_baseline_n,
+                robust_score=robust_score,
+                baseline_robust_score=baseline_robust_score,
                 cvar=cvar,
             ))
         return assessments, certificates, evidence
 
-    def select(self, certificates: list[Certificate], view: WeightView) -> tuple[str | None, float | None]:
+    def select(
+        self,
+        certificates: list[Certificate],
+        view: WeightView,
+        assessments: list[Assessment],
+    ) -> tuple[str | None, float | None]:
         """The admitted option with the highest score, through the skill library."""
         lookup = {option.option_id: option for option in self.options}
         library = SkillLibrary(schema=VILLAGE_SYNTHETIC_OBJECTIVE_SCHEMA)
@@ -401,6 +475,23 @@ class NightRunner:
         )
         if not admissible:
             return None, None
+        if self.selection_rule == "robust_raw":
+            assessment_by_id = {assessment.option_id: assessment for assessment in assessments}
+            ranked: list[tuple[str, float]] = []
+            for entry in admissible:
+                skill_id = entry.certificate.skill_id
+                option_id = skill_id.split("@")[0]
+                assessment = assessment_by_id.get(option_id)
+                if assessment is None:
+                    raise RuntimeError(
+                        f"admissible option {option_id!r} has no matching assessment"
+                    )
+                ranked.append((option_id, assessment.robust_score))
+            option_id, robust_score = sorted(
+                ranked,
+                key=lambda item: (-item[1], item[0]),
+            )[0]
+            return option_id, robust_score
         records = [
             CandidateSkillRecord(
                 skill_id=entry.certificate.skill_id,
@@ -452,11 +543,19 @@ class NightRunner:
             audit.extend(certificates)
             evidence.extend(pairs)
             if self.gated:
-                chosen_id, score = self.select(certificates, view)
+                chosen_id, score = self.select(certificates, view, assessments)
             else:
-                chosen_id, score = _best_assessed(assessments)
+                chosen_id, score = _best_assessed(assessments, self.selection_rule)
             situation = partition_of(state)
-            if chosen_id is None or score <= 0.0:
+            baseline_robust_score = None
+            if chosen_id is not None:
+                chosen_assessment = next(
+                    (a for a in assessments if a.option_id == chosen_id),
+                    None,
+                )
+                if chosen_assessment is not None:
+                    baseline_robust_score = chosen_assessment.baseline_robust_score
+            if _should_wait(self.selection_rule, score, baseline_robust_score):
                 chosen, chosen_id = PROTECTED_WAIT, PROTECTED_WAIT.option_id
             else:
                 chosen = lookup[chosen_id]
@@ -471,6 +570,7 @@ class NightRunner:
                     score=score,
                     support_values=None if view.support_values is None
                     else tuple(float(v) for v in view.support_values),
+                    selection_rule=self.selection_rule,
                 ))
             run = chosen.new_run(state, mission)
             if chosen is PROTECTED_WAIT:
@@ -512,6 +612,7 @@ class NightRunner:
                 events=tuple(world.events),
                 phi_before=tuple(float(v) for v in phi(before)),
                 phi_after=tuple(float(v) for v in phi(state)),
+                selection_rule=self.selection_rule,
             ))
             if on_decision is not None:
                 on_decision(decisions[-1])

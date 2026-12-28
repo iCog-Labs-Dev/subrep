@@ -51,7 +51,7 @@ import numpy as np
 from certification.metta_storage import CertificateStore
 from utils.weight_set_store import WeightSetStore
 from village_sim.motives import MOTIVE_NAMES, phi
-from village_sim.night import Decision, NightResult, NightRunner, _best_assessed
+from village_sim.night import Decision, NightResult, NightRunner, _best_assessed, _should_wait
 from village_sim.options import PROTECTED_WAIT
 from village_sim.state import TASK_DELIVERED, VillageState, dusk_state
 from village_sim.weights import load_weight_model
@@ -129,12 +129,18 @@ GATE_PAIRS = (("subrep", "ungated"), ("subrep_mdn", "ungated_mdn"))
 
 
 def _ungated_choice(decision: Decision) -> str:
-    """The option an ungated pick takes at this decision: the best score, if positive.
+    """The best option under the decision's recorded selection rule, if it beats waiting.
 
-    Mirrors the ungated branch of ``NightRunner.run``; keep the two in step.
+    Mirrors the ungated branch of ``NightRunner.run``.
     """
-    option_id, score = _best_assessed(list(decision.assessments))
-    return PROTECTED_WAIT.option_id if option_id is None or score <= 0.0 else option_id
+    option_id, score = _best_assessed(list(decision.assessments), decision.selection_rule)
+    assessment = next((a for a in decision.assessments if a.option_id == option_id), None)
+    baseline_robust_score = None if assessment is None else assessment.baseline_robust_score
+    return (
+        PROTECTED_WAIT.option_id
+        if _should_wait(decision.selection_rule, score, baseline_robust_score)
+        else option_id
+    )
 
 
 REGIONAL_NOTE = ("Certificates marked regional were judged at the worst case over the MDN weight region W_x, "
