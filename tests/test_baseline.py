@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-
+import pytest
 from baseline.idle_policy import IdlePolicy
 from baseline.improvement_calculator import ImprovementCalculator
 from certification.cds_test import CDSGate
@@ -166,3 +166,27 @@ def test_baseline_reads_task_payoff_from_info():
     stats = policy.run_baseline_episodes(num_episodes=1, seed=0)
     # 2 steps at 10.0 payoff each = 20.0 (not 2 * 3.0 = 6.0)
     assert stats["baseline_payoff"] == 20.0
+
+
+def test_baseline_respects_non_default_gamma_and_max_steps():
+    env = _DeterministicBaselineEnv()
+    policy = IdlePolicy(env, gamma=0.8)
+
+    stats = policy.run_baseline_episodes(
+        num_episodes=1,
+        seed=42,
+        max_steps=2,
+    )
+
+    assert stats["gamma"] == 0.8
+    assert stats["max_steps"] == 2
+    assert stats["episode_payoffs"][0] == pytest.approx(2.7)
+
+def test_baseline_rejects_nonpositive_max_steps():
+    policy = IdlePolicy(_DeterministicBaselineEnv())
+
+    with pytest.raises(ValueError, match="max_steps must be positive"):
+        policy.run_baseline_episodes(
+            num_episodes=1,
+            max_steps=0,
+        )

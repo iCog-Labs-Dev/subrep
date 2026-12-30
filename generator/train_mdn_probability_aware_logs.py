@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import random
 import zlib
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 
 from generator.mdn import MotiveDecompositionNetwork
-from generator.mdn_auxiliary_trainer import AuxiliaryTrainingRecord, MDNAuxiliaryTrainer, MDNAuxiliaryTrainerConfig
+from generator.mdn_auxiliary_trainer import (
+    AuxiliaryTrainingRecord,
+    MDNAuxiliaryTrainer,
+    MDNAuxiliaryTrainerConfig,
+)
 from generator.mdn_trainer import MDNTrainer, MDNTrainerConfig
 from generator.train_mdn_candidate_sets import (
     _attach_auxiliary_target_normalization,
@@ -18,9 +24,12 @@ from generator.train_mdn_candidate_sets import (
     compute_auxiliary_target_normalization,
     normalize_auxiliary_targets_in_records,
 )
-from utils.mdn_contracts import CandidateSkillRecord, MDNDecisionRecord
 from utils.mdn_checkpoint_loader import load_mdn_checkpoint
-from utils.probability_aware_logs import load_probability_aware_log, probability_aware_log_files
+from utils.mdn_contracts import CandidateSkillRecord, MDNDecisionRecord
+from utils.probability_aware_logs import (
+    load_probability_aware_log,
+    probability_aware_log_files,
+)
 
 
 def train_mdn_from_probability_aware_logs(
@@ -40,7 +49,10 @@ def train_mdn_from_probability_aware_logs(
     max_logs: int | None = None,
     dr_baseline_checkpoint_path: str | None = None,
 ) -> dict[str, Any]:
-    """Train policy and auxiliary heads from real probability-aware logs."""
+    """Train auxiliary features, then alpha, from probability-aware logs."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     if use_ips and use_doubly_robust:
         raise ValueError("use_ips and use_doubly_robust cannot both be enabled")
     estimator = estimator_name(use_ips=use_ips, use_doubly_robust=use_doubly_robust)
@@ -85,22 +97,6 @@ def train_mdn_from_probability_aware_logs(
         num_skills=skill_id_bucket_count,
     )
 
-    policy_trainer = MDNTrainer(
-        model,
-        config=MDNTrainerConfig(
-            random_seed=seed,
-            checkpoint_path=policy_checkpoint_path,
-        ),
-        device=device,
-    )
-    print(f"[LoggedTrain] training policy on {len(decision_records)} decision records", flush=True)
-    policy_metrics = policy_trainer.train_records(decision_records)
-    print(
-        f"[LoggedTrain] policy complete loss={policy_metrics['loss']:.6f} "
-        f"utility={policy_metrics['utility']:.6f}",
-        flush=True,
-    )
-
     auxiliary_trainer = MDNAuxiliaryTrainer(
         model,
         config=MDNAuxiliaryTrainerConfig(
@@ -129,6 +125,23 @@ def train_mdn_from_probability_aware_logs(
     )
 
     _restore_model_state(model, auxiliary_checkpoint_path, device=device)
+    policy_trainer = MDNTrainer(
+        model,
+        config=MDNTrainerConfig(
+            random_seed=seed,
+            alpha_only=True,
+            checkpoint_path=policy_checkpoint_path,
+        ),
+        device=device,
+    )
+    print(f"[LoggedTrain] training policy on {len(decision_records)} decision records", flush=True)
+    policy_metrics = policy_trainer.train_records(decision_records)
+    print(
+        f"[LoggedTrain] policy complete loss={policy_metrics['loss']:.6f} "
+        f"utility={policy_metrics['utility']:.6f}",
+        flush=True,
+    )
+
     if target_normalization is not None:
         _attach_auxiliary_target_normalization(auxiliary_checkpoint_path, target_normalization)
 
