@@ -78,3 +78,5 @@ minecraft/server/world_backup_*/
 minecraft/server/snapshots/
 minecraft/logs/
 minecraft/bot/node_modules/
+data/mixed_split_manifest.json
+reports/*
