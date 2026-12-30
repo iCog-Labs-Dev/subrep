@@ -10,11 +10,12 @@ import pytest
 pytest.importorskip("hyperon")
 
 from village_sim.contexts import partition_of
-from village_sim.night import NightRunner
+from village_sim.night import Assessment, NightRunner, _best_assessed, _should_wait
 from village_sim.weights import SCENARIO_WEIGHTS, scenario_weights
 from village_sim.options import PROTECTED_WAIT
 from village_sim.mission import VillageMission
 from village_sim.state import dusk_state
+from utils.mdn_selection import robust_raw_score
 
 
 @pytest.fixture(scope="module")
@@ -52,6 +53,64 @@ def test_nights_are_reproducible(runner):
         (d.world_tick, d.chosen, d.steps) for d in again.decisions
     ]
     assert first.final_state == again.final_state
+
+
+def test_selection_rule_validation_and_default_decision_logging(runner):
+    with pytest.raises(ValueError, match="selection_rule.*mean.*robust_raw"):
+        NightRunner(selection_rule="robust")
+
+    night = runner.run(seed=0)
+    assert all(decision.selection_rule == "mean" for decision in night.decisions)
+
+
+def test_should_wait_uses_the_active_selection_rule():
+    # 0.30 - 0.45 = -0.15, so a positive raw score below baseline still waits.
+    assert _should_wait("robust_raw", 0.30, 0.45)
+    # 0.45 - 0.45 = 0; equality waits.
+    assert _should_wait("robust_raw", 0.45, 0.45)
+    # 0.50 - 0.45 = 0.05 positive, so it acts.
+    assert not _should_wait("robust_raw", 0.50, 0.45)
+
+    # 0.0 and -0.10 do not beat baseline improvement score 0.
+    assert _should_wait("mean", 0.0)
+    assert _should_wait("mean", -0.10)
+    # 0.10 beats baseline improvement score 0.
+    assert not _should_wait("mean", 0.10)
+
+
+def _hand_assessment(option_id, score, robust_score):
+    return Assessment(
+        option_id=option_id,
+        gate=None,
+        mean_delta_r=robust_score,
+        mean_delta_n=(0.0,) * 6,
+        lower_bound=score,
+        mean_option_steps=1.0,
+        score=score,
+        mean_raw_r=robust_score,
+        mean_raw_n=(0.0,) * 6,
+        mean_baseline_r=0.0,
+        mean_baseline_n=(0.0,) * 6,
+        robust_score=robust_score,
+        baseline_robust_score=0.0,
+    )
+
+
+def test_ungated_ranking_uses_rule_and_lexical_tie_break():
+    mean_better = _hand_assessment("mean_better", score=0.8, robust_score=-0.2)
+    robust_better = _hand_assessment("robust_better", score=0.3, robust_score=0.7)
+
+    # Mean picks 0.8; robust picks 0.7.
+    assert _best_assessed([robust_better, mean_better], "mean") == ("mean_better", 0.8)
+    assert _best_assessed([mean_better, robust_better], "robust_raw") == ("robust_better", 0.7)
+
+    tied_mean_a = _hand_assessment("a_option", score=0.5, robust_score=0.1)
+    tied_mean_b = _hand_assessment("b_option", score=0.5, robust_score=0.1)
+    assert _best_assessed([tied_mean_b, tied_mean_a], "mean") == ("a_option", 0.5)
+
+    tied_raw_a = _hand_assessment("a_option", score=0.1, robust_score=0.5)
+    tied_raw_b = _hand_assessment("b_option", score=0.1, robust_score=0.5)
+    assert _best_assessed([tied_raw_b, tied_raw_a], "robust_raw") == ("a_option", 0.5)
 
 
 def test_every_choice_is_admitted_and_best_or_a_protected_wait(raid_night):
@@ -117,6 +176,56 @@ def test_ungated_selection_picks_the_best_score_whether_certified_or_not(runner)
         if decision.chosen == PROTECTED_WAIT.option_id:
             continue
         assert decision.score == pytest.approx(max(a.score for a in decision.assessments))
+
+
+def test_robust_rule_night_records_raw_scores_and_wait_threshold():
+    night = NightRunner(model_seeds=6, selection_rule="robust_raw").run(seed=0)
+
+    for decision in night.decisions:
+        assert decision.selection_rule == "robust_raw"
+        for assessment in decision.assessments:
+            # mean_raw_r - mean_baseline_r = mean_delta_r
+            assert assessment.mean_raw_r - assessment.mean_baseline_r == pytest.approx(
+                assessment.mean_delta_r
+            )
+            # coordinate-wise:
+            # mean_raw_n[i] - mean_baseline_n[i] = mean_delta_n[i]
+            assert np.allclose(
+                np.asarray(assessment.mean_raw_n) - np.asarray(assessment.mean_baseline_n),
+                np.asarray(assessment.mean_delta_n),
+            )
+            assert assessment.robust_score == pytest.approx(
+                robust_raw_score(
+                    assessment.mean_raw_r,
+                    assessment.mean_raw_n,
+                    decision.support_values,
+                )
+            )
+            assert assessment.baseline_robust_score == pytest.approx(
+                robust_raw_score(
+                    assessment.mean_baseline_r,
+                    assessment.mean_baseline_n,
+                    decision.support_values,
+                )
+            )
+
+        if decision.chosen == PROTECTED_WAIT.option_id:
+            admitted = [a for a in decision.assessments if a.gate is not None]
+            if admitted:
+                waiting_assessment = admitted[0]
+                maximum = max(a.robust_score for a in admitted)
+                # A protected wait is justified when every admitted robust score
+                # is at or below its same-baseline robust score.
+                assert maximum <= waiting_assessment.baseline_robust_score
+            continue
+
+        admitted = [a for a in decision.assessments if a.gate is not None]
+        chosen = next(a for a in admitted if a.option_id == decision.chosen)
+        maximum = max(a.robust_score for a in admitted)
+        # A robust choice must strictly beat its own baseline robust raw score.
+        assert chosen.robust_score == pytest.approx(maximum)
+        assert chosen.robust_score > chosen.baseline_robust_score
+        assert decision.score == pytest.approx(chosen.robust_score)
 
 
 def test_decisions_are_made_in_the_partition_of_their_state(raid_night):
@@ -209,7 +318,12 @@ def _decision(assessments, chosen):
         phi_before=(0.0,) * 6, phi_after=(0.0,) * 6,
         assessments=tuple(
             Assessment(option_id=o, gate=g, mean_delta_r=0.0, mean_delta_n=(0.0,) * 6, lower_bound=0.0,
-                       mean_option_steps=1.0, score=score)
+                       mean_option_steps=1.0,
+                       score=score,
+                       mean_raw_r=0.0, mean_raw_n=(0.0,) * 6,
+                       mean_baseline_r=0.0, mean_baseline_n=(0.0,) * 6,
+                       robust_score=0.0, baseline_robust_score=0.0,
+                       )
             for o, g, score in assessments
         ),
     )
@@ -355,8 +469,17 @@ def _scripted_pairs(threshold_by_option):
             b975 = gate_statistics(noise, zeros, 0.975).lower_bound
             delta_r = noise + threshold - (b95 + b975) / 2.0
         return [
-            SimpleNamespace(delta_r=float(r), delta_n=np.zeros(6), candidate=SimpleNamespace(option_steps=5),
-                            to_dict=lambda: {})
+            SimpleNamespace(
+                delta_r=float(r),
+                delta_n=np.zeros(6),
+                candidate=SimpleNamespace(
+                    payoff=float(r),
+                    motives=(0.0,) * 6,
+                    option_steps=5,
+                ),
+                baseline=SimpleNamespace(payoff=0.0, motives=(0.0,) * 6),
+                to_dict=lambda: {},
+            )
             for r in delta_r
         ]
 
@@ -400,7 +523,12 @@ def _pairs_that_fail_pds_but_pass_cvar(model, option, state, seeds, gamma):
         pairs.append(SimpleNamespace(
             delta_r=0.0,
             delta_n=delta_n,
-            candidate=SimpleNamespace(option_steps=5),
+            candidate=SimpleNamespace(
+                payoff=0.0,
+                motives=tuple(float(v) for v in delta_n),
+                option_steps=5,
+            ),
+            baseline=SimpleNamespace(payoff=0.0, motives=(0.0,) * 6),
             to_dict=lambda delta_n=delta_n: {"delta_n": delta_n.tolist()},
         ))
     return pairs
@@ -433,7 +561,7 @@ def test_an_option_that_fails_pds_is_admitted_by_the_paper_cvar_gate(monkeypatch
     assert assessment.gate == "CVAR" and assessment.cvar == cert.cvar_value >= 0.0
     assert cert.gate_type == "CVAR" and cert.lower_bound is None
     assert (cert.cvar_level, cert.cvar_seed, len(cert.cvar_outcomes)) == (night.CVAR_LEVEL, 3, 30)
-    assert runner.select(certificates, view) == (TORCH_CORRIDOR.option_id, assessment.score)
+    assert runner.select(certificates, view, assessments) == (TORCH_CORRIDOR.option_id, assessment.score)
 
 
 def test_the_cvar_gate_needs_at_least_thirty_pairs(monkeypatch):

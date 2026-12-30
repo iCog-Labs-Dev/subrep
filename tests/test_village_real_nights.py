@@ -127,7 +127,12 @@ def test_a_night_recorded_before_the_regional_count_shows_a_dash():
 
 def _assessment(option_id, gate, score):
     return Assessment(option_id=option_id, gate=gate, mean_delta_r=score, mean_delta_n=(0.0,) * 6,
-                      lower_bound=score, mean_option_steps=1.0, score=score, cvar=None)
+                      lower_bound=score, mean_option_steps=1.0,
+                      score=score,
+                      mean_raw_r=score, mean_raw_n=(0.0,) * 6,
+                      mean_baseline_r=0.0, mean_baseline_n=(0.0,) * 6,
+                      robust_score=score, baseline_robust_score=0.0,
+                      cvar=None)
 
 
 def test_a_choice_is_shown_with_its_weights_gates_and_pick():
